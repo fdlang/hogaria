@@ -45,8 +45,11 @@ función `api/index.ts` sirve la API en el mismo dominio bajo `/api`.
    - `VITE_MAINTENANCE_MODE`: `true` muestra la pantalla de mantenimiento en
      toda la web. Es una variable de compilación: cada cambio requiere un nuevo
      despliegue y el proyecto debe permanecer activo.
+   - `MAINTENANCE_MODE`: `true` hace que la API responda `503` sin inicializar
+     el runtime, salvo el endpoint interno que procesa las colas.
    - `BLOB_READ_WRITE_TOKEN`: obligatorio para documentos privados.
-   - `CLIENT_NOTIFICATIONS_ENABLED`: `true` para activar el correo de los avisos por rol; la campana no depende de este interruptor.
+   - `CLIENT_NOTIFICATIONS_ENABLED`: debe ser `true` en Production; el preflight
+     bloquea el despliegue si campana y correo no quedan habilitados conjuntamente.
    - `CRON_SECRET`: secreto aleatorio de al menos 32 caracteres usado por el cron de Vercel.
    - `NOTIFICATION_RETRY_SECRET`: secreto alternativo de al menos 32 caracteres, distinto del cron, si se usa el workflow de GitHub.
 
@@ -58,8 +61,8 @@ las tarifas históricas por profesional y comprueba entrada, pausa, salida,
 aprobación y costes con cuentas de prueba. No borres datos históricos para
 repetir la migración.
 
-Antes de activar el correo de los avisos, configura Resend, `APP_URL` con HTTPS y
-el secreto del cron; después establece `CLIENT_NOTIFICATIONS_ENABLED=true`.
+Antes de desplegar, configura Resend, `APP_URL` con HTTPS, el secreto del cron y
+`CLIENT_NOTIFICATIONS_ENABLED=true`; producción no admite desactivar este canal.
 Los presupuestos solo se descargan: los avisos no adjuntan PDF. El cron
 reintenta de forma independiente los eventos y correos pendientes y completa
 las eliminaciones Blob registradas en la cola durable.
@@ -78,10 +81,11 @@ realiza una comprobación funcional de landing, acceso y una ruta `/api`.
 
 No pauses el proyecto en Vercel para mostrar la pantalla de Hogaria: una pausa
 produce `DEPLOYMENT_PAUSED` antes de que se ejecute la aplicación. Configura
-`VITE_MAINTENANCE_MODE=true` en Production y redespliega la versión actual. Para
-recuperar el servicio, cambia el valor a `false` (o elimina la variable) y
-redespliega. El modo evita restaurar sesiones y crear clientes de API en el
-navegador mientras está activo.
+`VITE_MAINTENANCE_MODE=true` y `MAINTENANCE_MODE=true` en Production y
+redespliega la versión actual. Para recuperar el servicio, cambia ambos valores
+a `false` (o elimina las variables) y redespliega. El modo evita restaurar
+sesiones y crear clientes de API en el navegador; la API devuelve un `503`
+no cacheable con tiempo de reintento.
 
 ## Garantías incluidas
 

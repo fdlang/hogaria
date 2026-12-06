@@ -100,7 +100,7 @@ npm run preflight:database
 | `EMAIL_FROM` | Remitente verificado en Resend, p. ej. `Hogaria <info@hogaria.design>`. |
 | `APP_URL` | URL pública, p. ej. `https://www.hogaria.design`. |
 | `BLOB_READ_WRITE_TOKEN` | Acceso al almacén privado de documentos. |
-| `CLIENT_NOTIFICATIONS_ENABLED` | Activa el correo de los avisos transaccionales por rol (`true`/`false`); la campana permanece disponible. |
+| `CLIENT_NOTIFICATIONS_ENABLED` | Debe ser `true` en producción: los avisos por rol usan campana y correo transaccional. |
 | `CRON_SECRET` | Secreto de al menos 32 caracteres usado por el cron de Vercel. |
 | `NOTIFICATION_RETRY_SECRET` | Secreto alternativo de al menos 32 caracteres, distinto del cron. |
 | `HMAC_SECRET` | Secreto de al menos 32 caracteres exclusivo para sesiones. Obligatorio en producción. |
@@ -115,6 +115,7 @@ npm run preflight:database
 | `SEED_ADMIN_NAME` | Nombre del administrador inicial. |
 | `VITE_API_URL` | URL de API para el frontend. En Vercel puede omitirse para usar `/api`. |
 | `VITE_MAINTENANCE_MODE` | Muestra la pantalla de mantenimiento al construir con `true`. Requiere redesplegar y mantener el proyecto activo. |
+| `MAINTENANCE_MODE` | Hace que la API responda `503` sin inicializar el runtime durante el mantenimiento planificado. |
 
 ## Despliegue en Vercel
 
@@ -178,9 +179,9 @@ resultados sin exponer una página siguiente vacía. Las propuestas publicadas
 se pueden descargar en PDF. No se envían documentos por correo.
 Los importes admiten como máximo dos decimales; cada línea y su IVA se redondean
 a céntimos antes de acumular el total. Los avisos automáticos se conservan en la
-campana del destinatario y, con `CLIENT_NOTIFICATIONS_ENABLED=true`, también se
-envían por correo sin adjuntar documentos; cada canal mantiene su propio estado
-y los fallidos quedan en cola para el cron configurado.
+campana del destinatario y también se envían por correo sin adjuntar documentos.
+`CLIENT_NOTIFICATIONS_ENABLED=true` es obligatorio en producción; cada canal
+mantiene su propio estado y los fallidos quedan en cola para el cron configurado.
 
 ## Fiabilidad del frontend
 

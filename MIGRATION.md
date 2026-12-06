@@ -76,13 +76,15 @@ npm run build
 npm run test:browser --workspace @reformapro/web
 ```
 
-La referencia validada el 13/10/2026 ejecuta 389 pruebas unitarias y 140 pruebas
-de navegador en Chromium y WebKit. El build de Production comprueba además la
-configuración crítica antes de sustituir la versión estable.
+La validación vigente ejecuta las suites de API, web y dominio; las pruebas de
+navegador en Chromium y WebKit siguen siendo obligatorias antes del despliegue.
+El build de Production comprueba además la configuración crítica antes de
+sustituir la versión estable.
 
 ## Criterio para cambios nuevos
 
-- Regla o cálculo puro: `packages/domain` con metadatos y tests.
+- Regla o cálculo puro: `packages/domain` con estado efectivo, borrador u
+  obsoleto, metadatos de vigencia y validación externa, y tests.
 - Orquestación con efectos: `apps/api/src/application/use-cases/`.
 - PostgreSQL, correo, Blob o criptografía: `apps/api/src/infrastructure/`.
 - HTTP, validación de entrada y DTO: `apps/api/src/interfaces/http/`.
