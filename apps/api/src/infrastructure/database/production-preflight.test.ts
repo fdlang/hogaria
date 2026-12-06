@@ -9,6 +9,21 @@ const validEnvironment = {
 };
 
 describe("production preflight", () => {
+  it("requires the transactional email channel in production", () => {
+    const disabled = inspectProductionEnvironment(validEnvironment);
+    expect(disabled.errors).toContain("CLIENT_NOTIFICATIONS_ENABLED debe ser true para garantizar avisos por correo");
+
+    const enabled = inspectProductionEnvironment({
+      ...validEnvironment,
+      CLIENT_NOTIFICATIONS_ENABLED: "true",
+      RESEND_API_KEY: "configured",
+      EMAIL_FROM: "Hogaria <avisos@hogaria.test>",
+      APP_URL: "https://hogaria.test",
+      CRON_SECRET: "c".repeat(32),
+    });
+    expect(enabled.errors).toEqual([]);
+  });
+
   it("rejects missing, short or shared security keys without exposing their values", () => {
     const result = inspectProductionEnvironment({ DATABASE_URL: validEnvironment.DATABASE_URL, HMAC_SECRET: "shared", SIGNATURE_HMAC_SECRET: "shared", SIGNATURE_HMAC_KEY_ID: "invalid key id" });
     expect(result.errors).toEqual(expect.arrayContaining([expect.stringContaining("HMAC_SECRET debe tener"), expect.stringContaining("deben ser distintos"), expect.stringContaining("formato invalido")]));

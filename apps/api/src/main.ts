@@ -221,7 +221,6 @@ export async function apiHandler(req: IncomingMessage, res: ServerResponse): Pro
     res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
     if (req.method === "OPTIONS") { res.writeHead(204).end(); return; }
 
-    const { routes, authMiddleware, flushNotifications } = await getRuntime();
     const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
     // Vercel forwards requests through /api/:path*. Local development may call
     // the API directly, so normalize both forms before route matching.
@@ -230,6 +229,7 @@ export async function apiHandler(req: IncomingMessage, res: ServerResponse): Pro
       res.writeHead(maintenanceResponse.status, maintenanceResponse.headers).end(JSON.stringify(maintenanceResponse.body));
       return;
     }
+    const { routes, authMiddleware, flushNotifications } = await getRuntime();
     const match = routes.find(r => r.method === req.method && r.pattern.test(pathname));
 
     if (!match) { res.writeHead(404).end(JSON.stringify({ code: "NOT_FOUND", message: "Ruta no encontrada" })); return; }

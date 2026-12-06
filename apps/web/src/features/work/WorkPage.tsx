@@ -283,9 +283,7 @@ function WorkClock({
   const current = useWorkQuery(() => api.current(), [api]);
   const operation = useRef(crypto.randomUUID());
   const c = current.value;
-  const eligibleProjects = projects.filter((project) =>
-    ["planificacion", "en_curso"].includes(project.estado),
-  );
+  const eligibleProjects = projects.filter((project) => project.estado === "en_curso");
   const defaultProjectId = eligibleProjects.some(
     (project) => project.id === preferredProjectId,
   )
@@ -349,7 +347,7 @@ function WorkClock({
         ) : eligibleProjects.length === 0 ? (
           <div className="work-guidance" role="status">
             <strong>No tienes ninguna obra disponible para registrar trabajo.</strong>
-            <p>Necesitas estar asignado a una obra en planificación o en curso. Contacta con administración si crees que deberías tener acceso.</p>
+            <p>Necesitas estar asignado a una obra que ya esté en curso. Contacta con administración si crees que debería haberse iniciado.</p>
           </div>
         ) : (
           <WorkForm

@@ -1,14 +1,15 @@
-- Estado: bloque de auditoría corregido y validado localmente; no desplegado.
-- Seguridad: el reset solo admite PostgreSQL local y las migraciones se aplican de forma atómica.
-- Seguridad: fichajes nuevos exigen obra activa y profesional activo y asignado desde la base de datos.
-- Accesos: invitación y correo se reservan juntos; los fallos de envío quedan reintentables sin borrar la cuenta.
-- Operación: recuperación auditada de dead letters para avisos, campana, correos y accesos.
-- Concurrencia: catálogo, obras, campana y carga de datos rechazan o ignoran respuestas obsoletas.
-- UX: borradores no se pisan al paginar, firmas sobreviven al redimensionado y los errores son recuperables.
-- Frontend: vídeo con autoplay móvil, reintento real del catálogo y confirmaciones sin promesas abandonadas.
-- Infraestructura: PostgreSQL de Docker solo publica en localhost y Vite queda en 6.4.4.
-- Limpieza: retirados EmailJS obsoleto, dependencia de eventos sin uso y 4,75 MB de imágenes no referenciadas.
-- Migraciones nuevas: work-entry-assignment-guard.sql y account-access-outbox.sql.
-- Validación: typecheck completo, 292 pruebas API, 83 web, 37 dominio y build de producción correctos.
-- Pendiente: aplicar las migraciones con el runner versionado en el entorno objetivo y desplegar el mismo commit.
-- Pendiente externo: plazos fiscales y de privacidad siguen sujetos a validación de gestor o DPD.
+- Estado: reglas de negocio auditadas y actualizadas localmente; cambios no desplegados.
+- Gobierno: cada regla expone estado, validación externa y fecha de revisión del catálogo.
+- Gobierno: reglas en borrador exigen bloqueo explícito; las obsoletas exigirán motivo, fin de vigencia y sucesora.
+- Nuevas reglas: acceso, usuarios, revisión de presupuestos, concurrencia de obras, previsión laboral y sustitución de catálogo.
+- Nuevas reglas: dead letters, vínculo oportunidad-cliente, mantenimiento y seguridad de migraciones/reset.
+- Accesos: la entrega durable y el enlace único ya reflejan el comportamiento real.
+- Notificaciones: producción exige campana y correo transaccional configurado.
+- Trabajo: solo se ofrece fichaje o parte cuando la obra está en curso.
+- Mantenimiento: la API responde antes de inicializar el runtime cuando el modo está activo.
+- Validación: typecheck completo, 293 pruebas API, 83 web y 37 dominio correctos.
+- Validación: build de API, web y bundle serverless correctos.
+- Pendiente seguridad: cifrar enlaces de acceso en la cola requiere clave dedicada y migración autorizada.
+- Pendiente operación: identificar al operador de reintentos y retirar la CLI de notificaciones duplicada.
+- Pendiente escala: completar paginación remota; la regla permanece en borrador hasta entonces.
+- Pendiente externo: firma, fiscalidad, retención y jornadas siguen a validar por asesoría, gestor o DPD.

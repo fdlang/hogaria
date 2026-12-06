@@ -1,5 +1,7 @@
 export type RuleOrigin = "legal_fiscal" | "business" | "technical" | "security";
 export type FunctionalOwner = "direccion" | "comercial" | "operaciones" | "administracion" | "seguridad";
+export type RuleStatus = "effective" | "draft" | "obsolete";
+export type ExternalValidationStatus = "not_required" | "pending" | "validated";
 
 export interface RuleMetric {
   id: string;
@@ -12,12 +14,19 @@ export interface BusinessRuleMetadata {
   description: string;
   origin: RuleOrigin;
   owner: FunctionalOwner;
+  status: RuleStatus;
+  validationStatus: ExternalValidationStatus;
+  reviewedAt: `${number}-${number}-${number}`;
   assumption: string;
   validScale: string;
   validFrom: `${number}-${number}-${number}`;
   validUntil: `${number}-${number}-${number}` | null;
   nextReview: `${number}-${number}-${number}`;
   externalValidation?: "gestor" | "asesoria_juridica" | "dpd" | "gestor_y_dpd";
+  validatedAt?: `${number}-${number}-${number}`;
+  blockedReason?: string;
+  obsoleteReason?: string;
+  supersededBy?: `HOG-${string}`;
   metrics: readonly RuleMetric[];
   implementation: readonly string[];
   tests: readonly string[];
@@ -25,7 +34,12 @@ export interface BusinessRuleMetadata {
 
 const metric = (id: string, meaning: string, source: RuleMetric["source"] = "not_instrumented"): RuleMetric => ({ id, meaning, source });
 
-export const BUSINESS_RULES = [
+export const BUSINESS_RULES_REVIEWED_AT = "2026-12-06" as const;
+
+type RuleDefinition = Omit<BusinessRuleMetadata, "status" | "validationStatus" | "reviewedAt"> &
+  Partial<Pick<BusinessRuleMetadata, "status" | "validationStatus" | "reviewedAt">>;
+
+const RULE_DEFINITIONS = [
   {
     id: "HOG-SEC-001", description: "Cada actor accede únicamente a proyectos y recursos propios o asignados.", origin: "security", owner: "seguridad",
     assumption: "Los tres roles actuales bastan para expresar propiedad y asignación.", validScale: "Una empresa y hasta miles de proyectos con asignaciones explícitas.", validFrom: "2026-09-20", validUntil: null, nextReview: "2026-12-20",
@@ -40,9 +54,9 @@ export const BUSINESS_RULES = [
     implementation: ["apps/api/src/application/use-cases/file.use-cases.ts"], tests: ["apps/api/src/application/use-cases/audit-regressions.test.ts", "apps/api/src/application/use-cases/security-regressions.test.ts"],
   },
   {
-    id: "HOG-SEC-003", description: "El alta, la reactivación y el restablecimiento de acceso usan enlaces de un solo uso y una única emisión vigente.", origin: "security", owner: "seguridad",
-    assumption: "El correo es el canal de incorporación y recuperación verificado y cada cuenta mantiene como máximo un enlace vigente.", validScale: "Altas y recuperaciones ocasionales; requiere cola duradera al crecer el volumen de accesos.", validFrom: "2026-09-20", validUntil: null, nextReview: "2026-12-20",
-    metrics: [metric("activation_expiry_rate", "Invitaciones caducadas sin activación", "database"), metric("duplicate_identity_attempt_rate", "Altas duplicadas bloqueadas")],
+    id: "HOG-SEC-003", description: "El alta, la reactivación y el restablecimiento de acceso reservan de forma atómica un único enlace vigente, de un solo uso y con entrega duradera.", origin: "security", owner: "seguridad",
+    assumption: "El correo es el canal verificado de incorporación y recuperación; un fallo ambiguo de entrega no debe invalidar el enlace reservado ni crear otro competidor.", validScale: "Altas y recuperaciones por lotes moderados, con cinco intentos y una ventana máxima de entrega inferior a la validez del enlace.", validFrom: "2026-09-20", validUntil: null, nextReview: "2026-12-20",
+    metrics: [metric("activation_expiry_rate", "Invitaciones caducadas sin activación", "database"), metric("account_access_outbox_backlog", "Accesos pendientes o fallidos en la cola duradera", "database"), metric("duplicate_identity_attempt_rate", "Altas duplicadas bloqueadas")],
     implementation: ["apps/api/src/application/use-cases/account-activation.use-cases.ts", "apps/api/src/infrastructure/database/activationTokenRepositories.ts", "apps/api/database/account-access-outbox.sql"], tests: ["apps/api/src/application/use-cases/account-activation.use-cases.test.ts", "apps/api/src/infrastructure/database/audit-transactions.test.ts"],
   },
   {
@@ -64,6 +78,19 @@ export const BUSINESS_RULES = [
     implementation: ["apps/api/src/application/use-cases/file.use-cases.ts", "apps/api/src/application/use-cases/deletion-retry.use-cases.ts", "apps/api/database/blob-cleanup-outbox.sql"], tests: ["apps/api/src/application/use-cases/security-regressions.test.ts", "apps/api/src/application/use-cases/deletion-retry.use-cases.test.ts"],
   },
   {
+    id: "HOG-SEC-009", description: "El inicio de sesión no revela si una identidad existe y ejecuta una verificación de contraseña equivalente también para cuentas inexistentes.", origin: "security", owner: "seguridad",
+    assumption: "Un mensaje uniforme no basta si el tiempo de respuesta permite enumerar cuentas.", validScale: "Miles de identidades con bcrypt y límites por cuenta e IP; revisar al adoptar identidad federada.", validFrom: "2026-12-06", validUntil: null, nextReview: "2027-03-06",
+    metrics: [metric("login_identity_timing_variance", "Diferencia temporal entre identidades existentes e inexistentes"), metric("login_enumeration_incidents", "Incidentes confirmados de enumeración")],
+    implementation: ["apps/api/src/application/use-cases/auth.use-cases.ts", "apps/api/src/infrastructure/database/postgresRepositories.ts", "apps/api/src/infrastructure/database/inMemoryRepositories.ts"], tests: ["apps/api/src/application/use-cases/auth.use-cases.test.ts"],
+  },
+  {
+    id: "HOG-SEC-010", description: "Los enlaces de activación o recuperación pendientes de correo se cifrarán en reposo con una clave separada y se purgarán al entregarse, usarse o caducar.", origin: "security", owner: "seguridad", status: "draft",
+    blockedReason: "La cola duradera actual necesita el enlace para reintentar y aún lo conserva en JSON; aplicar esta regla exige una clave dedicada y una migración controlada de datos existentes.",
+    assumption: "El hash permite validar el enlace, pero no permite reconstruirlo para un reintento; el cifrado autenticado limita el impacto de una lectura indebida de la base.", validScale: "La cola de acceso actual; revisar al delegar invitaciones en un proveedor con tokens propios.", validFrom: "2026-12-06", validUntil: null, nextReview: "2027-01-06",
+    metrics: [metric("account_access_plaintext_secret_count", "Accesos pendientes sin cifrado en reposo", "database"), metric("expired_access_secret_count", "Secretos caducados pendientes de purga", "database")],
+    implementation: ["apps/api/src/application/use-cases/account-activation.use-cases.ts", "apps/api/src/infrastructure/database/activationTokenRepositories.ts", "apps/api/database/account-access-outbox.sql"], tests: ["apps/api/src/application/use-cases/account-activation.use-cases.test.ts", "apps/api/src/infrastructure/database/audit-transactions.test.ts"],
+  },
+  {
     id: "HOG-USR-001", description: "Siempre debe permanecer al menos un administrador activo.", origin: "security", owner: "direccion",
     assumption: "La continuidad operativa depende de administradores internos sin autoservicio de recuperación privilegiada.", validScale: "Una empresa con uno o varios administradores.", validFrom: "2026-09-20", validUntil: null, nextReview: "2026-12-20",
     metrics: [metric("last_admin_block_count", "Intentos bloqueados de desactivar al último administrador", "audit_log"), metric("active_admin_count", "Administradores activos", "database")],
@@ -74,6 +101,12 @@ export const BUSINESS_RULES = [
     assumption: "El email normalizado es el identificador operativo único de cada persona.", validScale: "Una empresa con miles de identidades; revisar si se incorporan varias organizaciones o identidades federadas.", validFrom: "2026-09-20", validUntil: null, nextReview: "2026-12-20",
     metrics: [metric("duplicate_identity_attempt_rate", "Altas duplicadas bloqueadas", "database"), metric("pending_activation_count", "Cuentas pendientes de activar", "database")],
     implementation: ["apps/api/src/application/use-cases/user.use-cases.ts", "apps/api/database/professional-users.sql"], tests: ["apps/api/src/application/use-cases/account-activation.use-cases.test.ts"],
+  },
+  {
+    id: "HOG-USR-003", description: "La profesión es obligatoria y exclusiva del rol profesional; el teléfono es opcional, pero si se informa debe tener formato español válido.", origin: "business", owner: "administracion",
+    assumption: "Una profesión controlada permite asignaciones coherentes y el teléfono se usa como canal operativo secundario, no como identidad.", validScale: "Una empresa con el catálogo actual de oficios y teléfonos españoles; revisar al operar en otros países o admitir varios oficios por persona.", validFrom: "2026-12-06", validUntil: null, nextReview: "2027-03-06",
+    metrics: [metric("user_contact_validation_error_rate", "Altas o cambios rechazados por profesión o teléfono"), metric("professional_missing_trade_count", "Profesionales sin oficio válido", "database")],
+    implementation: ["packages/domain/src/contact.ts", "packages/domain/src/entities/index.ts", "apps/api/src/application/use-cases/user.use-cases.ts"], tests: ["apps/api/src/application/use-cases/security-regressions.test.ts"],
   },
   {
     id: "HOG-COM-001", description: "Una solicitud se convierte de forma idempotente en una única oportunidad.", origin: "business", owner: "comercial",
@@ -94,8 +127,8 @@ export const BUSINESS_RULES = [
     implementation: ["apps/api/src/application/use-cases/sales.use-cases.ts", "apps/api/database/commercial-workflow.sql"], tests: ["apps/api/src/application/use-cases/sales.use-cases.test.ts", "apps/api/src/infrastructure/database/audit-transactions.test.ts"],
   },
   {
-    id: "HOG-EST-003", description: "Solo el cliente propietario puede firmar la versión vigente, enviada, válida y sellada criptográficamente.", origin: "security", owner: "comercial",
-    assumption: "La contraseña y la firma manuscrita son evidencia suficiente para el consentimiento electrónico actual.", validScale: "Contratación B2C de una sociedad; revisar con asesoría jurídica si cambia el nivel de firma exigido.", validFrom: "2026-09-20", validUntil: null, nextReview: "2026-12-20",
+    id: "HOG-EST-003", description: "Solo el cliente propietario puede firmar la versión vigente, enviada y sellada criptográficamente antes de que venza su validez calculada desde el envío.", origin: "security", owner: "comercial",
+    assumption: "La contraseña y la firma manuscrita son evidencia suficiente para el consentimiento electrónico actual; una versión caducada solo se recupera mediante una nueva revisión.", validScale: "Contratación B2C de una sociedad, con cómputo temporal absoluto desde enviadoAt; revisar con asesoría jurídica si cambia el nivel de firma exigido.", validFrom: "2026-09-20", validUntil: null, nextReview: "2026-12-20",
     metrics: [metric("signature_failure_rate", "Intentos de firma fallidos", "audit_log"), metric("expired_signature_attempts", "Firmas bloqueadas por caducidad", "audit_log")],
     externalValidation: "asesoria_juridica",
     implementation: ["apps/api/src/application/use-cases/sales.use-cases.ts", "apps/api/src/infrastructure/crypto/crypto.service.ts"], tests: ["apps/api/src/application/use-cases/sales.use-cases.test.ts", "apps/api/src/infrastructure/database/audit-transactions.test.ts"],
@@ -155,6 +188,12 @@ export const BUSINESS_RULES = [
     implementation: ["apps/web/src/features/catalog/CatalogPicker.tsx", "apps/web/src/features/sales/components/SalesPipeline.tsx"], tests: ["apps/web/e2e/catalog.browser.ts"],
   },
   {
+    id: "HOG-EST-013", description: "Solicitar cambios exige un motivo, conserva intacta la versión enviada y abre una revisión independiente antes de volver a publicar.", origin: "business", owner: "comercial",
+    assumption: "El rechazo del cliente es una petición de revisión y no autoriza a reescribir el documento que recibió.", validScale: "Varias revisiones por propuesta con una sola versión pública vigente; revisar si se incorpora negociación por partida.", validFrom: "2026-12-06", validUntil: null, nextReview: "2027-03-06",
+    metrics: [metric("estimate_change_request_rate", "Versiones con cambios solicitados", "database"), metric("estimate_change_request_without_reason", "Solicitudes bloqueadas por falta de motivo", "audit_log")],
+    implementation: ["apps/api/src/application/use-cases/sales.use-cases.ts", "apps/web/src/features/sales/components/ClientEstimates.tsx", "apps/web/src/features/sales/components/SalesPipeline.tsx"], tests: ["apps/api/src/application/use-cases/sales.use-cases.test.ts", "apps/web/e2e/estimates.browser.ts"],
+  },
+  {
     id: "HOG-PRJ-001", description: "Los proyectos avanzan por transiciones de estado permitidas y solo finalizan al 100 %.", origin: "business", owner: "operaciones",
     assumption: "Planificación, curso, pausa y finalización describen todo el ciclo de obra.", validScale: "Obras sin fases contractuales independientes ni reapertura posterior al cierre.", validFrom: "2026-09-20", validUntil: null, nextReview: "2026-12-20",
     metrics: [metric("project_transition_denial_rate", "Transiciones de estado rechazadas", "audit_log"), metric("project_reopen_requests", "Solicitudes manuales de reapertura")],
@@ -165,6 +204,12 @@ export const BUSINESS_RULES = [
     assumption: "La planificación pertenece a administración y la ejecución se reporta desde obra.", validScale: "Equipos pequeños con hitos comunes; no cubre capataces o responsables de equipo.", validFrom: "2026-09-20", validUntil: null, nextReview: "2026-12-20",
     metrics: [metric("professional_update_denial_rate", "Ediciones profesionales rechazadas", "audit_log"), metric("admin_milestone_override_rate", "Correcciones administrativas de hitos")],
     implementation: ["apps/api/src/application/use-cases/project.use-cases.ts", "packages/domain/src/services/index.ts"], tests: ["apps/api/src/application/use-cases/project-professionals.use-cases.test.ts", "apps/api/src/application/use-cases/security-regressions.test.ts"],
+  },
+  {
+    id: "HOG-PRJ-004", description: "Toda actualización, asignación o archivo de una obra exige su revisión vigente y rechaza escrituras concurrentes obsoletas.", origin: "technical", owner: "operaciones",
+    assumption: "Administración y profesionales pueden actuar sobre la misma obra desde sesiones distintas.", validScale: "Concurrencia moderada por obra; revisar si se incorpora edición colaborativa en tiempo real.", validFrom: "2026-12-06", validUntil: null, nextReview: "2027-03-06",
+    metrics: [metric("project_edit_conflict_rate", "Mutaciones de obra rechazadas por revisión obsoleta", "audit_log")],
+    implementation: ["apps/api/src/application/use-cases/project.use-cases.ts", "apps/api/src/infrastructure/database/postgresRepositories.ts"], tests: ["apps/api/src/application/use-cases/project-professionals.use-cases.test.ts", "apps/api/src/application/use-cases/security-regressions.test.ts"],
   },
   {
     id: "HOG-CHG-001", description: "Una orden de cambio publicada es inmutable y solo incrementa el importe tras aprobación del cliente.", origin: "business", owner: "comercial",
@@ -186,14 +231,14 @@ export const BUSINESS_RULES = [
     implementation: ["apps/api/src/application/use-cases/sales.use-cases.ts", "apps/api/database/change-order-optimistic-locking.sql"], tests: ["apps/api/src/application/use-cases/sales.use-cases.test.ts", "apps/api/src/infrastructure/database/audit-transactions.test.ts"],
   },
   {
-    id: "HOG-WRK-001", description: "Solo un profesional activo y asignado puede iniciar una jornada en una obra en curso.", origin: "business", owner: "operaciones",
+    id: "HOG-WRK-001", description: "Solo un profesional activo y asignado puede iniciar una jornada o enviar un parte en una obra en curso.", origin: "business", owner: "operaciones",
     assumption: "Toda presencia corresponde a una asignación previa y a una obra formalmente iniciada.", validScale: "Plantilla y autónomos identificados individualmente; no cubre subcontratas por cuadrilla.", validFrom: "2026-10-10", validUntil: null, nextReview: "2027-01-10",
     metrics: [metric("unassigned_clock_in_denial_rate", "Fichajes rechazados por falta de asignación", "audit_log"), metric("manual_time_entry_rate", "Partes creados o corregidos manualmente")],
     implementation: ["apps/api/src/application/use-cases/work-tracking.use-cases.ts", "apps/api/database/work-entry-assignment-guard.sql"], tests: ["apps/api/src/application/use-cases/work-tracking.use-cases.test.ts", "apps/api/src/infrastructure/database/audit-transactions.test.ts", "apps/web/e2e/work.browser.ts"],
   },
   {
-    id: "HOG-WRK-002", description: "Las jornadas siguen entrada, pausas y salida válidas, y el coste se congela con la tarifa histórica aplicable.", origin: "business", owner: "administracion",
-    assumption: "El coste laboral se calcula por tiempo o jornada con una tarifa individual vigente.", validScale: "Miles de partes mensuales; exige agregados si las estadísticas dejan de ser interactivas.", validFrom: "2026-09-20", validUntil: null, nextReview: "2026-12-20",
+    id: "HOG-WRK-002", description: "El empleado registra entrada, pausas y salida; autónomos y subcontratas presentan un parte manual, y solo la aprobación consolida el coste con la tarifa histórica congelada.", origin: "business", owner: "administracion",
+    assumption: "El tipo de vinculación determina cómo se declara el trabajo y el coste aprobado debe poder reconstruirse aunque la tarifa cambie posteriormente.", validScale: "Miles de partes mensuales; exige agregados si las estadísticas dejan de ser interactivas.", validFrom: "2026-09-20", validUntil: null, nextReview: "2026-12-20",
     metrics: [metric("time_entry_correction_rate", "Partes rectificados tras envío", "audit_log"), metric("missing_rate_block_rate", "Jornadas bloqueadas por falta de tarifa", "audit_log")],
     externalValidation: "gestor",
     implementation: ["packages/domain/src/work-tracking.ts", "apps/api/src/application/use-cases/work-tracking.use-cases.ts"], tests: ["apps/api/src/application/use-cases/work-tracking.use-cases.test.ts", "apps/api/src/infrastructure/database/postgresWorkStore.test.ts"],
@@ -204,6 +249,12 @@ export const BUSINESS_RULES = [
     metrics: [metric("archived_work_pending_rate", "Partes pendientes al archivar una obra", "database"), metric("archived_work_denial_rate", "Cambios laborales rechazados tras archivo", "audit_log")],
     externalValidation: "gestor",
     implementation: ["packages/domain/src/work-tracking.ts", "apps/api/src/application/use-cases/work-tracking.use-cases.ts", "apps/api/database/archived-work-history-hardening.sql"], tests: ["packages/domain/src/work-tracking.test.ts", "apps/api/src/application/use-cases/work-tracking.use-cases.test.ts", "apps/api/src/infrastructure/database/audit-transactions.test.ts"],
+  },
+  {
+    id: "HOG-WRK-004", description: "La previsión de horas y coste es interna, solo la modifica administración con motivo y no altera presupuesto, facturación, progreso ni costes aprobados.", origin: "business", owner: "administracion",
+    assumption: "La previsión sirve para comparar capacidad y coste real aprobado, no constituye una condición económica para el cliente.", validScale: "Una previsión vigente por obra con histórico de cambios; revisar al incorporar planificación por fase o profesional.", validFrom: "2026-12-06", validUntil: null, nextReview: "2027-03-06",
+    metrics: [metric("work_budget_revision_rate", "Cambios de previsión laboral", "audit_log"), metric("approved_work_cost_deviation", "Desviación del coste aprobado respecto a la previsión", "database")],
+    implementation: ["packages/domain/src/work-tracking.ts", "apps/api/src/application/use-cases/work-tracking.use-cases.ts"], tests: ["apps/api/src/application/use-cases/work-tracking.use-cases.test.ts"],
   },
   {
     id: "HOG-CAT-001", description: "Solo administración mantiene el catálogo; el estado de revisión determina su disponibilidad y archivar conserva el histórico comercial.", origin: "business", owner: "comercial",
@@ -221,13 +272,19 @@ export const BUSINESS_RULES = [
     id: "HOG-CAT-003", description: "Las partidas nuevas calculan su precio desde recursos unitarios, gastos generales y margen, conservando zona y versión.", origin: "business", owner: "comercial",
     assumption: "Una tarifa Madrid y el desglose por unidad permiten presupuestar con rapidez sin inventar ni ocultar el origen del coste.", validScale: "Una zona tarifaria; requiere tarifas por zona antes de operar en otros mercados.", validFrom: "2026-10-10", validUntil: null, nextReview: "2027-01-10",
     metrics: [metric("catalog_decomposition_coverage", "Partidas activas con desglose completo", "database"), metric("catalog_price_revision_rate", "Versiones de precio creadas por periodo", "database")],
-    implementation: ["packages/domain/src/catalog-pricing.ts", "apps/api/database/catalog-cost-composition.sql", "apps/api/src/application/use-cases/catalog.use-cases.ts"], tests: ["packages/domain/src/catalog-pricing.test.ts", "apps/api/src/infrastructure/database/catalog-pricing.migration.test.ts"],
+    implementation: ["packages/domain/src/catalog-pricing.ts", "apps/api/database/catalog-cost-composition.sql", "apps/api/src/application/use-cases/catalog.use-cases.ts"], tests: ["packages/domain/src/catalog-pricing.test.ts", "apps/api/src/application/use-cases/catalog.use-cases.test.ts", "apps/api/src/infrastructure/database/catalog-pricing.migration.test.ts"],
   },
   {
     id: "HOG-CAT-004", description: "Una edición o archivo de catálogo se rechaza si otra sesión modificó antes la misma partida.", origin: "technical", owner: "administracion",
     assumption: "Puede haber más de una sesión administrativa editando el catálogo y la última escritura silenciosa perdería trabajo o publicaría precios obsoletos.", validScale: "Concurrencia administrativa moderada sobre un catálogo único; revisar si se introduce edición masiva.", validFrom: "2026-10-13", validUntil: null, nextReview: "2027-01-13",
     metrics: [metric("catalog_edit_conflict_rate", "Ediciones de catálogo obsoletas rechazadas", "audit_log")],
     implementation: ["apps/api/src/application/use-cases/catalog.use-cases.ts", "apps/api/src/infrastructure/database/postgresRepositories.ts", "apps/web/src/features/catalog/CatalogManager.tsx"], tests: ["apps/api/src/application/use-cases/catalog.use-cases.test.ts"],
+  },
+  {
+    id: "HOG-CAT-005", description: "Archivar una partida conserva su histórico y puede señalar una sustituta existente y distinta, junto con una nota de revisión limitada.", origin: "business", owner: "administracion",
+    assumption: "Las propuestas históricas deben conservar la referencia original mientras las nuevas altas encuentran una alternativa mantenida.", validScale: "Un catálogo único con cadenas simples de sustitución; revisar antes de permitir equivalencias múltiples o por zona.", validFrom: "2026-12-06", validUntil: null, nextReview: "2027-03-06",
+    metrics: [metric("catalog_replacement_coverage", "Partidas archivadas con sustituta válida", "database"), metric("catalog_invalid_replacement_denial_rate", "Sustituciones inválidas rechazadas", "audit_log")],
+    implementation: ["packages/domain/src/entities/index.ts", "apps/api/src/application/use-cases/catalog.use-cases.ts", "apps/api/src/infrastructure/database/postgresRepositories.ts"], tests: ["apps/api/src/application/use-cases/catalog.use-cases.test.ts"],
   },
   {
     id: "HOG-FIN-002", description: "Cada obra nueva conserva instantáneas fiscales inmutables de la propuesta firmada y de cada orden aprobada, sin reinterpretar importes históricos.", origin: "legal_fiscal", owner: "administracion",
@@ -244,16 +301,23 @@ export const BUSINESS_RULES = [
     implementation: ["packages/domain/src/value-objects/index.ts", "apps/api/src/application/use-cases/estimate-validation.ts", "apps/api/src/application/use-cases/project-validation.ts"], tests: ["apps/api/src/application/use-cases/audit-regressions.test.ts", "apps/api/src/application/use-cases/work-tracking.use-cases.test.ts"],
   },
   {
-    id: "HOG-NTF-001", description: "Los cambios relevantes generan un aviso persistente y un correo al rol afectado, salvo contenido reservado o acciones del propio usuario.", origin: "business", owner: "operaciones",
+    id: "HOG-NTF-001", description: "Los cambios relevantes generan un aviso persistente y encolan un correo transaccional al rol afectado, salvo contenido reservado o acciones del propio usuario.", origin: "business", owner: "operaciones",
     assumption: "La campana y el correo son canales independientes derivados de un evento duradero; solo se avisa cuando existe una acción o información útil para el destinatario.", validScale: "Miles de usuarios y eventos con entrega por lotes; requiere preferencias y resúmenes antes de elevar sustancialmente la frecuencia.", validFrom: "2026-10-07", validUntil: null, nextReview: "2027-01-07",
     metrics: [metric("notification_channel_delivery_rate", "Entregas aceptadas por canal frente a encoladas", "database"), metric("notification_read_rate", "Avisos leídos frente a visibles", "database"), metric("notification_deduplication_rate", "Eventos duplicados descartados", "database")],
-    implementation: ["packages/domain/src/notifications.ts", "apps/api/src/application/notifications/user-notifications.ts", "apps/api/database/app-notifications.sql"], tests: ["packages/domain/src/notifications.test.ts", "apps/api/src/application/notifications/user-notifications.test.ts"],
+    implementation: ["packages/domain/src/notifications.ts", "apps/api/src/application/notifications/user-notifications.ts", "apps/api/src/infrastructure/database/userNotificationStore.ts", "apps/api/database/app-notifications.sql", "apps/web/src/features/notifications/components/NotificationBell.tsx"], tests: ["packages/domain/src/notifications.test.ts", "apps/api/src/application/notifications/user-notifications.test.ts"],
+  },
+  {
+    id: "HOG-NTF-002", description: "Las entregas fallidas tienen intentos acotados y solo se reactivan tras comprobar la no entrega, con operación idempotente y auditoría sin payloads sensibles.", origin: "security", owner: "operaciones", status: "draft",
+    blockedReason: "La recuperación ya exige confirmación y audita la cola, pero todavía debe identificar de forma individual al operador y consolidar la CLI heredada.",
+    assumption: "Reintentar una entrega ambigua sin consultar al proveedor puede duplicar correos, invitaciones o decisiones comunicadas.", validScale: "Las colas actuales de solicitudes, eventos, correo de usuario y acceso; revisar al cambiar de proveedor o ampliar canales.", validFrom: "2026-12-06", validUntil: null, nextReview: "2027-01-06",
+    metrics: [metric("notification_dead_letter_backlog", "Entregas agotadas pendientes de revisión", "database"), metric("notification_manual_retry_rate", "Reactivaciones manuales confirmadas", "audit_log")],
+    implementation: ["apps/api/src/infrastructure/database/userNotificationStore.ts", "apps/api/src/infrastructure/database/activationTokenRepositories.ts", "apps/api/scripts/notification-deadletters.mjs"], tests: ["apps/api/src/application/notifications/user-notifications.test.ts", "apps/api/src/interfaces/http/notificationRetryController.test.ts", "apps/api/src/infrastructure/database/audit-transactions.test.ts"],
   },
   {
     id: "HOG-SEC-004", description: "Cerrar sesión o cambiar contraseña, rol o activación revoca todas las sesiones emitidas anteriormente.", origin: "security", owner: "seguridad",
     assumption: "Un contador de sesión por usuario permite revocación inmediata sin almacenar cada token.", validScale: "Una empresa y miles de sesiones; MFA administrativo queda como control adicional antes de ampliar privilegios.", validFrom: "2026-09-20", validUntil: null, nextReview: "2026-12-20",
     metrics: [metric("session_revocation_count", "Sesiones invalidadas por cambios sensibles", "audit_log"), metric("revoked_token_attempt_rate", "Intentos con versiones de sesión antiguas")],
-    implementation: ["apps/api/src/application/use-cases/auth.use-cases.ts", "apps/api/src/interfaces/http/authController.ts", "apps/api/src/infrastructure/database/activationTokenRepositories.ts", "apps/api/database/schema.sql"], tests: ["apps/api/src/interfaces/http/authController.test.ts", "apps/api/src/application/use-cases/account-activation.use-cases.test.ts", "apps/api/src/infrastructure/database/audit-transactions.test.ts"],
+    implementation: ["apps/api/src/application/use-cases/auth.use-cases.ts", "apps/api/src/interfaces/http/authController.ts", "apps/api/src/infrastructure/database/activationTokenRepositories.ts", "apps/api/database/schema.sql", "apps/web/src/features/auth/auth.store.ts", "apps/web/src/shared/lib/api-client.ts"], tests: ["apps/api/src/interfaces/http/authController.test.ts", "apps/api/src/application/use-cases/account-activation.use-cases.test.ts", "apps/api/src/infrastructure/database/audit-transactions.test.ts", "apps/web/src/features/auth/auth.store.test.ts", "apps/web/src/shared/lib/api-client.test.ts"],
   },
   {
     id: "HOG-GOV-001", description: "Las operaciones económicas de riesgo requieren segregación o un control compensatorio proporcional.", origin: "security", owner: "direccion",
@@ -274,23 +338,42 @@ export const BUSINESS_RULES = [
     implementation: ["apps/api/src/application/use-cases/sales.use-cases.ts", "apps/api/src/infrastructure/database/postgresRepositories.ts"], tests: ["apps/api/src/application/use-cases/sales.use-cases.test.ts", "apps/api/src/infrastructure/database/repository-patches.test.ts"],
   },
   {
+    id: "HOG-COM-005", description: "Una oportunidad puede nacer sin cliente, pero debe vincularse a una cuenta cliente válida antes del primer presupuesto y después no puede reasignarse.", origin: "business", owner: "comercial",
+    assumption: "La vinculación estable evita que propuestas, firmas y obras cambien de propietario por una edición posterior.", validScale: "Una oportunidad por necesidad comercial y una cuenta cliente propietaria; revisar si se permiten copropietarios o empresas.", validFrom: "2026-12-06", validUntil: null, nextReview: "2027-03-06",
+    metrics: [metric("unlinked_opportunity_count", "Oportunidades aún sin cliente", "database"), metric("opportunity_reassignment_denial_rate", "Reasignaciones de cliente bloqueadas", "audit_log")],
+    implementation: ["packages/domain/src/entities/index.ts", "apps/api/src/application/use-cases/sales.use-cases.ts"], tests: ["apps/api/src/application/use-cases/security-regressions.test.ts", "apps/api/src/application/use-cases/sales.use-cases.test.ts"],
+  },
+  {
     id: "HOG-AUD-001", description: "El registro de auditoría es append-only y excluye secretos y texto libre innecesario.", origin: "security", owner: "seguridad",
     assumption: "La trazabilidad técnica debe resistir modificaciones desde la aplicación.", validScale: "Millones de eventos; requiere archivado cuando se apruebe la política de retención.", validFrom: "2026-09-20", validUntil: null, nextReview: "2026-12-20",
     metrics: [metric("audit_mutation_attempts", "Intentos de modificar el histórico", "audit_log"), metric("audit_persist_failure_rate", "Fallos al persistir eventos")],
-    implementation: ["apps/api/database/durable-audit.sql", "apps/api/src/infrastructure/audit/audit.subscriber.ts"], tests: ["apps/api/src/infrastructure/database/audit-transactions.test.ts"],
+    implementation: ["apps/api/database/durable-audit.sql", "apps/api/src/infrastructure/audit/audit.subscriber.ts", "apps/api/scripts/notification-deadletters.mjs", "apps/web/src/features/audit/audit-presentation.ts"], tests: ["apps/api/src/infrastructure/database/audit-transactions.test.ts", "apps/web/src/features/audit/audit-presentation.test.ts"],
   },
   {
-    id: "HOG-PRV-001", description: "Los datos personales se conservan solo durante el plazo aprobado y después se eliminan o anonimizan.", origin: "legal_fiscal", owner: "seguridad",
-    assumption: "Los plazos dependen de la finalidad y deben aprobarse con gestor o DPD antes de automatizar borrados.", validScale: "Cualquier escala; la ejecución automática queda bloqueada hasta aprobar la matriz de retención.", validFrom: "2026-09-20", validUntil: null, nextReview: "2026-12-20",
+    id: "HOG-PRV-001", description: "Los datos personales de negocio, auditoría, archivos y colas se conservan por finalidad; ningún borrado automático se activa hasta aprobar su plazo y forma de eliminación o anonimización.", origin: "legal_fiscal", owner: "seguridad",
+    assumption: "Los plazos dependen de la finalidad y deben aprobarse con gestor o DPD, incluyendo destinatarios, IP, agente de usuario, payloads de notificación y claves de almacenamiento.", validScale: "Cualquier escala; la ejecución automática queda bloqueada hasta aprobar la matriz de retención completa.", validFrom: "2026-09-20", validUntil: null, nextReview: "2026-12-20",
     metrics: [metric("retention_overdue_records", "Registros que superan el plazo aprobado"), metric("retention_job_failure_rate", "Fallos de eliminación o anonimización")],
     externalValidation: "gestor_y_dpd",
-    implementation: ["apps/api/database/schema.sql", "apps/web/src/features/legal/components/PrivacyPolicyPage.tsx"], tests: ["apps/api/src/infrastructure/database/audit-transactions.test.ts"],
+    implementation: ["apps/api/database/schema.sql", "apps/api/database/account-access-outbox.sql", "apps/api/database/notification-outbox.sql", "apps/api/database/app-notifications.sql", "apps/api/database/blob-cleanup-outbox.sql", "apps/web/src/features/legal/components/PrivacyPolicyPage.tsx"], tests: ["apps/api/src/infrastructure/database/audit-transactions.test.ts"],
   },
   {
-    id: "HOG-OPS-001", description: "Los listados operativos se paginan y agregan en servidor antes de superar su escala validada.", origin: "technical", owner: "operaciones",
+    id: "HOG-OPS-001", description: "Los listados operativos se paginan y agregan en servidor antes de superar su escala validada.", origin: "technical", owner: "operaciones", status: "draft",
+    blockedReason: "Persisten rutas y selectores heredados que cargan colecciones completas; deben migrarse antes de considerar efectiva la regla.",
     assumption: "Las colecciones completas solo son aceptables durante la fase de bajo volumen.", validScale: "Hasta 500 registros por colección; a partir de ahí la paginación es obligatoria.", validFrom: "2026-09-20", validUntil: null, nextReview: "2026-12-20",
     metrics: [metric("list_response_size", "Elementos devueltos por listado"), metric("list_p95_latency", "Latencia p95 de listados")],
     implementation: ["apps/api/src/infrastructure/database/postgresRepositories.ts", "apps/web/src/features/sales/components/SalesPipeline.tsx"], tests: ["apps/api/src/application/use-cases/sales.use-cases.test.ts", "apps/web/src/features/sales/api/sales.api.test.ts"],
+  },
+  {
+    id: "HOG-OPS-002", description: "El mantenimiento controlado por Hogaria muestra una vista explícita y hace que la API responda 503 no cacheable con tiempo de reintento.", origin: "technical", owner: "operaciones",
+    assumption: "La aplicación sigue ejecutándose durante un mantenimiento planificado; pausar el despliegue en la plataforma impide que el propio código muestre esa vista.", validScale: "Un despliegue web y API coordinado; revisar antes de separar orígenes o incorporar una página de contingencia externa.", validFrom: "2026-12-06", validUntil: null, nextReview: "2027-03-06",
+    metrics: [metric("maintenance_activation_count", "Activaciones planificadas del modo mantenimiento"), metric("maintenance_unexpected_error_rate", "Errores distintos de 503 durante mantenimiento")],
+    implementation: ["apps/api/src/interfaces/http/maintenance.ts", "apps/api/src/main.ts", "apps/web/src/app/main.tsx", "apps/web/src/features/maintenance/MaintenancePage.tsx"], tests: ["apps/api/src/interfaces/http/maintenance.test.ts", "apps/web/src/features/maintenance/maintenance-config.test.ts"],
+  },
+  {
+    id: "HOG-OPS-003", description: "Los resets destructivos solo apuntan a PostgreSQL local y las migraciones son versionadas, serializadas, atómicas y verificadas por checksum.", origin: "security", owner: "seguridad",
+    assumption: "La historia de esquema es inmutable y una migración aplicada nunca se reescribe; toda evolución posterior usa un archivo incremental nuevo.", validScale: "Una base PostgreSQL por entorno y un runner de despliegue; revisar antes de operar varias regiones o bases por cliente.", validFrom: "2026-12-06", validUntil: null, nextReview: "2027-01-06",
+    metrics: [metric("migration_checksum_mismatch_count", "Despliegues bloqueados por migraciones alteradas"), metric("non_local_reset_denial_count", "Resets bloqueados contra destinos no locales")],
+    implementation: ["apps/api/scripts/database-safety.mjs", "apps/api/scripts/reset-all.mjs", "apps/api/scripts/migrations.mjs", "apps/api/scripts/migrate.mjs"], tests: ["apps/api/src/infrastructure/database/reset-all.test.ts", "apps/api/src/infrastructure/database/migration-runner.test.ts"],
   },
   {
     id: "HOG-SLA-001", description: "No se comunica un plazo de respuesta comercial que no esté medido y alertado.", origin: "business", owner: "comercial",
@@ -323,7 +406,8 @@ export const BUSINESS_RULES = [
     implementation: ["apps/api/database/notification-outbox.sql", "apps/api/src/application/notifications/client-notifications.ts"], tests: ["apps/api/src/application/notifications/client-notifications.test.ts", "apps/api/src/application/use-cases/solicitud.use-cases.test.ts"],
   },
   {
-    id: "HOG-BIL-001", description: "Facturas y cobros usan estados explicitos y solo transiciones autorizadas.", origin: "legal_fiscal", owner: "administracion",
+    id: "HOG-BIL-001", description: "Facturas y cobros usarán estados explícitos y solo transiciones autorizadas cuando se active el módulo.", origin: "legal_fiscal", owner: "administracion", status: "draft",
+    blockedReason: "Existe el modelo de dominio, pero faltan validación del gestor, persistencia, casos de uso e interfaz antes de activarlo.",
     assumption: "El modelo se define antes de implementar emision, cobro y conciliacion.", validScale: "Una entidad fiscal y pagos en euros; pendiente de validar por gestor antes de activar el modulo.", validFrom: "2026-09-26", validUntil: null, nextReview: "2026-12-20", externalValidation: "gestor",
     metrics: [metric("invoice_transition_denial_rate", "Transiciones de factura rechazadas"), metric("payment_reconciliation_exception_rate", "Excepciones de conciliacion")],
     implementation: ["packages/domain/src/billing.ts"], tests: ["packages/domain/src/billing.test.ts"],
@@ -335,9 +419,19 @@ export const BUSINESS_RULES = [
     implementation: ["packages/domain/src/rules/index.ts"], tests: ["packages/domain/src/rules/rules.test.ts"],
   },
   {
-    id: "HOG-RET-002", description: "Administración solo elimina definitivamente borradores inéditos; las propuestas publicadas y las obras se anulan o archivan conservando su histórico.", origin: "business", owner: "administracion",
-    assumption: "La trazabilidad contractual, fiscal, documental y laboral prevalece sobre retirar un registro de los flujos operativos; archivar revoca acceso sin destruir relaciones históricas.", validScale: "Todo presupuesto y obra, con conservación de versiones, firmas, equipo asignado, documentos, órdenes y jornadas.", validFrom: "2026-10-12", validUntil: null, nextReview: "2027-01-13",
+    id: "HOG-RET-002", description: "Administración solo elimina definitivamente borradores inéditos; anular una propuesta o archivar una obra exige un motivo visible para el cliente y conserva todo el histórico.", origin: "business", owner: "administracion",
+    assumption: "La trazabilidad contractual, fiscal, documental y laboral prevalece sobre retirar un registro; el motivo explica el cierre al cliente sin exponer notas internas.", validScale: "Todo presupuesto y obra, con conservación de versiones, firmas, motivos, equipo asignado, documentos, órdenes y jornadas.", validFrom: "2026-10-12", validUntil: null, nextReview: "2027-01-13",
     metrics: [metric("draft_delete_count", "Borradores inéditos eliminados", "audit_log"), metric("administrative_cancellation_count", "Propuestas anuladas y obras archivadas", "audit_log"), metric("archived_project_mutation_denial_rate", "Mutaciones bloqueadas sobre obras archivadas", "not_instrumented")],
     implementation: ["packages/domain/src/workflows.ts", "apps/api/src/application/use-cases/sales.use-cases.ts", "apps/api/src/application/use-cases/project.use-cases.ts", "apps/api/src/application/use-cases/file.use-cases.ts", "apps/api/src/application/use-cases/work-tracking.use-cases.ts", "apps/api/database/project-retention-hardening.sql"], tests: ["apps/api/src/application/use-cases/sales.use-cases.test.ts", "apps/api/src/application/use-cases/project-professionals.use-cases.test.ts", "apps/api/src/application/use-cases/security-regressions.test.ts", "apps/api/src/application/use-cases/work-tracking.use-cases.test.ts", "apps/api/src/infrastructure/database/audit-transactions.test.ts"],
   },
-] as const satisfies readonly BusinessRuleMetadata[];
+] as const satisfies readonly RuleDefinition[];
+
+export const BUSINESS_RULES: readonly BusinessRuleMetadata[] = RULE_DEFINITIONS.map((definition) => {
+  const rule: RuleDefinition = definition;
+  return {
+    status: "effective",
+    validationStatus: rule.externalValidation ? "pending" : "not_required",
+    reviewedAt: BUSINESS_RULES_REVIEWED_AT,
+    ...rule,
+  };
+});

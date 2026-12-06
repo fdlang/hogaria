@@ -23,7 +23,9 @@ export function inspectProductionEnvironment(env) {
   if (env.CRON_SECRET && env.CRON_SECRET.length < 32) errors.push("CRON_SECRET debe tener al menos 32 caracteres");
   if (env.NOTIFICATION_RETRY_SECRET && env.NOTIFICATION_RETRY_SECRET.length < 32) errors.push("NOTIFICATION_RETRY_SECRET debe tener al menos 32 caracteres");
   if (env.CRON_SECRET && env.CRON_SECRET === env.NOTIFICATION_RETRY_SECRET) errors.push("CRON_SECRET y NOTIFICATION_RETRY_SECRET deben ser distintos");
-  if (env.CLIENT_NOTIFICATIONS_ENABLED === "true") {
+  if (env.CLIENT_NOTIFICATIONS_ENABLED !== "true") {
+    errors.push("CLIENT_NOTIFICATIONS_ENABLED debe ser true para garantizar avisos por correo");
+  } else {
     for (const name of ["RESEND_API_KEY", "EMAIL_FROM", "APP_URL", "CRON_SECRET"]) {
       if (!env[name]) errors.push(`${name} es obligatoria con las notificaciones activas`);
     }

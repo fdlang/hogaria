@@ -199,7 +199,7 @@ export function ProjectDetail({ apis, projectId, onBack }: Props) {
         actions={<>
           <ProjectStatusBadge estado={p.estado} />
           {p.archivedAt && <Badge color="#71685e">ARCHIVADO</Badge>}
-          {isProfesional && !p.archivedAt && ["planificacion", "en_curso"].includes(p.estado) && (
+          {isProfesional && !p.archivedAt && p.estado === "en_curso" && (
             <a className="professional-work-link" href={`#/profesional/work?projectId=${p.id}`}>
               Registrar trabajo
             </a>
