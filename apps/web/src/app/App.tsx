@@ -39,6 +39,7 @@ const AdminProfesionales = lazy(() => import("@/features/users/components/AdminP
 const AdminActivity = lazy(() => import("@/features/audit/components/AdminActivity").then(module => ({ default: module.AdminActivity })));
 const LoginPage = lazy(() => import("@/features/auth/components/LoginPage").then(module => ({ default: module.LoginPage })));
 const ActivateAccountPage = lazy(() => import("@/features/auth/components/ActivateAccountPage").then(module => ({ default: module.ActivateAccountPage })));
+const ForgotPasswordPage = lazy(() => import("@/features/auth/components/ForgotPasswordPage").then(module => ({ default: module.ForgotPasswordPage })));
 const PrivacyPolicyPage = lazy(() => import("@/features/legal/components/PrivacyPolicyPage").then(module => ({ default: module.PrivacyPolicyPage })));
 
 interface AllApis {
@@ -70,6 +71,7 @@ export function App({ apis }: { apis: AllApis }) {
     { path: "#/",      element: <PublicLandingRoute apis={apis} /> },
     { path: "#/privacidad", element: <PrivacyPolicyPage /> },
     { path: "#/login", element: <LoginRoute /> },
+    { path: "#/recuperar-acceso", element: <ForgotPasswordPage api={apis.users} /> },
     { path: "#/activar-cuenta", element: <ActivateAccountPage api={apis.users} /> },
 
     // Admin

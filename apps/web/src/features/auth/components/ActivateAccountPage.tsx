@@ -60,8 +60,8 @@ export function ActivateAccountPage({ api }: { api: UsersApi }) {
         <Button onClick={() => { window.location.hash = "#/login"; }}>Iniciar sesión</Button>
       </> : !token ? <>
         <h1>Enlace no válido</h1>
-        <p role="alert">Este enlace no es válido o ya no está disponible. Solicita uno nuevo al administrador.</p>
-        <Button onClick={() => { window.location.hash = "#/login"; }}>Volver al acceso</Button>
+        <p role="alert">Este enlace no es válido o ya no está disponible. Solicita un nuevo enlace desde la recuperación de acceso.</p>
+        <Button onClick={() => { window.location.hash = "#/recuperar-acceso"; }}>Solicitar otro enlace</Button>
       </> : <form onSubmit={submit}>
         <h1>Crea tu contraseña</h1>
         <p style={{ color: "#71685e" }}>Define una contraseña segura para acceder a tu área privada.</p>

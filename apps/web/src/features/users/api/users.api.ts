@@ -44,6 +44,7 @@ export class UsersApi {
   delete(id: number): Promise<void> { return this.http.delete(`/users/${id}`); }
   reactivate(id: number): Promise<{ sent: boolean; status: "sent" | "queued" | "existing_or_in_progress"; expiresAt?: string; email: string }> { return this.http.post(`/users/${id}/reactivate`, {}); }
   resetAccess(id: number): Promise<{ sent: boolean; status: "sent" | "queued" | "existing_or_in_progress"; expiresAt?: string; email: string }> { return this.http.post(`/users/${id}/reset-access`, {}); }
+  requestPasswordReset(email: string): Promise<{ accepted: true; message: string }> { return this.http.post("/auth/password-reset", { email }); }
   activateAccount(token: string, password: string): Promise<void> { return this.http.post("/auth/activate", { token, password }); }
   listProfessionalDocuments(id: number): Promise<ProfessionalDocumentDTO[]> { return this.http.get(`/professionals/${id}/documents`); }
   async uploadProfessionalDocument(id: number, file: File): Promise<ProfessionalDocumentDTO> {

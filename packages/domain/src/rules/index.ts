@@ -54,10 +54,10 @@ const RULE_DEFINITIONS = [
     implementation: ["apps/api/src/application/use-cases/file.use-cases.ts"], tests: ["apps/api/src/application/use-cases/audit-regressions.test.ts", "apps/api/src/application/use-cases/security-regressions.test.ts"],
   },
   {
-    id: "HOG-SEC-003", description: "El alta, la reactivación y el restablecimiento de acceso reservan de forma atómica un único enlace vigente, de un solo uso y con entrega duradera.", origin: "security", owner: "seguridad",
-    assumption: "El correo es el canal verificado de incorporación y recuperación; un fallo ambiguo de entrega no debe invalidar el enlace reservado ni crear otro competidor.", validScale: "Altas y recuperaciones por lotes moderados, con cinco intentos y una ventana máxima de entrega inferior a la validez del enlace.", validFrom: "2026-09-20", validUntil: null, nextReview: "2026-12-20",
+    id: "HOG-SEC-003", description: "El alta, la reactivación y la recuperación autónoma reservan de forma atómica un único enlace vigente, de un solo uso y con entrega duradera, sin revelar si el email existe.", origin: "security", owner: "seguridad",
+    assumption: "El correo es el canal verificado de incorporación y recuperación; el administrador nunca conoce la contraseña y un fallo ambiguo de entrega no debe invalidar el enlace reservado ni crear otro competidor.", validScale: "Altas y recuperaciones por lotes moderados, con límites por IP y cuenta, cinco intentos de entrega y una validez de 24 horas.", validFrom: "2026-09-20", validUntil: null, nextReview: "2027-03-11",
     metrics: [metric("activation_expiry_rate", "Invitaciones caducadas sin activación", "database"), metric("account_access_outbox_backlog", "Accesos pendientes o fallidos en la cola duradera", "database"), metric("duplicate_identity_attempt_rate", "Altas duplicadas bloqueadas")],
-    implementation: ["apps/api/src/application/use-cases/account-activation.use-cases.ts", "apps/api/src/infrastructure/database/activationTokenRepositories.ts", "apps/api/database/account-access-outbox.sql"], tests: ["apps/api/src/application/use-cases/account-activation.use-cases.test.ts", "apps/api/src/infrastructure/database/audit-transactions.test.ts"],
+    implementation: ["apps/api/src/application/use-cases/account-activation.use-cases.ts", "apps/api/src/infrastructure/database/activationTokenRepositories.ts", "apps/api/database/account-access-outbox.sql", "apps/web/src/features/auth/components/ForgotPasswordPage.tsx"], tests: ["apps/api/src/application/use-cases/account-activation.use-cases.test.ts", "apps/api/src/infrastructure/database/audit-transactions.test.ts"],
   },
   {
     id: "HOG-SEC-005", description: "La documentación laboral del profesional es privada y solo la administra el rol de administración.", origin: "security", owner: "seguridad",
@@ -91,7 +91,7 @@ const RULE_DEFINITIONS = [
   },
   {
     id: "HOG-USR-001", description: "Siempre debe permanecer al menos un administrador activo.", origin: "security", owner: "direccion",
-    assumption: "La continuidad operativa depende de administradores internos sin autoservicio de recuperación privilegiada.", validScale: "Una empresa con uno o varios administradores.", validFrom: "2026-09-20", validUntil: null, nextReview: "2026-12-20",
+    assumption: "La continuidad operativa exige conservar al menos una cuenta administrativa activa; recuperar su contraseña por correo no modifica su rol ni su estado.", validScale: "Una empresa con uno o varios administradores.", validFrom: "2026-09-20", validUntil: null, nextReview: "2027-03-11",
     metrics: [metric("last_admin_block_count", "Intentos bloqueados de desactivar al último administrador", "audit_log"), metric("active_admin_count", "Administradores activos", "database")],
     implementation: ["apps/api/src/application/use-cases/user.use-cases.ts", "apps/api/src/infrastructure/database/postgresRepositories.ts"], tests: ["apps/api/src/application/use-cases/security-regressions.test.ts", "apps/api/src/infrastructure/database/audit-transactions.test.ts"],
   },

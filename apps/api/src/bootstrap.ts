@@ -238,7 +238,7 @@ export async function buildApp(): Promise<AppDependencies> {
     ? new PostgresActivationTokenRepository(pool, createAccountAccessCipher(process.env.ACCOUNT_ACCESS_ENCRYPTION_KEY))
     : new InMemoryActivationTokenRepository(users as InMemoryUserRepository);
   configureActivationPasswordHasher(value => hasher.hash(value));
-  const activation = new AccountActivationUseCases(users, activationTokens, new ResendTransactionalEmail(process.env.RESEND_API_KEY, process.env.EMAIL_FROM), process.env.APP_URL ?? "http://localhost:5173", undefined, events);
+  const activation = new AccountActivationUseCases(users, activationTokens, new ResendTransactionalEmail(process.env.RESEND_API_KEY, process.env.EMAIL_FROM), process.env.APP_URL ?? "http://localhost:5173", undefined, events, cooldown);
 
   // Development seed. PostgreSQL deployments use the same credentials only
   // during the first bootstrap; override all values through environment vars.

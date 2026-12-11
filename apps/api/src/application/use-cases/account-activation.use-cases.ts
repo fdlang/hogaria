@@ -1,8 +1,10 @@
 import type { IUserRepository } from "@reformapro/domain/repositories";
-import { ConflictError, ForbiddenError, ValidationError } from "@reformapro/domain/errors";
+import { ConflictError, ForbiddenError, RateLimitError, ValidationError } from "@reformapro/domain/errors";
 import type { ClientContext } from "./auth.use-cases.js";
-import { ACCOUNT_PASSWORD_REQUIREMENTS, isValidAccountPassword } from "@reformapro/domain";
+import { ABUSE_LIMITS, ACCOUNT_PASSWORD_REQUIREMENTS, isValidAccountPassword } from "@reformapro/domain";
 import type { IEventEmitter } from "@reformapro/domain/events";
+import type { ICooldownGate } from "./solicitud.use-cases.js";
+import { Email } from "@reformapro/domain/value-objects";
 
 export interface ActivationToken { userId: number; tokenHash: string; expiresAt: Date; usedAt: Date | null; }
 export interface ActivationDelivery {
@@ -35,7 +37,7 @@ const tokenHash = async (token: string) => Array.from(new Uint8Array(await crypt
 const newToken = () => base64Url(crypto.getRandomValues(new Uint8Array(32)));
 
 export class AccountActivationUseCases {
-  constructor(private readonly users: IUserRepository, private readonly tokens: IActivationTokenRepository, private readonly email: ITransactionalEmail, private readonly appUrl: string, private readonly ttlMs = 24 * 60 * 60 * 1000, private readonly events?: IEventEmitter) {}
+  constructor(private readonly users: IUserRepository, private readonly tokens: IActivationTokenRepository, private readonly email: ITransactionalEmail, private readonly appUrl: string, private readonly ttlMs = 24 * 60 * 60 * 1000, private readonly events?: IEventEmitter, private readonly resetGate?: ICooldownGate, private readonly minimumPublicResponseMs = 250) {}
   ensureConfigured() {
     let hasPublicUrl = false;
     try {
@@ -70,10 +72,36 @@ export class AccountActivationUseCases {
     });
     return this.deliverAccess(user, context, "password_reset");
   }
+  async requestPasswordReset(rawEmail: string, context: ClientContext) {
+    this.ensureConfigured();
+    const email = Email.of(rawEmail).value;
+    if (!this.resetGate) throw new ConflictError("El servicio de recuperación no está configurado");
+    const [ipAllowed, accountAllowed] = await Promise.all([
+      this.resetGate.check(`password-reset:ip:${context.ip}`, ABUSE_LIMITS.passwordResetIp.limit, ABUSE_LIMITS.passwordResetIp.windowMs),
+      this.resetGate.check(`password-reset:account:${email}`, ABUSE_LIMITS.passwordResetAccount.limit, ABUSE_LIMITS.passwordResetAccount.windowMs),
+    ]);
+    if (!ipAllowed || !accountAllowed) throw new RateLimitError("Has solicitado demasiados enlaces. Espera antes de volver a intentarlo.");
+
+    const startedAt = Date.now();
+    const user = await this.users.findByEmail(email);
+    if (user?.activo && user.accountStatus === "active") {
+      await this.events?.emit({
+        type: "UserAccessResetRequested", eventId: crypto.randomUUID(), occurredAt: new Date(),
+        actorId: user.id, actorName: user.nombre, ip: context.ip, userAgent: context.userAgent, userId: user.id,
+      }).catch(() => undefined);
+      await this.deliverAccess(user, context, "password_reset", false);
+    } else {
+      await tokenHash(newToken());
+    }
+    const remaining = this.minimumPublicResponseMs - (Date.now() - startedAt);
+    if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
+    return { accepted: true as const };
+  }
   private async deliverAccess(
     user: NonNullable<Awaited<ReturnType<IUserRepository["findById"]>>>,
     context: ClientContext,
     purpose: "activation" | "password_reset",
+    deliverImmediately = true,
   ) {
     const reactivating = user.accountStatus === "archived";
     const token = newToken(); const expiresAt = new Date(Date.now() + this.ttlMs); const hash = await tokenHash(token);
@@ -83,6 +111,7 @@ export class AccountActivationUseCases {
     if (!reserved) {
       return { sent: false as const, status: "existing_or_in_progress" as const, email: user.email.value, requestedBy: context.ip };
     }
+    if (!deliverImmediately) return { sent: false as const, status: "queued" as const, expiresAt, email: user.email.value, requestedBy: context.ip };
     const sent = await this.deliver(hash);
     return { sent, status: sent ? "sent" as const : "queued" as const, expiresAt, email: user.email.value, requestedBy: context.ip };
   }

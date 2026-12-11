@@ -77,8 +77,8 @@ export function LoginPage({ onSuccess, onBack }: Props) {
         )}
       </form>
 
-      <p style={{ fontSize: 12, color: "#85786b", textAlign: "center", marginTop: 20 }}>
-        ¿Problemas para acceder? Contacta con el administrador
+      <p style={{ fontSize: 13, textAlign: "center", marginTop: 20 }}>
+        <a href="#/recuperar-acceso" style={{ color: "var(--copper-dark)" }}>¿Has olvidado tu contraseña?</a>
       </p>
     </div>
     </section>

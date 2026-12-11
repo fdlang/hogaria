@@ -1,11 +1,13 @@
-- Estado: tres pendientes técnicos cerrados en código local; cambios no desplegados.
+- Estado: recuperación autónoma de contraseña implementada localmente; cambios no desplegados.
 - Seguridad: accesos pendientes cifrados con AES-256-GCM y clave dedicada.
 - Seguridad: preflight bloquea claves inválidas y payloads de acceso sin cifrar.
 - Operación: reintentos dead letter exigen confirmación y administrador activo atribuible.
 - Operación: una única CLI gestiona dead letters; la anterior queda retirada.
+- Acceso: respuesta neutra, límites por IP/cuenta y enlace cifrado de un solo uso.
+- Acceso: administradores y Hogaria no conocen ni recuperan contraseñas.
 - Escala: catálogo paginado y filtrado en servidor; selectores consumen páginas acotadas.
 - Escala validada: hasta 500 registros por selector; después requiere búsqueda remota.
-- Validación: typecheck completo; 297 pruebas API, 83 web y 37 dominio correctas.
+- Validación: typecheck completo; 299 pruebas API, 83 web y 37 dominio correctas.
 - Validación: builds de API, web y bundle serverless correctos.
 - Pendiente despliegue: configurar clave y convertir la cola en mantenimiento autorizado.
 - Pendiente externo: firma, fiscalidad, retención y jornadas siguen a validar por asesoría, gestor o DPD.

@@ -44,6 +44,15 @@ export function userController(deps: {
       try { const body = req.body as { token?: string; password?: string }; await deps.activation.activate(body.token ?? "", body.password ?? ""); return { status: 204, body: null }; } catch (e) { return toHttpError(e); }
     },
 
+    async requestPasswordReset(req: HttpRequest): Promise<HttpResponse> {
+      try {
+        const body = req.body as { email?: unknown } | null;
+        if (!body || typeof body.email !== "string") throw new ValidationError("Email obligatorio", "email");
+        await deps.activation.requestPasswordReset(body.email, ctxOf(req));
+        return { status: 202, body: { accepted: true, message: "Si existe una cuenta activa con ese email, recibirás un enlace para crear una nueva contraseña." } };
+      } catch (e) { return toHttpError(e); }
+    },
+
     async reactivate(req: HttpRequest & { actorId: number; params: { id: string } }): Promise<HttpResponse> {
       try {
         const result = await deps.activation.invite(req.actorId, idOf(req.params.id), ctxOf(req));

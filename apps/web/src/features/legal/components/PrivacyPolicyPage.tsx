@@ -109,6 +109,7 @@ export function PrivacyPolicyPage() {
         <h2>9. Seguridad y almacenamiento en el navegador</h2>
         <p>
           Aplicamos medidas técnicas y organizativas destinadas a limitar el acceso, proteger documentos y mantener la trazabilidad.
+          Las contraseñas no son visibles ni recuperables por Hogaria o sus administradores: se almacenan mediante hash y, si se olvidan, la persona usuaria define una nueva mediante un enlace personal, temporal y de un solo uso enviado a su email.
           El área privada utiliza almacenamiento de sesión del navegador para mantener el acceso y completar procesos de activación.
           Actualmente no utilizamos cookies analíticas ni publicitarias. Si se incorporan tecnologías no necesarias, se informará y
           solicitará el consentimiento antes de activarlas.

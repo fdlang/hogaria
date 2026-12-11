@@ -111,6 +111,7 @@ function getRuntime(): Promise<Runtime> {
   route("GET",  "/auth/me",     async req => auth.me(req)),
   route("POST", "/auth/logout", async req => auth.logout(req as never), { protected: true }),
   route("POST", "/auth/activate", async req => users.activate(req)),
+  route("POST", "/auth/password-reset", async req => users.requestPasswordReset(req)),
 
   // Commercial pipeline: opportunity -> versioned estimate -> project.
   route("GET", "/estimates/:id/pdf", documents.pdf, { protected:true }),

@@ -3,6 +3,7 @@ import { Email } from "@reformapro/domain/value-objects";
 import { InMemoryUserRepository } from "../../infrastructure/database/inMemoryRepositories.js";
 import { InMemoryActivationTokenRepository } from "../../infrastructure/database/activationTokenRepositories.js";
 import { AccountActivationUseCases, configureActivationPasswordHasher } from "./account-activation.use-cases.js";
+import { InMemoryCooldownGate } from "./solicitud.use-cases.js";
 
 const hasher = {
   hash: async (value: string) => `hash:${value}`,
@@ -71,6 +72,36 @@ describe("AccountActivationUseCases", () => {
     expect((await users.verifyPassword(client.email.value, "NuevaClave2026"))?.id).toBe(client.id);
     expect((await users.findById(client.id))?.sessionVersion).toBe(previousSessionVersion + 1);
     await expect(useCases.activate(token, "OtraClave2026")).rejects.toThrow("caducado");
+  });
+
+  it("lets an active user request a queued reset without revealing account existence", async () => {
+    const users = new InMemoryUserRepository(hasher);
+    const client = await users.save({ id: 0, email: Email.of("self-service@hogaria.test"), nombre: "Cliente", rol: "cliente", activo: true, accountStatus: "active", createdAt: new Date() }, "hash:old");
+    const tokens = new InMemoryActivationTokenRepository(users);
+    let deliveries = 0;
+    const useCases = new AccountActivationUseCases(users, tokens, {
+      isConfigured: () => true,
+      sendActivation: async () => { deliveries += 1; },
+    }, "https://hogaria.test", undefined, undefined, new InMemoryCooldownGate(), 0);
+
+    await expect(useCases.requestPasswordReset(" SELF-SERVICE@HOGARIA.TEST ", { ip: "203.0.113.8", userAgent: "vitest" }))
+      .resolves.toEqual({ accepted: true });
+    await expect(useCases.requestPasswordReset("missing@hogaria.test", { ip: "203.0.113.8", userAgent: "vitest" }))
+      .resolves.toEqual({ accepted: true });
+    expect(deliveries).toBe(0);
+    await expect(tokens.claimDelivery()).resolves.toMatchObject({ to: client.email.value, purpose: "password_reset" });
+  });
+
+  it("rate limits repeated public reset requests by account", async () => {
+    const users = new InMemoryUserRepository(hasher);
+    const useCases = new AccountActivationUseCases(users, new InMemoryActivationTokenRepository(users), {
+      isConfigured: () => true, sendActivation: async () => undefined,
+    }, "https://hogaria.test", undefined, undefined, new InMemoryCooldownGate(), 0);
+    const context = { ip: "203.0.113.9", userAgent: "vitest" };
+    await useCases.requestPasswordReset("absent@hogaria.test", context);
+    await useCases.requestPasswordReset("absent@hogaria.test", context);
+    await useCases.requestPasswordReset("absent@hogaria.test", context);
+    await expect(useCases.requestPasswordReset("absent@hogaria.test", context)).rejects.toMatchObject({ code: "RATE_LIMIT" });
   });
 
   it("does not use password reset to reactivate an archived account", async () => {
