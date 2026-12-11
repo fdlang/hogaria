@@ -1,13 +1,14 @@
-- Estado: recuperación autónoma de contraseña implementada localmente; cambios no desplegados.
-- Seguridad: accesos pendientes cifrados con AES-256-GCM y clave dedicada.
-- Seguridad: preflight bloquea claves inválidas y payloads de acceso sin cifrar.
-- Operación: reintentos dead letter exigen confirmación y administrador activo atribuible.
-- Operación: una única CLI gestiona dead letters; la anterior queda retirada.
-- Acceso: respuesta neutra, límites por IP/cuenta y enlace cifrado de un solo uso.
-- Acceso: administradores y Hogaria no conocen ni recuperan contraseñas.
-- Escala: catálogo paginado y filtrado en servidor; selectores consumen páginas acotadas.
-- Escala validada: hasta 500 registros por selector; después requiere búsqueda remota.
-- Validación: typecheck completo; 299 pruebas API, 83 web y 37 dominio correctas.
-- Validación: builds de API, web y bundle serverless correctos.
-- Pendiente despliegue: configurar clave y convertir la cola en mantenimiento autorizado.
-- Pendiente externo: firma, fiscalidad, retención y jornadas siguen a validar por asesoría, gestor o DPD.
+- Estado: recuperación autónoma y acceso paginado por rol desplegados y verificados en producción.
+- Acceso: enlace de un solo uso, respuesta neutra, límites por IP/cuenta y sesiones anteriores revocadas al cambiar contraseña.
+- Entrega: correo inmediato mediante `waitUntil`; outbox cifrado y proceso periódico actúan como respaldo.
+- Proyectos: cliente por propiedad, profesional por asignación y administrador con acceso completo; archivados ocultos fuera de administración.
+- Reglas: catálogo revisado el 11/12/2026; actualizadas HOG-SEC-001, HOG-SEC-003, HOG-OPS-001 y HOG-RATE-001.
+- Validación vigente: 299 pruebas API, 83 web y 37 dominio; typecheck y builds correctos antes de esta auditoría documental.
+- Contabilidad: dos Excel retirados del tracking y excluidos mediante `.gitignore`; copias locales conservadas y limpieza del commit remoto `611bdc5` pendiente de autorización.
+- Prioridad alta: `undici@6.28.1` llega mediante Vercel Blob y mantiene un aviso de seguridad de producción.
+- Prioridad alta: confirmar `NOTIFICATION_RETRIES_ENABLED=true`, `APP_URL` y `NOTIFICATION_RETRY_SECRET` en GitHub para reintentos cada 15 minutos.
+- Prioridad alta: actualizar fixtures E2E al contrato paginado de proyectos y cubrir el flujo cliente que falló en producción.
+- Prioridad media: corregir el estado falso “0 obras” durante carga/error y validar `ProjectPage` en runtime.
+- Prioridad media: eliminar N+1 de actor en DTO paginado y planificar índice para asignaciones profesionales antes de escalar.
+- Prioridad media: incorporar el adaptador serverless `waitUntil` al build/test de CI y cubrir recuperación de contraseña en frontend.
+- Pendiente externo: política de privacidad, fiscalidad, retención y jornadas siguen sujetas a validación profesional.

@@ -34,7 +34,7 @@ export interface BusinessRuleMetadata {
 
 const metric = (id: string, meaning: string, source: RuleMetric["source"] = "not_instrumented"): RuleMetric => ({ id, meaning, source });
 
-export const BUSINESS_RULES_REVIEWED_AT = "2026-12-06" as const;
+export const BUSINESS_RULES_REVIEWED_AT = "2026-12-11" as const;
 
 type RuleDefinition = Omit<BusinessRuleMetadata, "status" | "validationStatus" | "reviewedAt"> &
   Partial<Pick<BusinessRuleMetadata, "status" | "validationStatus" | "reviewedAt">>;
@@ -45,7 +45,7 @@ const RULE_DEFINITIONS = [
     assumption: "Los tres roles actuales bastan para expresar propiedad y asignación.", validScale: "Una empresa y hasta miles de proyectos con asignaciones explícitas.", validFrom: "2026-09-20", validUntil: null, nextReview: "2026-12-20",
     metrics: [metric("authorization_denial_rate", "Denegaciones por comprobaciones de propiedad", "audit_log"), metric("cross_tenant_incidents", "Incidentes confirmados de acceso ajeno")],
     implementation: ["packages/domain/src/services/index.ts", "packages/domain/src/repositories/index.ts", "apps/api/src/application/use-cases/project.use-cases.ts", "apps/api/src/application/use-cases/file.use-cases.ts", "apps/api/src/infrastructure/database/postgresRepositories.ts"],
-    tests: ["apps/api/src/application/use-cases/security-regressions.test.ts", "apps/api/src/application/use-cases/project-professionals.use-cases.test.ts"],
+    tests: ["apps/api/src/application/use-cases/security-regressions.test.ts", "apps/api/src/application/use-cases/project-professionals.use-cases.test.ts", "apps/api/src/application/use-cases/sales.use-cases.test.ts"],
   },
   {
     id: "HOG-SEC-002", description: "Los documentos se muestran según rol y clasificación, manteniendo contratos, facturas y reservados fuera del profesional.", origin: "security", owner: "seguridad",
@@ -54,10 +54,10 @@ const RULE_DEFINITIONS = [
     implementation: ["apps/api/src/application/use-cases/file.use-cases.ts"], tests: ["apps/api/src/application/use-cases/audit-regressions.test.ts", "apps/api/src/application/use-cases/security-regressions.test.ts"],
   },
   {
-    id: "HOG-SEC-003", description: "El alta, la reactivación y la recuperación autónoma reservan de forma atómica un único enlace vigente, de un solo uso y con entrega duradera, sin revelar si el email existe.", origin: "security", owner: "seguridad",
-    assumption: "El correo es el canal verificado de incorporación y recuperación; el administrador nunca conoce la contraseña y un fallo ambiguo de entrega no debe invalidar el enlace reservado ni crear otro competidor.", validScale: "Altas y recuperaciones por lotes moderados, con límites por IP y cuenta, cinco intentos de entrega y una validez de 24 horas.", validFrom: "2026-09-20", validUntil: null, nextReview: "2027-03-11",
+    id: "HOG-SEC-003", description: "El alta, la reactivación y la recuperación autónoma reservan de forma atómica un único enlace vigente, de un solo uso y con entrega inmediata desacoplada y duradera, sin revelar si el email existe.", origin: "security", owner: "seguridad",
+    assumption: "El correo es el canal verificado de incorporación y recuperación; el administrador nunca conoce la contraseña, el fast path serverless cubre la entrega normal y el procesador periódico de 15 minutos permanece habilitado como respaldo de fallos ambiguos.", validScale: "Altas y recuperaciones por lotes moderados, con límites por IP y cuenta, hasta cinco intentos dentro de la ventana idempotente del proveedor y una validez de 24 horas.", validFrom: "2026-09-20", validUntil: null, nextReview: "2027-03-11",
     metrics: [metric("activation_expiry_rate", "Invitaciones caducadas sin activación", "database"), metric("account_access_outbox_backlog", "Accesos pendientes o fallidos en la cola duradera", "database"), metric("duplicate_identity_attempt_rate", "Altas duplicadas bloqueadas")],
-    implementation: ["apps/api/src/application/use-cases/account-activation.use-cases.ts", "apps/api/src/infrastructure/database/activationTokenRepositories.ts", "apps/api/database/account-access-outbox.sql", "apps/web/src/features/auth/components/ForgotPasswordPage.tsx"], tests: ["apps/api/src/application/use-cases/account-activation.use-cases.test.ts", "apps/api/src/infrastructure/database/audit-transactions.test.ts"],
+    implementation: ["api/[...].ts", "api/_handler.ts", "apps/api/src/main.ts", "apps/api/src/application/use-cases/account-activation.use-cases.ts", "apps/api/src/infrastructure/database/activationTokenRepositories.ts", "apps/api/src/infrastructure/email/resendTransactionalEmail.ts", "apps/api/database/account-access-outbox.sql", "apps/web/src/features/auth/components/ForgotPasswordPage.tsx"], tests: ["apps/api/src/application/use-cases/account-activation.use-cases.test.ts", "apps/api/src/infrastructure/database/audit-transactions.test.ts"],
   },
   {
     id: "HOG-SEC-005", description: "La documentación laboral del profesional es privada y solo la administra el rol de administración.", origin: "security", owner: "seguridad",
@@ -358,7 +358,7 @@ const RULE_DEFINITIONS = [
     id: "HOG-OPS-001", description: "Los listados operativos se paginan y filtran en servidor; las respuestas de las aplicaciones Hogaria quedan acotadas.", origin: "technical", owner: "operaciones",
     assumption: "Una página de hasta cien registros mantiene estable el tiempo de respuesta; los selectores de trabajo pueden reunir varias páginas solo dentro de la escala validada.", validScale: "Hasta 500 registros por selector y cualquier volumen en listados paginados; antes de superar ese umbral los selectores deben incorporar búsqueda remota.", validFrom: "2026-09-20", validUntil: null, nextReview: "2027-03-06",
     metrics: [metric("list_response_size", "Elementos devueltos por listado"), metric("list_p95_latency", "Latencia p95 de listados")],
-    implementation: ["apps/api/src/infrastructure/database/postgresRepositories.ts", "apps/api/src/interfaces/http/catalogController.ts", "apps/web/src/features/sales/components/SalesPipeline.tsx", "apps/web/src/features/catalog/useCatalog.ts", "apps/web/src/features/catalog/CatalogManager.tsx"], tests: ["apps/api/src/application/use-cases/sales.use-cases.test.ts", "apps/api/src/application/use-cases/catalog.use-cases.test.ts", "apps/web/src/features/sales/api/sales.api.test.ts"],
+    implementation: ["packages/domain/src/repositories/index.ts", "apps/api/src/application/use-cases/project.use-cases.ts", "apps/api/src/infrastructure/database/postgresRepositories.ts", "apps/api/src/interfaces/http/projectController.ts", "apps/api/src/interfaces/http/catalogController.ts", "apps/web/src/features/projects/api/projects.api.ts", "apps/web/src/features/sales/components/SalesPipeline.tsx", "apps/web/src/features/catalog/useCatalog.ts", "apps/web/src/features/catalog/CatalogManager.tsx"], tests: ["apps/api/src/application/use-cases/sales.use-cases.test.ts", "apps/api/src/application/use-cases/security-regressions.test.ts", "apps/api/src/application/use-cases/catalog.use-cases.test.ts", "apps/web/src/features/sales/api/sales.api.test.ts"],
   },
   {
     id: "HOG-OPS-002", description: "El mantenimiento controlado por Hogaria muestra una vista explícita y hace que la API responda 503 no cacheable con tiempo de reintento.", origin: "technical", owner: "operaciones",
@@ -380,9 +380,9 @@ const RULE_DEFINITIONS = [
   },
   {
     id: "HOG-RATE-001", description: "Los límites antiabuso se parametrizan, observan y eliminan sus claves al caducar.", origin: "security", owner: "seguridad",
-    assumption: "Umbrales distintos por operación son válidos si están centralizados y medidos.", validScale: "Tráfico moderado; revisar al incorporar proxy distribuido o múltiples regiones.", validFrom: "2026-09-20", validUntil: null, nextReview: "2026-12-20",
+    assumption: "Umbrales distintos por operación son válidos si están centralizados y medidos; la IP de origen es fiable mientras la API permanezca detrás del edge controlado de Vercel.", validScale: "Tráfico moderado en una región y un proxy de confianza; revisar antes de incorporar otro proxy, despliegues multirregión o claves antiabuso con retención prolongada.", validFrom: "2026-09-20", validUntil: null, nextReview: "2027-03-11",
     metrics: [metric("rate_limit_denial_rate", "Solicitudes denegadas por clase de operación"), metric("expired_rate_key_count", "Claves caducadas pendientes de purga")],
-    implementation: ["apps/api/src/application/use-cases/auth.use-cases.ts", "apps/api/src/infrastructure/database/postgresCooldownGate.ts"], tests: ["apps/api/src/application/use-cases/account-activation.use-cases.test.ts"],
+    implementation: ["apps/api/src/main.ts", "apps/api/src/application/use-cases/auth.use-cases.ts", "apps/api/src/infrastructure/database/postgresCooldownGate.ts"], tests: ["apps/api/src/application/use-cases/account-activation.use-cases.test.ts"],
   },
   {
     id: "HOG-SEC-007", description: "La sesion y el navegador aplican una politica defensiva comun sin permitir recursos de terceros no aprobados.", origin: "security", owner: "seguridad",

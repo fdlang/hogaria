@@ -27,7 +27,7 @@ función `api/index.ts` sirve la API en el mismo dominio bajo `/api`.
 4. Configura estas variables para Preview y Production:
 
    - `DATABASE_URL`: URL de PostgreSQL gestionado.
-   - `RESEND_API_KEY`: clave API de Resend para invitaciones de cuentas.
+   - `RESEND_API_KEY`: clave API de Resend para invitaciones, recuperación de cuentas y avisos transaccionales.
    - `EMAIL_FROM`: remitente verificado, por ejemplo `Hogaria <info@hogaria.design>`.
    - `APP_URL`: `https://www.hogaria.design`.
    - `HMAC_SECRET`: secreto aleatorio de al menos 32 caracteres, exclusivo para sesiones.
@@ -55,6 +55,12 @@ función `api/index.ts` sirve la API en el mismo dominio bajo `/api`.
    - `CRON_SECRET`: secreto aleatorio de al menos 32 caracteres usado por el cron de Vercel.
    - `NOTIFICATION_RETRY_SECRET`: secreto alternativo de al menos 32 caracteres, distinto del cron, si se usa el workflow de GitHub.
 
+   En GitHub Actions configura la variable `NOTIFICATION_RETRIES_ENABLED=true`,
+   la variable `APP_URL=https://www.hogaria.design` y el secreto
+   `NOTIFICATION_RETRY_SECRET` con el mismo valor configurado en Vercel. El
+   workflow procesa cada 15 minutos los correos que no pudo entregar el fast
+   path; el cron diario de Vercel es solo la última red de seguridad.
+
 ## Activar jornadas y costes
 
 Ejecuta la migración principal primero en una rama de prueba de Neon y después,
@@ -65,8 +71,10 @@ repetir la migración.
 
 Antes de desplegar, configura Resend, `APP_URL` con HTTPS, el secreto del cron y
 `CLIENT_NOTIFICATIONS_ENABLED=true`; producción no admite desactivar este canal.
-Los presupuestos solo se descargan: los avisos no adjuntan PDF. El cron
-reintenta de forma independiente los eventos y correos pendientes y completa
+Los presupuestos solo se descargan: los avisos no adjuntan PDF. La recuperación
+de contraseña intenta entregar el correo inmediatamente con una tarea
+serverless posterior a la respuesta. El workflow de 15 minutos y el cron diario
+reintentan de forma independiente los eventos y correos pendientes y completan
 las eliminaciones Blob registradas en la cola durable.
 
 Para activar el cifrado de accesos existentes, programa mantenimiento, detén

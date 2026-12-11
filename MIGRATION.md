@@ -25,7 +25,7 @@ api/             Entrypoints serverless de Vercel
 | Responsabilidad original | Implementación actual |
 | --- | --- |
 | Autenticación y sesiones | `apps/api/src/application/use-cases/auth.use-cases.ts` y `apps/web/src/features/auth/` |
-| Usuarios e invitaciones | `user.use-cases.ts`, `account-activation.use-cases.ts` y `features/users/` |
+| Usuarios, invitaciones y recuperación | `user.use-cases.ts`, `account-activation.use-cases.ts`, `features/auth/` y `features/users/` |
 | Presupuestos y versiones | `sales.use-cases.ts`, `estimate-document.use-cases.ts` y `features/sales/` |
 | Obras y asignaciones | `project.use-cases.ts`, `project-professionals.use-cases.test.ts` y `features/projects/` |
 | Jornadas, tarifas y costes | `work-tracking.use-cases.ts`, `postgresWorkStore.ts` y `features/work/` |
@@ -61,6 +61,7 @@ sin copia verificada, ventana de cambio y autorización explícita.
 - `ApiClient` aplica timeout, cancelación y errores de red tipados.
 - La sesión respeta la expiración emitida por la API.
 - Autenticación y listados de presupuestos validan contratos en runtime.
+- Los proyectos paginados se autorizan y filtran por propiedad o asignación en la API.
 - Las imágenes del portfolio tienen derivados responsivos; el vídeo destacado
   usa autoplay silencioso al entrar en pantalla y se pausa al salir.
 - Los flujos críticos disponen de pruebas Playwright en Chromium y WebKit.

@@ -157,7 +157,10 @@ ruta concreta; no debe reutilizarse el destino de otra obra.
   contraseña y solo se envía automáticamente durante el alta inicial. Un
   administrador puede reenviarlo si ha caducado, reactivar una cuenta archivada
   o emitir un enlace de restablecimiento para una cuenta activa; al usarlo se
-  revocan las sesiones anteriores.
+  revocan las sesiones anteriores. Una cuenta activa también puede solicitar
+  de forma autónoma un enlace desde la pantalla de acceso sin revelar si el
+  email existe. La entrega se inicia en segundo plano tras responder y conserva
+  una copia cifrada en el outbox para reintentos idempotentes.
 - Los binarios se guardan en Vercel Blob privado (`BLOB_READ_WRITE_TOKEN`).
   PostgreSQL conserva sus metadatos y clasificación; la API comprueba permisos
   específicos de contrato/factura antes de servir cada descarga. Los documentos
@@ -193,6 +196,8 @@ mantiene su propio estado y los fallidos quedan en cola para el cron configurado
   de red; las descargas disponen de un margen mayor.
 - Las respuestas críticas de autenticación y presupuestos se validan en tiempo
   de ejecución antes de llegar a la interfaz.
+- Los proyectos paginados se filtran en servidor: propiedad para clientes,
+  asignación para profesionales y acceso completo para administración.
 
 ## Licencia
 
