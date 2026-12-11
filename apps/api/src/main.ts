@@ -58,6 +58,7 @@ interface Runtime {
   routes: Route[];
   authMiddleware: ReturnType<typeof requireAuth>;
   flushNotifications: () => Promise<void>;
+  flushAccountAccess: () => Promise<void>;
 }
 
 let runtimePromise: Promise<Runtime> | null = null;
@@ -94,7 +95,11 @@ function getRuntime(): Promise<Runtime> {
     const documents = estimateDocumentController(app.useCases.estimateDocuments);
     const userNotifications = userNotificationController(app.useCases.userNotifications);
 
-    return { authMiddleware: requireAuth(app.tokens, app.users), flushNotifications: async()=>{await app.useCases.userNotifications.processPending(10);}, routes: [
+    return {
+      authMiddleware: requireAuth(app.tokens, app.users),
+      flushNotifications: async()=>{await app.useCases.userNotifications.processPending(10);},
+      flushAccountAccess: async()=>{await app.useCases.activation.retry(20);},
+      routes: [
   route("GET", "/work/current", work.current, { protected: true }),
   route("GET", "/work/audit", work.audit, { protected: true }),
   route("GET", "/work/entries", work.list, { protected: true }),
@@ -191,7 +196,8 @@ function getRuntime(): Promise<Runtime> {
   route("POST",   "/projects/:projectId/files", req => files.upload(req as never), { protected: true }),
   route("DELETE", "/files/:id",                 req => files.delete(req as never), { protected: true }),
   route("GET",    "/files/:id/download",        req => files.download(req as never), { protected: true }),
-    ] };
+      ],
+    };
   }).catch(error => {
     // A rejected initialisation must not poison future serverless invocations.
     runtimePromise = null;
@@ -199,6 +205,16 @@ function getRuntime(): Promise<Runtime> {
   });
 
   return runtimePromise;
+}
+
+/**
+ * Drains one account-access email after the public response has been sent.
+ * The durable outbox and scheduled retry remain the fallback if this task or
+ * the email provider is temporarily unavailable.
+ */
+export async function dispatchPendingAccountAccess(): Promise<void> {
+  const runtime = await getRuntime();
+  await runtime.flushAccountAccess();
 }
 
 // ── HTTP server ────────────────────────────────────────────────

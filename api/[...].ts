@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { runApi } from "./_handler.js";
+import { waitUntil } from "@vercel/functions";
+import { dispatchPendingAccountAccess, runApi } from "./_handler.js";
 
 /**
  * Vercel splat Function for every /api/* route.
@@ -17,5 +18,20 @@ export default function handler(req: IncomingMessage, res: ServerResponse): Prom
     req.url = `${url.pathname}${url.search}`;
   }
 
-  return runApi(req, res);
+  const request = runApi(req, res);
+  const pathname = new URL(req.url ?? "/", "http://localhost").pathname.replace(/^\/api(?=\/|$)/, "") || "/";
+
+  if (req.method === "POST" && pathname === "/auth/password-reset") {
+    waitUntil(request.then(async () => {
+      if (res.statusCode !== 202) return;
+      try {
+        await dispatchPendingAccountAccess();
+      } catch (error) {
+        // The durable outbox remains pending for the scheduled retry.
+        console.error("ACCOUNT_ACCESS_FAST_PATH_FAILED", error);
+      }
+    }));
+  }
+
+  return request;
 }

@@ -2,12 +2,26 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 type ApiModule = {
   apiHandler: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
+  dispatchPendingAccountAccess: () => Promise<void>;
 };
 
 // Vercel's function bundler rewrites a static `import()` into `require()`.
 // Constructing it at runtime preserves Node's native module loader for the
 // self-contained CommonJS application bundle.
 const importApplication = new Function("specifier", "return import(specifier)") as (specifier: string) => Promise<ApiModule>;
+let applicationPromise: Promise<ApiModule> | null = null;
+
+function loadApplication(): Promise<ApiModule> {
+  if (!applicationPromise) {
+    const root = process.cwd().replace(/\\/g, "/");
+    const specifier = new URL(`file://${root}/api/_app.cjs`).href;
+    applicationPromise = importApplication(specifier).catch(error => {
+      applicationPromise = null;
+      throw error;
+    });
+  }
+  return applicationPromise;
+}
 
 /**
  * Loads the application lazily so configuration failures are logged and
@@ -15,9 +29,7 @@ const importApplication = new Function("specifier", "return import(specifier)") 
  */
 export async function runApi(req: IncomingMessage, res: ServerResponse): Promise<void> {
   try {
-    const root = process.cwd().replace(/\\/g, "/");
-    const specifier = new URL(`file://${root}/api/_app.cjs`).href;
-    const { apiHandler } = await importApplication(specifier);
+    const { apiHandler } = await loadApplication();
     await apiHandler(req, res);
   } catch (error) {
     console.error("[api bootstrap failed]", error);
@@ -28,4 +40,9 @@ export async function runApi(req: IncomingMessage, res: ServerResponse): Promise
       }));
     }
   }
+}
+
+export async function dispatchPendingAccountAccess(): Promise<void> {
+  const application = await loadApplication();
+  await application.dispatchPendingAccountAccess();
 }

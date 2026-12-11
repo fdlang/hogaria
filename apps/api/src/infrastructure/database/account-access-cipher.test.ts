@@ -23,6 +23,7 @@ describe("account access outbox encryption", () => {
     expect(() => createAccountAccessCipher("short")).toThrow("32 bytes");
     const cipher = createAccountAccessCipher(key);
     const encrypted = cipher.encrypt({ value: "safe" });
-    expect(() => cipher.decrypt({ ...encrypted, ciphertext: `${encrypted.ciphertext.slice(0, -1)}A` })).toThrow();
+    const first = encrypted.ciphertext[0] === "A" ? "B" : "A";
+    expect(() => cipher.decrypt({ ...encrypted, ciphertext: `${first}${encrypted.ciphertext.slice(1)}` })).toThrow();
   });
 });

@@ -89,7 +89,9 @@ describe("AccountActivationUseCases", () => {
     await expect(useCases.requestPasswordReset("missing@hogaria.test", { ip: "203.0.113.8", userAgent: "vitest" }))
       .resolves.toEqual({ accepted: true });
     expect(deliveries).toBe(0);
-    await expect(tokens.claimDelivery()).resolves.toMatchObject({ to: client.email.value, purpose: "password_reset" });
+    await expect(useCases.retry(1)).resolves.toMatchObject({ processed: 1, configured: true });
+    expect(deliveries).toBe(1);
+    await expect(tokens.claimDelivery()).resolves.toBeNull();
   });
 
   it("rate limits repeated public reset requests by account", async () => {
