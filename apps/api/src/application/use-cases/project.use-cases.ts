@@ -217,7 +217,10 @@ export class ListProjectsUseCase {
   }
   async executePage(cmd: { actorId: number; page: number; limit: number; search: string; status?: Project["estado"] | "archivado" | "all" }) {
     const actor = await this.users.findById(cmd.actorId);
-    if (!actor?.activo || actor.rol !== "admin") throw new ForbiddenError();
-    return this.projects.findPage(cmd);
+    if (!actor?.activo) throw new ForbiddenError();
+    if (actor.rol === "admin") return this.projects.findPage(cmd);
+    if (actor.rol === "cliente") return this.projects.findPage({ ...cmd, clientId: actor.id });
+    if (actor.rol === "profesional") return this.projects.findPage({ ...cmd, professionalId: actor.id });
+    throw new ForbiddenError();
   }
 }

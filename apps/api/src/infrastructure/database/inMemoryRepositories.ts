@@ -140,7 +140,14 @@ export class InMemoryProjectRepository implements IProjectRepository {
   async findAll(): Promise<Project[]> { return [...this.projects]; }
   async findPage(query: import("@reformapro/domain/repositories").ProjectPageQuery) {
     const search = query.search.toLocaleLowerCase("es");
-    const filtered = this.projects.filter(project => (!query.status || query.status === "all" || (query.status === "archivado" ? Boolean(project.archivedAt) : !project.archivedAt && project.estado === query.status)) && (!search || project.nombre.toLocaleLowerCase("es").includes(search) || project.direccion.toLocaleLowerCase("es").includes(search))).sort((left, right) => right.id - left.id);
+    const scoped = query.clientId !== undefined || query.professionalId !== undefined;
+    const filtered = this.projects.filter(project =>
+      (query.clientId === undefined || project.clienteId === query.clientId) &&
+      (query.professionalId === undefined || project.profesionalesAsignados.some(assignment => assignment.userId === query.professionalId)) &&
+      (!scoped || !project.archivedAt) &&
+      (!query.status || query.status === "all" || (query.status === "archivado" ? Boolean(project.archivedAt) : !project.archivedAt && project.estado === query.status)) &&
+      (!search || project.nombre.toLocaleLowerCase("es").includes(search) || project.direccion.toLocaleLowerCase("es").includes(search))
+    ).sort((left, right) => right.id - left.id);
     const start = (query.page - 1) * query.limit;
     return { items: filtered.slice(start, start + query.limit), total: filtered.length, page: query.page, limit: query.limit, pages: Math.max(1, Math.ceil(filtered.length / query.limit)) };
   }

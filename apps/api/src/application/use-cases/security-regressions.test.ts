@@ -265,11 +265,12 @@ describe("Security and integrity regressions", () => {
       fechaInicio: new Date(), fechaFinPrevista: new Date(),
       profesionalesAsignados: [{ userId: 41, profesion: "carpintero" }], hitos: [], createdAt: new Date(),
     } as never;
-    const controller = projectController({ users, list: { execute: vi.fn(async () => [project]) } } as never);
-    const response = await controller.list({ actorId: client.id } as never);
+    const controller = projectController({ users, list: { executePage: vi.fn(async () => ({ items: [project], total: 1, page: 1, limit: 20, pages: 1 })) } } as never);
+    const response = await controller.list({ actorId: client.id, query: { page: "1", limit: "20" } } as never);
     expect(response.status).toBe(200);
-    expect((response.body as Array<Record<string, unknown>>)[0]).not.toHaveProperty("profesionalesAsignados");
-    expect((response.body as Array<Record<string, unknown>>)[0]).toMatchObject({ presupuesto: 48500, clienteId: client.id, financialSummary: { baseAmount: 48500, vatAmount: 10185, totalAmount: 58685 } });
+    const item = (response.body as { items: Array<Record<string, unknown>> }).items[0];
+    expect(item).not.toHaveProperty("profesionalesAsignados");
+    expect(item).toMatchObject({ presupuesto: 48500, clienteId: client.id, financialSummary: { baseAmount: 48500, vatAmount: 10185, totalAmount: 58685 } });
   });
   it("never exposes invoices, contracts or reserved files to an assigned professional", async () => {
     const { users } = await setup();

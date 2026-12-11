@@ -2,7 +2,14 @@ import type { AuditEntry, CatalogItem, ChangeOrder, Estimate, EstimateVersion, O
 
 export interface PageResult<T> { items: T[]; total: number; page: number; limit: number; pages: number; }
 export interface UserPageQuery { page: number; limit: number; search: string; role?: UserRole; status?: "current" | "active" | "pending_activation" | "archived" | "all"; }
-export interface ProjectPageQuery { page: number; limit: number; search: string; status?: Project["estado"] | "archivado" | "all"; }
+export interface ProjectPageQuery {
+  page: number;
+  limit: number;
+  search: string;
+  status?: Project["estado"] | "archivado" | "all";
+  clientId?: number;
+  professionalId?: number;
+}
 export interface OpportunityPageQuery { page: number; limit: number; search: string; status?: OpportunityStatus | "all"; }
 export interface CatalogSearchQuery {
   page: number;

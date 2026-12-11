@@ -173,12 +173,19 @@ describe("EstimateUseCases — client privacy and authorization", () => {
 
     const project = await estimateUseCases.accept(admin.id, estimateA.id, { ip: "test", userAgent: "test" });
     await new AssignProjectProfessionalUseCase(users, projects).execute({ actorId: admin.id, projectId: project.id, userId: assigned.id });
+    const assignedProject = await projects.findById(project.id);
+    await projects.save({ ...assignedProject!, id: 0, estimateId: 999, nombre: "Obra archivada", archivedAt: new Date(), archiveReason: "Cierre" });
     const list = new ListProjectsUseCase(users, projects);
 
     expect((await list.execute({ actorId: clientA.id })).map(item => item.id)).toEqual([project.id]);
     expect(await list.execute({ actorId: clientB.id })).toEqual([]);
     expect((await list.execute({ actorId: assigned.id })).map(item => item.id)).toEqual([project.id]);
     expect(await list.execute({ actorId: unassigned.id })).toEqual([]);
+    const page = { page: 1, limit: 20, search: "", status: "all" as const };
+    expect((await list.executePage({ actorId: clientA.id, ...page })).items.map(item => item.id)).toEqual([project.id]);
+    expect((await list.executePage({ actorId: clientB.id, ...page })).items).toEqual([]);
+    expect((await list.executePage({ actorId: assigned.id, ...page })).items.map(item => item.id)).toEqual([project.id]);
+    expect((await list.executePage({ actorId: unassigned.id, ...page })).items).toEqual([]);
     expect((await estimates.findById(estimateA.id))?.estado).toBe("aceptado");
   });
 

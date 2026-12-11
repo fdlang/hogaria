@@ -44,7 +44,7 @@ const RULE_DEFINITIONS = [
     id: "HOG-SEC-001", description: "Cada actor accede únicamente a proyectos y recursos propios o asignados.", origin: "security", owner: "seguridad",
     assumption: "Los tres roles actuales bastan para expresar propiedad y asignación.", validScale: "Una empresa y hasta miles de proyectos con asignaciones explícitas.", validFrom: "2026-09-20", validUntil: null, nextReview: "2026-12-20",
     metrics: [metric("authorization_denial_rate", "Denegaciones por comprobaciones de propiedad", "audit_log"), metric("cross_tenant_incidents", "Incidentes confirmados de acceso ajeno")],
-    implementation: ["packages/domain/src/services/index.ts", "apps/api/src/application/use-cases/project.use-cases.ts", "apps/api/src/application/use-cases/file.use-cases.ts"],
+    implementation: ["packages/domain/src/services/index.ts", "packages/domain/src/repositories/index.ts", "apps/api/src/application/use-cases/project.use-cases.ts", "apps/api/src/application/use-cases/file.use-cases.ts", "apps/api/src/infrastructure/database/postgresRepositories.ts"],
     tests: ["apps/api/src/application/use-cases/security-regressions.test.ts", "apps/api/src/application/use-cases/project-professionals.use-cases.test.ts"],
   },
   {
