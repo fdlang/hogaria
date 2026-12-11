@@ -1,15 +1,11 @@
-- Estado: reglas de negocio auditadas y actualizadas localmente; cambios no desplegados.
-- Gobierno: cada regla expone estado, validación externa y fecha de revisión del catálogo.
-- Gobierno: reglas en borrador exigen bloqueo explícito; las obsoletas exigirán motivo, fin de vigencia y sucesora.
-- Nuevas reglas: acceso, usuarios, revisión de presupuestos, concurrencia de obras, previsión laboral y sustitución de catálogo.
-- Nuevas reglas: dead letters, vínculo oportunidad-cliente, mantenimiento y seguridad de migraciones/reset.
-- Accesos: la entrega durable y el enlace único ya reflejan el comportamiento real.
-- Notificaciones: producción exige campana y correo transaccional configurado.
-- Trabajo: solo se ofrece fichaje o parte cuando la obra está en curso.
-- Mantenimiento: la API responde antes de inicializar el runtime cuando el modo está activo.
-- Validación: typecheck completo, 293 pruebas API, 83 web y 37 dominio correctos.
-- Validación: build de API, web y bundle serverless correctos.
-- Pendiente seguridad: cifrar enlaces de acceso en la cola requiere clave dedicada y migración autorizada.
-- Pendiente operación: identificar al operador de reintentos y retirar la CLI de notificaciones duplicada.
-- Pendiente escala: completar paginación remota; la regla permanece en borrador hasta entonces.
+- Estado: tres pendientes técnicos cerrados en código local; cambios no desplegados.
+- Seguridad: accesos pendientes cifrados con AES-256-GCM y clave dedicada.
+- Seguridad: preflight bloquea claves inválidas y payloads de acceso sin cifrar.
+- Operación: reintentos dead letter exigen confirmación y administrador activo atribuible.
+- Operación: una única CLI gestiona dead letters; la anterior queda retirada.
+- Escala: catálogo paginado y filtrado en servidor; selectores consumen páginas acotadas.
+- Escala validada: hasta 500 registros por selector; después requiere búsqueda remota.
+- Validación: typecheck completo; 297 pruebas API, 83 web y 37 dominio correctas.
+- Validación: builds de API, web y bundle serverless correctos.
+- Pendiente despliegue: configurar clave y convertir la cola en mantenimiento autorizado.
 - Pendiente externo: firma, fiscalidad, retención y jornadas siguen a validar por asesoría, gestor o DPD.

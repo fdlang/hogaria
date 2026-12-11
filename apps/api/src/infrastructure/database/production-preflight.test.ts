@@ -6,6 +6,7 @@ const validEnvironment = {
   HMAC_SECRET: "s".repeat(32),
   SIGNATURE_HMAC_SECRET: "f".repeat(32),
   SIGNATURE_HMAC_KEY_ID: "sig-2026-09",
+  ACCOUNT_ACCESS_ENCRYPTION_KEY: Buffer.alloc(32, 5).toString("base64url"),
 };
 
 describe("production preflight", () => {

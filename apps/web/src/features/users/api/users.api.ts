@@ -26,7 +26,12 @@ export interface UserPage { items: UserDTO[]; total: number; page: number; limit
 
 export class UsersApi {
   constructor(private readonly http: ApiClient) {}
-  list(role?: UserDTO["rol"]): Promise<UserDTO[]> { return this.http.get(role ? `/users?role=${role}` : "/users"); }
+  async list(role?: UserDTO["rol"]): Promise<UserDTO[]> {
+    const first = await this.page({ page: 1, limit: 100, role });
+    if (first.pages > 5) throw new Error("Hay demasiados usuarios para este selector. Acota la búsqueda.");
+    const remaining = await Promise.all(Array.from({ length: Math.max(0, first.pages - 1) }, (_, index) => this.page({ page: index + 2, limit: 100, role })));
+    return [first, ...remaining].flatMap(result => result.items);
+  }
   page(query: { page: number; limit?: number; search?: string; role?: UserDTO["rol"] | "all"; status?: string }): Promise<UserPage> {
     const params = new URLSearchParams({ page: String(query.page), limit: String(query.limit ?? 20) });
     if (query.search) params.set("search", query.search);

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { CATALOG_MEASUREMENT_UNITS, calculateCatalogComposition, calculateCatalogPrice, catalogActivationIssues, CURRENT_FISCAL_POLICY, type CatalogCostBreakdown, type CatalogCostComposition } from "@reformapro/domain";
 import { Button } from "@/shared/ui";
 import { formatMoney } from "@/shared/lib/formatters";
@@ -44,7 +44,6 @@ const effectiveCosts = (form: Form): CatalogCostBreakdown => form.pricingMode ==
   : costsFrom(form);
 
 export function CatalogManager({ api }: { api: SalesApi }) {
-  const { items, loading, error: loadError, reload: load } = useCatalog(api, true);
   const [form, setForm] = useState<Form>(blank);
   const [editing, setEditing] = useState<number | null>(null);
   const [error, setError] = useState("");
@@ -52,8 +51,14 @@ export function CatalogManager({ api }: { api: SalesApi }) {
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("");
   const [includeArchived, setIncludeArchived] = useState(false);
+  const [page, setPage] = useState(0);
+  const deferredSearch = useDeferredValue(search.trim());
+  const { items, total, pages, loading, error: loadError, reload: load } = useCatalog(api, {
+    page, search: deferredSearch, category, includeInactive: true, includeArchived,
+  });
+  useEffect(() => { setPage(0); }, [deferredSearch, category, includeArchived]);
   const categories = useMemo(() => catalogCategories(items), [items]);
-  const displayedItems = useMemo(() => filterCatalogItems(items, { search, category, includeArchived }), [items, search, category, includeArchived]);
+  const displayedItems = useMemo(() => filterCatalogItems(items, { search: "", category: "", includeArchived: true }), [items]);
   const groups = useMemo(() => groupCatalogItems(displayedItems), [displayedItems]);
   const priceCalculation = useMemo(() => { try { return calculateCatalogPrice(effectiveCosts(form)); } catch { return null; } }, [form]);
   const set = (field: keyof Form, value: string) => setForm(current => ({ ...current, [field]: value }));
@@ -207,15 +212,15 @@ export function CatalogManager({ api }: { api: SalesApi }) {
       </div>
     </section>
     <section className="sales-card sales-card--wide catalog-manager__registered">
-      <div className="catalog-manager__heading"><div><h2>Partidas registradas</h2><p>Organizadas por capítulos para localizar y mantener cada partida con rapidez.</p></div>{!loading && !loadError && <span>{displayedItems.length} {displayedItems.length === 1 ? "partida" : "partidas"}</span>}</div>
+      <div className="catalog-manager__heading"><div><h2>Partidas registradas</h2><p>Organizadas por capítulos para localizar y mantener cada partida con rapidez.</p></div>{!loading && !loadError && <span>{total} {total === 1 ? "partida" : "partidas"}</span>}</div>
       <div className="catalog-manager__filters">
         <label>Buscar partida<input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Referencia, descripción o sinónimo" /></label>
         <label>Categoría<select value={category} onChange={event => setCategory(event.target.value)}><option value="">Todas las categorías</option>{categories.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
         <label className="catalog-manager__archived"><input type="checkbox" checked={includeArchived} onChange={event => setIncludeArchived(event.target.checked)} /> Incluir archivadas</label>
-        {(search || category || includeArchived) && <Button small variant="ghost" onClick={() => { setSearch(""); setCategory(""); setIncludeArchived(false); }}>Limpiar filtros</Button>}
+        {(search || category || includeArchived) && <Button small variant="ghost" onClick={() => { setSearch(""); setCategory(""); setIncludeArchived(false); setPage(0); }}>Limpiar filtros</Button>}
       </div>
       {loading || loadError ? <CatalogLoadState loading={loading} error={loadError} reload={load} /> : groups.length === 0
-        ? <p className="catalog-manager__empty">{items.length === 0 ? "Todavía no hay partidas guardadas en el catálogo." : !search && !category && !includeArchived && items.every(item => !item.active) ? "Todas las partidas están archivadas. Activa «Incluir archivadas» para consultarlas." : "No hay partidas que coincidan con estos filtros."}</p>
+        ? <p className="catalog-manager__empty">{!search && !category && !includeArchived ? "Todavía no hay partidas disponibles en el catálogo." : "No hay partidas que coincidan con estos filtros."}</p>
         : <div className="catalog-manager__groups">{groups.map(group => <section className="catalog-manager__group" key={group.category}>
           <header><div><p className="eyebrow">Capítulo</p><h3>{group.category}</h3></div><span>{group.items.length} {group.items.length === 1 ? "partida" : "partidas"}</span></header>
           <div className="private-table-scroll catalog-manager__table-scroll"><table className="catalog-manager__table">
@@ -233,6 +238,11 @@ export function CatalogManager({ api }: { api: SalesApi }) {
             })}</tbody>
           </table></div>
         </section>)}</div>}
+      {!loading && !loadError && total > 0 && <nav className="private-pagination" aria-label="Paginación del catálogo">
+        <Button small variant="ghost" disabled={page === 0} onClick={() => setPage(current => Math.max(0, current - 1))}>Anterior</Button>
+        <span>Página {page + 1} de {pages}</span>
+        <Button small variant="ghost" disabled={page + 1 >= pages} onClick={() => setPage(current => current + 1)}>Siguiente</Button>
+      </nav>}
     </section>
   </section>;
 }

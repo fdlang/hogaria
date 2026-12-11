@@ -53,6 +53,7 @@ import { PostgresWorkStore } from "./infrastructure/database/postgresWorkStore.j
 import { AccountActivationUseCases, configureActivationPasswordHasher, IActivationTokenRepository } from "./application/use-cases/account-activation.use-cases.js";
 import { InMemoryActivationTokenRepository, PostgresActivationTokenRepository } from "./infrastructure/database/activationTokenRepositories.js";
 import { ResendTransactionalEmail } from "./infrastructure/email/resendTransactionalEmail.js";
+import { createAccountAccessCipher } from "../scripts/account-access-cipher.mjs";
 import { NotFoundError } from "@reformapro/domain/errors";
 import { Email } from "@reformapro/domain/value-objects";
 import { IAuditRepository, ICatalogRepository, IChangeOrderRepository, IEstimateRepository, IOpportunityRepository, IProjectRepository, IUserRepository } from "@reformapro/domain/repositories";
@@ -233,7 +234,9 @@ export async function buildApp(): Promise<AppDependencies> {
   const estimates: IEstimateRepository = pool ? new PostgresEstimateRepository(pool) : new InMemoryEstimateRepository();
   const changes: IChangeOrderRepository = pool ? new PostgresChangeOrderRepository(pool) : new InMemoryChangeOrderRepository(projects);
   const catalog: ICatalogRepository = pool ? new PostgresCatalogRepository(pool) : new InMemoryCatalogRepository();
-  const activationTokens: IActivationTokenRepository = pool ? new PostgresActivationTokenRepository(pool) : new InMemoryActivationTokenRepository(users as InMemoryUserRepository);
+  const activationTokens: IActivationTokenRepository = pool
+    ? new PostgresActivationTokenRepository(pool, createAccountAccessCipher(process.env.ACCOUNT_ACCESS_ENCRYPTION_KEY))
+    : new InMemoryActivationTokenRepository(users as InMemoryUserRepository);
   configureActivationPasswordHasher(value => hasher.hash(value));
   const activation = new AccountActivationUseCases(users, activationTokens, new ResendTransactionalEmail(process.env.RESEND_API_KEY, process.env.EMAIL_FROM), process.env.APP_URL ?? "http://localhost:5173", undefined, events);
 

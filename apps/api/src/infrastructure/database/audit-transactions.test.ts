@@ -20,6 +20,9 @@ import { PostgresNoticeStore } from "./clientNoticeStore.js";
 import { auditedPool, requestAudit } from "../audit/request-audit.js";
 import { PostgresCooldownGate } from "./postgresCooldownGate.js";
 import { PostgresBlobCleanupQueue } from "./blobCleanupQueue.js";
+import { createAccountAccessCipher } from "../../../scripts/account-access-cipher.mjs";
+
+const accessCipher = createAccountAccessCipher(Buffer.alloc(32, 9).toString("base64url"));
 describe("Audit: PostgreSQL transactions and outbox (PGlite)", () => {
   const db = new PGlite();
   // PGlite has one connection. Serialize checked-out clients, like a size-one pool.
@@ -167,7 +170,7 @@ describe("Audit: PostgreSQL transactions and outbox (PGlite)", () => {
     expect(await cleanup.find(10)).toEqual([]);
   });
   it("revokes activation links when deactivating an account", async () => {
-    const tokens = new PostgresActivationTokenRepository(pool);
+    const tokens = new PostgresActivationTokenRepository(pool, accessCipher);
     await tokens.stage({ userId: clientId, tokenHash: "revoked", expiresAt: new Date(Date.now() + 60000), usedAt: null });
     await users.update(clientId, { activo: false });
     await expect(tokens.complete("revoked", "new-password")).rejects.toThrow();
@@ -315,7 +318,7 @@ describe("Audit: PostgreSQL transactions and outbox (PGlite)", () => {
     expect((await users.findById(clientId))?.nombre).toBe("Client");
   });
   it("rolls back profile and password when token revocation fails", async () => {
-    const tokens = new PostgresActivationTokenRepository(pool);
+    const tokens = new PostgresActivationTokenRepository(pool, accessCipher);
     await tokens.stage({ userId: clientId, tokenHash: "pending", expiresAt: new Date(Date.now() + 60000), usedAt: null });
     await db.exec("CREATE FUNCTION fail_revoke() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'revocation failed'; END $$; CREATE TRIGGER revoke_failure BEFORE DELETE ON account_activation_tokens FOR EACH ROW EXECUTE FUNCTION fail_revoke();");
     try {
@@ -419,7 +422,7 @@ describe("Audit: PostgreSQL transactions and outbox (PGlite)", () => {
     }
   });
   it("activation restores its token if updating the account fails", async () => {
-    const tokens = new PostgresActivationTokenRepository(pool);
+    const tokens = new PostgresActivationTokenRepository(pool, accessCipher);
     await tokens.stage({
       userId: clientId,
       tokenHash: "token",
@@ -436,12 +439,15 @@ describe("Audit: PostgreSQL transactions and outbox (PGlite)", () => {
     expect((await users.findById(clientId))?.activo).toBe(false);
   });
   it("stores the access token and its delivery atomically and keeps ambiguous sends retryable", async () => {
-    const tokens = new PostgresActivationTokenRepository(pool);
+    const tokens = new PostgresActivationTokenRepository(pool, accessCipher);
     await users.update(clientId, { accountStatus: "archived", activo: false });
     const expiresAt = new Date(Date.now() + 60_000);
     const delivery = { id:crypto.randomUUID(),tokenHash:"queued-token",to:"client@example.test",name:"Client",activationUrl:"https://hogaria.test/#/activar-cuenta?token=secret",expiresAt,purpose:"activation" as const };
     await expect(tokens.reserve({ userId:clientId,tokenHash:delivery.tokenHash,expiresAt,usedAt:null }, new Date(), delivery, true)).resolves.toBe(true);
     await expect(users.findById(clientId)).resolves.toMatchObject({ accountStatus:"pending_activation" });
+    const storedPayload = (await pool.query("SELECT payload FROM account_access_outbox WHERE id=$1", [delivery.id])).rows[0]?.payload;
+    expect(storedPayload).toMatchObject({ version: 1, algorithm: "aes-256-gcm" });
+    expect(JSON.stringify(storedPayload)).not.toContain("secret");
     await expect(tokens.claimDelivery(delivery.tokenHash)).resolves.toMatchObject({ id:delivery.id,activationUrl:delivery.activationUrl });
     await tokens.finishDelivery(delivery.id, "pending");
     expect(await tokens.findValid(delivery.tokenHash, new Date())).not.toBeNull();
@@ -459,7 +465,7 @@ describe("Audit: PostgreSQL transactions and outbox (PGlite)", () => {
     }
   });
   it("only one concurrent activation wins and expired links cannot be consumed", async () => {
-    const tokens = new PostgresActivationTokenRepository(pool);
+    const tokens = new PostgresActivationTokenRepository(pool, accessCipher);
     const previousSessionVersion = (await users.findById(clientId))?.sessionVersion ?? 0;
     await tokens.stage({
       userId: clientId,
@@ -486,7 +492,7 @@ describe("Audit: PostgreSQL transactions and outbox (PGlite)", () => {
     );
   });
   it("consumes every activation link belonging to the account", async () => {
-    const tokens = new PostgresActivationTokenRepository(pool);
+    const tokens = new PostgresActivationTokenRepository(pool, accessCipher);
     await tokens.stage({ userId: clientId, tokenHash: "primary", expiresAt: new Date(Date.now() + 60000), usedAt: null });
     await tokens.stage({ userId: clientId, tokenHash: "sibling", expiresAt: new Date(Date.now() + 60000), usedAt: null });
     await tokens.complete("primary", "new-password");
@@ -494,7 +500,7 @@ describe("Audit: PostgreSQL transactions and outbox (PGlite)", () => {
     await expect(tokens.complete("sibling", "other-password")).rejects.toThrow();
   });
   it("does not let a stale concurrent promotion delete the winning link", async () => {
-    const tokens = new PostgresActivationTokenRepository(pool);
+    const tokens = new PostgresActivationTokenRepository(pool, accessCipher);
     await tokens.stage({ userId: clientId, tokenHash: "first-promotion", expiresAt: new Date(Date.now() + 60000), usedAt: null });
     await tokens.stage({ userId: clientId, tokenHash: "second-promotion", expiresAt: new Date(Date.now() + 60000), usedAt: null });
     await tokens.promote(clientId, "second-promotion");

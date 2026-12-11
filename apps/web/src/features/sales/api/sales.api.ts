@@ -25,6 +25,7 @@ export type CatalogItemDTO = {
 };
 export type CatalogPickerItemDTO = Pick<CatalogItemDTO, "id" | "reference" | "category" | "description" | "unit" | "salePrice" | "vatRate" | "priceVersion"> & { unitCost: number | null };
 export type CatalogPickerPageDTO = { items: CatalogPickerItemDTO[]; total: number; page: number; limit: number; pages: number };
+export type CatalogPageDTO = { items: CatalogItemDTO[]; total: number; page: number; limit: number; pages: number };
   export type CatalogWriteDTO = Pick<CatalogItemDTO, "reference" | "category" | "description" | "unit" | "salePrice" | "vatRate"> & Partial<Pick<CatalogItemDTO, "itemType" | "costBreakdown" | "costComposition" | "pricingMode" | "tariffZone" | "evidence" | "searchTerms" | "reviewStatus" | "replacementReference" | "reviewNote">> & { expectedUpdatedAt?: string };
 export type AdminEstimateDTO = { id: number; oportunidadId: number; estado: string; borrador: EstimateDraftDTO; updatedAt: string };
 export type ChangeOrderDTO = { id: number; revision: number; numero: string; estado: string; payload?: EstimateDraftDTO; propuesta?: Pick<PublicProposalDTO, "titulo" | "partidas" | "condicionesPago"> };
@@ -52,9 +53,11 @@ const isCatalogItem = (item: unknown): item is CatalogItemDTO => isRecord(item) 
   Number.isSafeInteger(item.priceVersion) && Array.isArray(item.searchTerms) &&
   item.searchTerms.every(term => typeof term === "string") && typeof item.updatedAt === "string";
 
-export const parseCatalogList = (value: unknown): CatalogItemDTO[] => {
-  if (!Array.isArray(value) || value.some(item => !isCatalogItem(item))) throw new ApiContractError("el catálogo");
-  return value;
+export const parseCatalogPage = (value: unknown): CatalogPageDTO => {
+  if (!isRecord(value) || !Array.isArray(value.items) || value.items.some(item => !isCatalogItem(item)) ||
+    !Number.isSafeInteger(value.total) || !Number.isSafeInteger(value.page) || !Number.isSafeInteger(value.limit) ||
+    !Number.isSafeInteger(value.pages)) throw new ApiContractError("el catálogo paginado");
+  return value as unknown as CatalogPageDTO;
 };
 
 const parseCatalogPickerPage = (value: unknown): CatalogPickerPageDTO => {
@@ -84,20 +87,23 @@ export class SalesApi {
     this.pdfCache.clear();
     this.pendingPdfs.clear();
   }
-  opportunities() { return this.http.get<OpportunityDTO[]>("/opportunities"); }
   opportunity(id: number) { return this.http.get<OpportunityDTO>(`/opportunities/${id}`); }
   opportunityPage(query: { page: number; limit?: number; search?: string; status?: string }) {
     const params = new URLSearchParams({ page: String(query.page), limit: String(query.limit ?? 20), search: query.search ?? "", status: query.status ?? "" });
     return this.http.get<OpportunityPageDTO>(`/opportunities?${params.toString()}`);
   }
   updateOpportunity(id: number, input: Partial<OpportunityDTO>, expectedUpdatedAt: string) { return this.http.patch<OpportunityDTO>(`/opportunities/${id}`, { ...input, expectedUpdatedAt }); }
-  async catalog() { return parseCatalogList(await this.http.get<unknown>("/catalog")); }
+  catalogPage(query: { page?: number; limit?: number; search?: string; category?: string; includeInactive?: boolean; includeArchived?: boolean } = {}) {
+    const params = new URLSearchParams({ page: String(query.page ?? 0), limit: String(query.limit ?? 20), search: query.search ?? "", category: query.category ?? "" });
+    if (query.includeInactive) params.set("includeInactive", "true");
+    if (query.includeArchived) params.set("includeArchived", "true");
+    return this.http.get<unknown>(`/catalog?${params.toString()}`).then(parseCatalogPage);
+  }
   catalogSearch(search: string, references: string[] = [], page = 0, limit = 12) {
     const params = new URLSearchParams({ picker: "true", search, page: String(page), limit: String(limit) });
     if (references.length) params.set("references", references.join(","));
     return this.http.get<unknown>(`/catalog?${params.toString()}`).then(parseCatalogPickerPage);
   }
-  async adminCatalog() { return parseCatalogList(await this.http.get<unknown>("/catalog?includeInactive=true")); }
   createCatalogItem(input: CatalogWriteDTO) { return this.http.post<CatalogItemDTO>("/catalog", input); }
   updateCatalogItem(id: number, input: Partial<CatalogWriteDTO>) { return this.http.patch<CatalogItemDTO>(`/catalog/${id}`, input); }
     archiveCatalogItem(id: number, expectedUpdatedAt: string) { return this.http.delete<CatalogItemDTO>(`/catalog/${id}?expectedUpdatedAt=${encodeURIComponent(expectedUpdatedAt)}`); }

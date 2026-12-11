@@ -24,7 +24,12 @@ export interface ProjectPage { items: ProjectDTO[]; total: number; page: number;
 
 export class ProjectsApi {
   constructor(private readonly http: ApiClient) {}
-  list():                              Promise<ProjectDTO[]>   { return this.http.get("/projects"); }
+  async list(): Promise<ProjectDTO[]> {
+    const first = await this.page({ page: 1, limit: 100 });
+    if (first.pages > 5) throw new Error("Hay demasiadas obras para este selector. Acota la búsqueda.");
+    const remaining = await Promise.all(Array.from({ length: Math.max(0, first.pages - 1) }, (_, index) => this.page({ page: index + 2, limit: 100 })));
+    return [first, ...remaining].flatMap(result => result.items);
+  }
   page(query: { page: number; limit?: number; search?: string; status?: ProjectDTO["estado"] | "archivado" | "all" }): Promise<ProjectPage> { const params = new URLSearchParams({ page: String(query.page), limit: String(query.limit ?? 20) }); if (query.search) params.set("search", query.search); if (query.status) params.set("status", query.status); return this.http.get(`/projects?${params}`); }
   get(id: number):                     Promise<ProjectDTO>     { return this.http.get(`/projects/${id}`); }
   update(id: number, changes: Partial<ProjectDTO>): Promise<ProjectDTO> { return this.http.patch(`/projects/${id}`, changes); }

@@ -4,7 +4,15 @@ export interface PageResult<T> { items: T[]; total: number; page: number; limit:
 export interface UserPageQuery { page: number; limit: number; search: string; role?: UserRole; status?: "current" | "active" | "pending_activation" | "archived" | "all"; }
 export interface ProjectPageQuery { page: number; limit: number; search: string; status?: Project["estado"] | "archivado" | "all"; }
 export interface OpportunityPageQuery { page: number; limit: number; search: string; status?: OpportunityStatus | "all"; }
-export interface CatalogSearchQuery { page: number; limit: number; search: string; category?: string; references?: string[]; }
+export interface CatalogSearchQuery {
+  page: number;
+  limit: number;
+  search: string;
+  category?: string;
+  references?: string[];
+  includeInactive?: boolean;
+  includeArchived?: boolean;
+}
 export interface IUserRepository { findById(id: number): Promise<User | null>; findByEmail(email: string): Promise<User | null>; findAll(): Promise<User[]>; findByRole(role: UserRole): Promise<User[]>; findPage(query: UserPageQuery): Promise<PageResult<User>>; save(user: User, passwordHash?: string): Promise<User>; update(id: number, changes: Partial<Omit<User, "id" | "createdAt">>, passwordHash?: string): Promise<User>; delete(id: number): Promise<void>; verifyPassword(email: string, plaintext: string): Promise<User | null>; updatePassword(id: number, hash: string): Promise<void>; revokeSessions(id: number): Promise<void>; }
 export interface IProjectRepository { findById(id: number): Promise<Project | null>; findByClient(id: number): Promise<Project[]>; findByProfesional(id: number): Promise<Project[]>; findAll(): Promise<Project[]>; findPage(query: ProjectPageQuery): Promise<PageResult<Project>>; save(project: Project): Promise<Project>; update(id: number, changes: Partial<Omit<Project, "id" | "createdAt">>, expectedRevision?: number): Promise<Project>; }
 export interface IOpportunityRepository { findById(id: number): Promise<Opportunity | null>; findAll(status?: OpportunityStatus): Promise<Opportunity[]>; findPage(query: OpportunityPageQuery): Promise<PageResult<Opportunity>>; save(opportunity: Omit<Opportunity, "id" | "createdAt" | "updatedAt">): Promise<Opportunity>; fromSolicitud(id: number, opportunity: Omit<Opportunity, "id" | "createdAt" | "updatedAt">): Promise<Opportunity>; update(id: number, changes: Partial<Omit<Opportunity, "id" | "createdAt" | "updatedAt">>, expectedUpdatedAt?: Date): Promise<Opportunity>; }

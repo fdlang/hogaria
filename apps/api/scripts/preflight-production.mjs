@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import pg from "pg";
 import { MIGRATIONS, migrationChecksum, migrationChecksumCandidates } from "./migrations.mjs";
+import { isAccountAccessEncryptionKey } from "./account-access-cipher.mjs";
 
 const REQUIRED_SECRETS = ["HMAC_SECRET", "SIGNATURE_HMAC_SECRET"];
 
@@ -23,6 +24,8 @@ export function inspectProductionEnvironment(env) {
   if (env.CRON_SECRET && env.CRON_SECRET.length < 32) errors.push("CRON_SECRET debe tener al menos 32 caracteres");
   if (env.NOTIFICATION_RETRY_SECRET && env.NOTIFICATION_RETRY_SECRET.length < 32) errors.push("NOTIFICATION_RETRY_SECRET debe tener al menos 32 caracteres");
   if (env.CRON_SECRET && env.CRON_SECRET === env.NOTIFICATION_RETRY_SECRET) errors.push("CRON_SECRET y NOTIFICATION_RETRY_SECRET deben ser distintos");
+  if (!env.ACCOUNT_ACCESS_ENCRYPTION_KEY) errors.push("ACCOUNT_ACCESS_ENCRYPTION_KEY no esta configurada");
+  else if (!isAccountAccessEncryptionKey(env.ACCOUNT_ACCESS_ENCRYPTION_KEY)) errors.push("ACCOUNT_ACCESS_ENCRYPTION_KEY debe ser una clave base64url de 32 bytes");
   if (env.CLIENT_NOTIFICATIONS_ENABLED !== "true") {
     errors.push("CLIENT_NOTIFICATIONS_ENABLED debe ser true para garantizar avisos por correo");
   } else {
@@ -77,9 +80,13 @@ async function expectedMigrationChecksums() {
 export async function inspectProductionDatabase(pool, env) {
   const errors = [];
   const warnings = [];
-  const relations = (await pool.query("SELECT to_regclass('public.schema_migrations') AS ledger, to_regclass('public.budget_versions') AS versions")).rows[0];
+  const relations = (await pool.query("SELECT to_regclass('public.schema_migrations') AS ledger, to_regclass('public.budget_versions') AS versions, to_regclass('public.account_access_outbox') AS access_outbox")).rows[0];
   if (!relations?.ledger) errors.push("No existe schema_migrations; ejecuta el runner versionado antes del despliegue");
   if (!relations?.versions) errors.push("No existe budget_versions; el esquema no esta completo");
+  if (relations?.access_outbox) {
+    const plaintext = Number((await pool.query("SELECT count(*) FROM account_access_outbox WHERE payload ? 'activationUrl' OR payload->>'version' IS DISTINCT FROM '1' OR payload->>'algorithm' IS DISTINCT FROM 'aes-256-gcm'")).rows[0]?.count ?? 0);
+    if (plaintext > 0) errors.push(`${plaintext} acceso(s) pendiente(s) requieren cifrado antes del despliegue`);
+  }
 
   if (relations?.ledger) {
     const expected = await expectedMigrationChecksums();

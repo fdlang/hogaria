@@ -37,6 +37,8 @@ función `api/index.ts` sirve la API en el mismo dominio bajo `/api`.
      todavía deban verificar firmas históricas.
    - `SIGNATURE_HMAC_LEGACY_V2_SECRET`: si existen sellos v2, copia aquí el antiguo `HMAC_SECRET` y rota simultáneamente `HMAC_SECRET`; la rotación cierra las sesiones actuales y deja ambas claves separadas.
    - `SIGNATURE_HMAC_LEGACY_V2_USE_SESSION_KEY`: alternativa temporal con valor `true` si el secreto anterior está oculto y no puede copiarse. Solo verifica sellos v2 existentes; las firmas nuevas usan la clave v3 independiente.
+   - `ACCOUNT_ACCESS_ENCRYPTION_KEY`: clave base64url independiente de 32 bytes
+     para la cola de accesos. No reutilices secretos de sesión, firma o cron.
    - `ALLOWED_ORIGINS`: dominios adicionales autorizados, separados por comas.
      El dominio del propio despliegue se admite automáticamente.
    - `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`, `SEED_ADMIN_NAME`: opcionales,
@@ -66,6 +68,15 @@ Antes de desplegar, configura Resend, `APP_URL` con HTTPS, el secreto del cron y
 Los presupuestos solo se descargan: los avisos no adjuntan PDF. El cron
 reintenta de forma independiente los eventos y correos pendientes y completa
 las eliminaciones Blob registradas en la cola durable.
+
+Para activar el cifrado de accesos existentes, programa mantenimiento, detén
+temporalmente el procesamiento de colas, configura
+`ACCOUNT_ACCESS_ENCRYPTION_KEY` y ejecuta una sola vez
+`npm run account-access:encrypt --workspace @reformapro/api` desde un job
+operativo autorizado. El comando exige confirmación explícita, es idempotente
+y modifica datos: pruébalo antes en una copia local y no lo lances desde una
+sesión de desarrollo contra producción. Ejecuta después el preflight y despliega
+el mismo artefacto antes de reanudar las colas.
 
 ## Publicación y verificación
 

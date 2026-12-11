@@ -183,8 +183,10 @@ export class PostgresCatalogRepository implements ICatalogRepository {
     const words = query.search.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("es-ES").trim().split(/\s+/).filter(Boolean);
     const references = (query.references ?? []).map(reference => reference.trim().toUpperCase()).filter(Boolean);
     const values = [words, query.category ?? "", references, query.limit, query.page * query.limit];
-    const where = `active=true AND review_status='verified'
-      AND (valid_from IS NULL OR valid_from<=CURRENT_DATE) AND (valid_until IS NULL OR valid_until>=CURRENT_DATE)
+    const availability = query.includeInactive
+      ? (query.includeArchived ? "TRUE" : "review_status<>'archived'")
+      : "active=true AND review_status='verified' AND (valid_from IS NULL OR valid_from<=CURRENT_DATE) AND (valid_until IS NULL OR valid_until>=CURRENT_DATE)";
+    const where = `${availability}
       AND ($2='' OR category=$2) AND (cardinality($3::text[])=0 OR reference=ANY($3::text[]))
       AND NOT EXISTS (SELECT 1 FROM unnest($1::text[]) word WHERE strpos(translate(lower(reference||' '||category||' '||description||' '||array_to_string(search_terms,' ')),'áéíóúüñ','aeiouun'),word)=0)`;
     const [rows, count] = await Promise.all([

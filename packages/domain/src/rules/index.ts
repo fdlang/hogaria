@@ -84,11 +84,10 @@ const RULE_DEFINITIONS = [
     implementation: ["apps/api/src/application/use-cases/auth.use-cases.ts", "apps/api/src/infrastructure/database/postgresRepositories.ts", "apps/api/src/infrastructure/database/inMemoryRepositories.ts"], tests: ["apps/api/src/application/use-cases/auth.use-cases.test.ts"],
   },
   {
-    id: "HOG-SEC-010", description: "Los enlaces de activación o recuperación pendientes de correo se cifrarán en reposo con una clave separada y se purgarán al entregarse, usarse o caducar.", origin: "security", owner: "seguridad", status: "draft",
-    blockedReason: "La cola duradera actual necesita el enlace para reintentar y aún lo conserva en JSON; aplicar esta regla exige una clave dedicada y una migración controlada de datos existentes.",
+    id: "HOG-SEC-010", description: "Los enlaces de activación o recuperación pendientes de correo se cifran en reposo con una clave separada y se purgan al entregarse, usarse o caducar.", origin: "security", owner: "seguridad",
     assumption: "El hash permite validar el enlace, pero no permite reconstruirlo para un reintento; el cifrado autenticado limita el impacto de una lectura indebida de la base.", validScale: "La cola de acceso actual; revisar al delegar invitaciones en un proveedor con tokens propios.", validFrom: "2026-12-06", validUntil: null, nextReview: "2027-01-06",
     metrics: [metric("account_access_plaintext_secret_count", "Accesos pendientes sin cifrado en reposo", "database"), metric("expired_access_secret_count", "Secretos caducados pendientes de purga", "database")],
-    implementation: ["apps/api/src/application/use-cases/account-activation.use-cases.ts", "apps/api/src/infrastructure/database/activationTokenRepositories.ts", "apps/api/database/account-access-outbox.sql"], tests: ["apps/api/src/application/use-cases/account-activation.use-cases.test.ts", "apps/api/src/infrastructure/database/audit-transactions.test.ts"],
+    implementation: ["apps/api/src/application/use-cases/account-activation.use-cases.ts", "apps/api/src/infrastructure/database/activationTokenRepositories.ts", "apps/api/scripts/account-access-cipher.mjs", "apps/api/scripts/encrypt-account-access-outbox.mjs", "apps/api/database/account-access-outbox.sql"], tests: ["apps/api/src/application/use-cases/account-activation.use-cases.test.ts", "apps/api/src/infrastructure/database/account-access-cipher.test.ts", "apps/api/src/infrastructure/database/audit-transactions.test.ts"],
   },
   {
     id: "HOG-USR-001", description: "Siempre debe permanecer al menos un administrador activo.", origin: "security", owner: "direccion",
@@ -307,11 +306,10 @@ const RULE_DEFINITIONS = [
     implementation: ["packages/domain/src/notifications.ts", "apps/api/src/application/notifications/user-notifications.ts", "apps/api/src/infrastructure/database/userNotificationStore.ts", "apps/api/database/app-notifications.sql", "apps/web/src/features/notifications/components/NotificationBell.tsx"], tests: ["packages/domain/src/notifications.test.ts", "apps/api/src/application/notifications/user-notifications.test.ts"],
   },
   {
-    id: "HOG-NTF-002", description: "Las entregas fallidas tienen intentos acotados y solo se reactivan tras comprobar la no entrega, con operación idempotente y auditoría sin payloads sensibles.", origin: "security", owner: "operaciones", status: "draft",
-    blockedReason: "La recuperación ya exige confirmación y audita la cola, pero todavía debe identificar de forma individual al operador y consolidar la CLI heredada.",
+    id: "HOG-NTF-002", description: "Las entregas fallidas tienen intentos acotados y solo se reactivan tras comprobar la no entrega, con operador administrativo identificado, operación idempotente y auditoría sin payloads sensibles.", origin: "security", owner: "operaciones",
     assumption: "Reintentar una entrega ambigua sin consultar al proveedor puede duplicar correos, invitaciones o decisiones comunicadas.", validScale: "Las colas actuales de solicitudes, eventos, correo de usuario y acceso; revisar al cambiar de proveedor o ampliar canales.", validFrom: "2026-12-06", validUntil: null, nextReview: "2027-01-06",
     metrics: [metric("notification_dead_letter_backlog", "Entregas agotadas pendientes de revisión", "database"), metric("notification_manual_retry_rate", "Reactivaciones manuales confirmadas", "audit_log")],
-    implementation: ["apps/api/src/infrastructure/database/userNotificationStore.ts", "apps/api/src/infrastructure/database/activationTokenRepositories.ts", "apps/api/scripts/notification-deadletters.mjs"], tests: ["apps/api/src/application/notifications/user-notifications.test.ts", "apps/api/src/interfaces/http/notificationRetryController.test.ts", "apps/api/src/infrastructure/database/audit-transactions.test.ts"],
+    implementation: ["apps/api/src/infrastructure/database/userNotificationStore.ts", "apps/api/src/infrastructure/database/activationTokenRepositories.ts", "apps/api/scripts/notification-deadletters.mjs", "apps/api/scripts/notification-deadletters-command.mjs"], tests: ["apps/api/src/application/notifications/user-notifications.test.ts", "apps/api/src/interfaces/http/notificationRetryController.test.ts", "apps/api/src/infrastructure/database/notification-deadletters-command.test.ts", "apps/api/src/infrastructure/database/audit-transactions.test.ts"],
   },
   {
     id: "HOG-SEC-004", description: "Cerrar sesión o cambiar contraseña, rol o activación revoca todas las sesiones emitidas anteriormente.", origin: "security", owner: "seguridad",
@@ -357,11 +355,10 @@ const RULE_DEFINITIONS = [
     implementation: ["apps/api/database/schema.sql", "apps/api/database/account-access-outbox.sql", "apps/api/database/notification-outbox.sql", "apps/api/database/app-notifications.sql", "apps/api/database/blob-cleanup-outbox.sql", "apps/web/src/features/legal/components/PrivacyPolicyPage.tsx"], tests: ["apps/api/src/infrastructure/database/audit-transactions.test.ts"],
   },
   {
-    id: "HOG-OPS-001", description: "Los listados operativos se paginan y agregan en servidor antes de superar su escala validada.", origin: "technical", owner: "operaciones", status: "draft",
-    blockedReason: "Persisten rutas y selectores heredados que cargan colecciones completas; deben migrarse antes de considerar efectiva la regla.",
-    assumption: "Las colecciones completas solo son aceptables durante la fase de bajo volumen.", validScale: "Hasta 500 registros por colección; a partir de ahí la paginación es obligatoria.", validFrom: "2026-09-20", validUntil: null, nextReview: "2026-12-20",
+    id: "HOG-OPS-001", description: "Los listados operativos se paginan y filtran en servidor; las respuestas de las aplicaciones Hogaria quedan acotadas.", origin: "technical", owner: "operaciones",
+    assumption: "Una página de hasta cien registros mantiene estable el tiempo de respuesta; los selectores de trabajo pueden reunir varias páginas solo dentro de la escala validada.", validScale: "Hasta 500 registros por selector y cualquier volumen en listados paginados; antes de superar ese umbral los selectores deben incorporar búsqueda remota.", validFrom: "2026-09-20", validUntil: null, nextReview: "2027-03-06",
     metrics: [metric("list_response_size", "Elementos devueltos por listado"), metric("list_p95_latency", "Latencia p95 de listados")],
-    implementation: ["apps/api/src/infrastructure/database/postgresRepositories.ts", "apps/web/src/features/sales/components/SalesPipeline.tsx"], tests: ["apps/api/src/application/use-cases/sales.use-cases.test.ts", "apps/web/src/features/sales/api/sales.api.test.ts"],
+    implementation: ["apps/api/src/infrastructure/database/postgresRepositories.ts", "apps/api/src/interfaces/http/catalogController.ts", "apps/web/src/features/sales/components/SalesPipeline.tsx", "apps/web/src/features/catalog/useCatalog.ts", "apps/web/src/features/catalog/CatalogManager.tsx"], tests: ["apps/api/src/application/use-cases/sales.use-cases.test.ts", "apps/api/src/application/use-cases/catalog.use-cases.test.ts", "apps/web/src/features/sales/api/sales.api.test.ts"],
   },
   {
     id: "HOG-OPS-002", description: "El mantenimiento controlado por Hogaria muestra una vista explícita y hace que la API responda 503 no cacheable con tiempo de reintento.", origin: "technical", owner: "operaciones",

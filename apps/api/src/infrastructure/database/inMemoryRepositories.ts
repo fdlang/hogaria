@@ -195,7 +195,9 @@ export class InMemoryCatalogRepository implements ICatalogRepository {
     const today = new Date().toISOString().slice(0, 10);
     const filtered = this.items.filter(item => {
       const evidence = item.evidence;
-      const available = item.active && item.reviewStatus === "verified" && (!evidence.validFrom || evidence.validFrom <= today) && (!evidence.validUntil || evidence.validUntil >= today);
+      const available = query.includeInactive
+        ? (query.includeArchived || item.reviewStatus !== "archived")
+        : item.active && item.reviewStatus === "verified" && (!evidence.validFrom || evidence.validFrom <= today) && (!evidence.validUntil || evidence.validUntil >= today);
       const text = normalize(`${item.reference} ${item.category} ${item.description} ${item.searchTerms.join(" ")}`);
       return available && (!query.category || item.category === query.category) && (!references.size || references.has(item.reference)) && words.every(word => text.includes(word));
     }).sort((left, right) => left.reference.localeCompare(right.reference, "es"));

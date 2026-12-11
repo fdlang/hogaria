@@ -25,18 +25,18 @@ const draft: EstimateDraftDTO = {
 describe("SalesApi", () => {
   it("uses the public catalogue endpoint for the estimate wizard", async () => {
     const http = createHttp();
-    vi.mocked(http.get).mockResolvedValue([]);
+    vi.mocked(http.get).mockResolvedValue({ items: [], total: 0, page: 0, limit: 20, pages: 1 });
     const api = new SalesApi(http);
-    await api.catalog();
-    expect(http.get).toHaveBeenCalledWith("/catalog");
+    await api.catalogPage();
+    expect(http.get).toHaveBeenCalledWith("/catalog?page=0&limit=20&search=&category=");
   });
 
   it("rejects malformed catalogue responses instead of trusting a TypeScript cast", async () => {
     const http = createHttp();
-    vi.mocked(http.get).mockResolvedValue([{ id: "invalid" }]);
+    vi.mocked(http.get).mockResolvedValue({ items: [{ id: "invalid" }], total: 1, page: 0, limit: 20, pages: 1 });
     const api = new SalesApi(http);
 
-    await expect(api.catalog()).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+    await expect(api.catalogPage()).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
   });
 
   it("creates an estimate linked to an opportunity", () => {

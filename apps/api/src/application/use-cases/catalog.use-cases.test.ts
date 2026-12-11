@@ -152,6 +152,11 @@ describe("CatalogUseCases — administración exclusiva", () => {
 
     expect(result.total).toBe(1);
     expect(result.items.map(item => item.reference)).toEqual(["FON-901"]);
+
+    const administrative = await catalog.search(admin.id, { search: "", page: 0, limit: 12, includeInactive: true });
+    expect(administrative.items.map(item => item.reference)).toEqual(["FON-901"]);
+    const withArchived = await catalog.search(admin.id, { search: "", page: 0, limit: 12, includeInactive: true, includeArchived: true });
+    expect(withArchived.items.map(item => item.reference).sort()).toEqual(["FON-901", "FON-902"]);
   });
 
   it("rechaza paginación no segura y referencias mal formadas", async () => {

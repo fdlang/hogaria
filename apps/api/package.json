@@ -10,8 +10,8 @@
     "preflight:production": "node --env-file=.env ./scripts/preflight-production.mjs",
     "preflight:database": "node --env-file=.env ./scripts/preflight-production.mjs --database-only --legacy-v2-session-key",
     "db:migrate": "node --env-file=.env ./scripts/migrate.mjs",
-    "notifications:queue": "node --env-file=.env ./scripts/notification-queue.mjs",
     "notifications:deadletters": "node --env-file=.env ./scripts/notification-deadletters.mjs",
+    "account-access:encrypt": "node --env-file=.env ./scripts/encrypt-account-access-outbox.mjs --confirm=ENCRYPT_ACCOUNT_ACCESS",
     "db:reset-all": "node --env-file=.env ./scripts/reset-all.mjs",
     "db:seed-catalog": "tsx --env-file=.env ./scripts/seed-catalog.ts"
   },

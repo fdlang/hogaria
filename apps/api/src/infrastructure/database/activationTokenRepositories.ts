@@ -6,6 +6,7 @@ import type {
   IActivationTokenRepository,
 } from "../../application/use-cases/account-activation.use-cases.js";
 import type { InMemoryUserRepository } from "./inMemoryRepositories.js";
+import type { AccountAccessCipher } from "../../../scripts/account-access-cipher.mjs";
 const invalid = () =>
   new ConflictError("El enlace ha caducado, ya se utilizó o no es válido");
 export class InMemoryActivationTokenRepository
@@ -86,7 +87,7 @@ export class InMemoryActivationTokenRepository
 export class PostgresActivationTokenRepository
   implements IActivationTokenRepository
 {
-  constructor(private readonly pool: pg.Pool) {}
+  constructor(private readonly pool: pg.Pool, private readonly accessCipher: AccountAccessCipher) {}
   async reserve(token: ActivationToken, now: Date, delivery?: ActivationDelivery, markPendingActivation = false) {
     return this.transaction(async (client) => {
       await client.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [token.userId]);
@@ -99,7 +100,7 @@ export class PostgresActivationTokenRepository
       );
       if (delivery) await client.query(
         "INSERT INTO account_access_outbox(id,token_hash,payload) VALUES($1,$2,$3)",
-        [delivery.id, token.tokenHash, delivery],
+        [delivery.id, token.tokenHash, this.accessCipher.encrypt(delivery)],
       );
       if (markPendingActivation) await client.query(
         "UPDATE users SET account_status='pending_activation' WHERE id=$1 AND account_status='archived'",
@@ -195,8 +196,10 @@ export class PostgresActivationTokenRepository
       FROM candidate c WHERE o.id=c.id RETURNING o.payload`,
       [tokenHash ?? null],
     );
-    const payload = result.rows[0]?.payload as (ActivationDelivery & { expiresAt: string | Date }) | undefined;
-    return payload ? { ...payload, expiresAt: new Date(payload.expiresAt) } : null;
+    const encrypted = result.rows[0]?.payload as unknown;
+    if (!encrypted) return null;
+    const payload = this.accessCipher.decrypt(encrypted) as ActivationDelivery & { expiresAt: string | Date };
+    return { ...payload, expiresAt: new Date(payload.expiresAt) };
   }
   async finishDelivery(id: string, state: "accepted" | "pending") {
     if (state === "accepted") {

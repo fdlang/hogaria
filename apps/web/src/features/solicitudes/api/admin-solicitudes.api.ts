@@ -22,7 +22,6 @@ interface SolicitudPage {
 
 export class AdminSolicitudesApi {
   constructor(private readonly http: ApiClient) {}
-  list(): Promise<SolicitudDTO[]> { return this.http.get("/solicitudes"); }
   page(page: number, limit = 20): Promise<SolicitudPage> { return this.http.get(`/solicitudes?page=${page}&limit=${limit}`); }
   convert(id: number, direccion: string): Promise<{ id: number }> { return this.http.post(`/solicitudes/${id}/opportunity`, { direccion }); }
   markContacted(id: number): Promise<void> { return this.http.post(`/solicitudes/${id}/contact`, {}); }
