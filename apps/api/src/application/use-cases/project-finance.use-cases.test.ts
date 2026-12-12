@@ -1,0 +1,299 @@
+import { describe, expect, it, vi } from "vitest";
+import { Email } from "@reformapro/domain/value-objects";
+import { ConflictError, ForbiddenError, ValidationError } from "@reformapro/domain/errors";
+import type { Project, User } from "@reformapro/domain/entities";
+import type { IProjectRepository, IUserRepository } from "@reformapro/domain/repositories";
+import type { ProjectFinanceStore } from "./project-finance.ports.js";
+import { ProjectFinanceUseCases } from "./project-finance.use-cases.js";
+
+const now = "2026-12-11T12:00:00.000Z";
+const admin = { id: 1, email: Email.of("admin@test.invalid"), nombre: "Admin", rol: "admin", activo: true, createdAt: new Date(now) } as User;
+const client = { ...admin, id: 2, email: Email.of("client@test.invalid"), rol: "cliente" } as User;
+const project = { id: 7, clienteId: 2, archivedAt: null } as unknown as Project;
+const party = { id: "00000000-0000-4000-8000-000000000001", kind: "client", userId: 2, name: "Cliente", revision: 1, archivedAt: null, createdAt: now, updatedAt: now } as const;
+
+function setup(actor: User = admin) {
+  const users = { findById: vi.fn(async (id: number) => id === actor.id ? actor : id === client.id ? client : null) } as unknown as IUserRepository;
+  const projects = { findById: vi.fn(async (id: number) => id === project.id ? project : null) } as unknown as IProjectRepository;
+  const store = {
+    party: vi.fn(async () => party), partyByUser: vi.fn(async () => null), listParties: vi.fn(), addParty: vi.fn(),
+    draftCostPlanVersion: vi.fn(async () => null), costPlanVersion: vi.fn(), addCostPlanVersion: vi.fn(async value => ({ ...value, versionNumber: 1, status: "draft", approvedAt: null, supersededAt: null, cancelledAt: null, cancellationReason: null, revision: 1, createdAt: now, updatedAt: now })),
+    activateCostPlanVersion: vi.fn(), cancelCostPlanVersion: vi.fn(), costPlanEntry: vi.fn(), costPlanEntryByIdempotencyKey: vi.fn(async () => null), listCostPlanEntries: vi.fn(), addCostPlanEntry: vi.fn(), transitionCostPlanEntry: vi.fn(), deleteDraftCostPlanEntry: vi.fn(),
+    obligation: vi.fn(), obligationBySource: vi.fn(async () => null), listObligations: vi.fn(), addObligation: vi.fn(), transitionObligation: vi.fn(), deleteDraftObligation: vi.fn(),
+    movement: vi.fn(), movementByIdempotencyKey: vi.fn(async () => null), listMovements: vi.fn(), addMovement: vi.fn(), transitionMovement: vi.fn(), deleteDraftMovement: vi.fn(),
+    allocation: vi.fn(), allocationByIdempotencyKey: vi.fn(async () => null), reversalFor: vi.fn(async () => null), listAllocations: vi.fn(), addAllocation: vi.fn(),
+    allocatedToMovement: vi.fn(async () => 0), allocatedToObligation: vi.fn(async () => 0),
+    summaryInput: vi.fn(),
+    transaction: vi.fn(async (operation) => operation(store)),
+  } as unknown as ProjectFinanceStore;
+  let sequence = 10;
+  const service = new ProjectFinanceUseCases(users, projects, store, () => `00000000-0000-4000-8000-${String(sequence++).padStart(12, "0")}`, () => new Date(now));
+  return { service, store, projects };
+}
+
+describe("ProjectFinanceUseCases", () => {
+  it("keeps every financial operation exclusive to active administrators", async () => {
+    const { service, store } = setup(client);
+    await expect(service.createParty(client.id, { kind: "supplier", name: "Proveedor" })).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(service.summary(client.id, project.id)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(service.listParties(client.id, {})).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(service.listObligations(client.id, {})).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(service.listMovements(client.id, {})).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(service.listCostPlanEntries(client.id, { projectId: 7 })).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(service.createCostPlanEntry(client.id, {})).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(service.approveCostPlanVersion(client.id, "00000000-0000-4000-8000-000000000031", 1)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(service.cancelCostPlanEntry(client.id, "00000000-0000-4000-8000-000000000032", 1, "No procede")).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(service.discardCostPlanEntry(client.id, "00000000-0000-4000-8000-000000000032", 1)).rejects.toBeInstanceOf(ForbiddenError);
+    expect(store.addParty).not.toHaveBeenCalled();
+    expect(store.listParties).not.toHaveBeenCalled();
+  });
+
+  it("links client and professional parties only to users with the matching role", async () => {
+    const { service, store } = setup();
+    store.addParty = vi.fn(async value => ({ ...value, revision: 1, archivedAt: null, createdAt: now, updatedAt: now }));
+    await expect(service.createParty(admin.id, { kind: "client", userId: client.id, name: "Cliente" })).resolves.toMatchObject({ kind: "client", userId: client.id });
+    await expect(service.createParty(admin.id, { kind: "professional", userId: client.id, name: "Cliente" })).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it("creates a traceable obligation in integer cents and is idempotent by source", async () => {
+    const { service, store } = setup();
+    store.addObligation = vi.fn(async value => ({ ...value, revision: 1, postedAt: null, voidedAt: null, voidReason: null, createdAt: now, updatedAt: now }));
+    const input = { projectId: 7, partyId: party.id, direction: "receivable", sourceType: "opening_balance", sourceId: "saldo-inicial-1", baseCents: 10_000, taxCents: 2_100 };
+    const created = await service.createObligation(admin.id, input);
+    expect(created).toMatchObject({ grossCents: 12_100, currency: "EUR", status: "draft", createdBy: admin.id });
+    expect(store.obligationBySource).toHaveBeenCalledWith(party.id, "opening_balance", "saldo-inicial-1");
+
+    store.obligationBySource = vi.fn(async () => created);
+    await expect(service.createObligation(admin.id, input)).resolves.toEqual(created);
+    await expect(service.createObligation(admin.id, { ...input, taxCents: 1_000 })).rejects.toBeInstanceOf(ConflictError);
+  });
+
+  it("confirms, conciliates and reverses through explicit transitions", async () => {
+    const { service, store } = setup();
+    const obligation = {
+      id: "00000000-0000-4000-8000-000000000020", projectId: 7, partyId: party.id,
+      direction: "receivable", sourceType: "estimate", sourceId: "9:2", currency: "EUR",
+      baseCents: 10_000, taxCents: 2_100, grossCents: 12_100, status: "posted",
+      postedAt: now, voidedAt: null, voidReason: null, revision: 2, createdBy: 1, createdAt: now, updatedAt: now,
+    } as const;
+    const movement = {
+      id: "00000000-0000-4000-8000-000000000021", partyId: party.id, direction: "inflow",
+      occurredOn: "2026-12-11", amountCents: 10_000, currency: "EUR", method: "transfer",
+      reference: null, status: "confirmed", confirmedAt: now, reversedAt: null, reversalReason: null,
+      idempotencyKey: "bank-1", revision: 2, createdBy: 1, createdAt: now, updatedAt: now,
+    } as const;
+    store.obligation = vi.fn(async () => obligation);
+    store.movement = vi.fn(async () => movement);
+    await expect(service.postObligation(admin.id, obligation.id, 1)).resolves.toEqual(obligation);
+    await expect(service.confirmMovement(admin.id, movement.id, 1)).resolves.toEqual(movement);
+    expect(store.transitionObligation).not.toHaveBeenCalled();
+    expect(store.transitionMovement).not.toHaveBeenCalled();
+    store.addAllocation = vi.fn(async value => ({ ...value, createdAt: now }));
+    const allocation = await service.allocate(admin.id, { movementId: movement.id, obligationId: obligation.id, amountCents: 6_000, idempotencyKey: "allocation-1" });
+    expect(allocation).toMatchObject({ amountCents: 6_000, reversalOf: null, reason: null });
+
+    store.allocation = vi.fn(async () => allocation);
+    store.addAllocation = vi.fn(async value => ({ ...value, createdAt: now }));
+    const reversal = await service.reverseAllocation(admin.id, allocation.id, "Asignación incorrecta");
+    expect(reversal).toMatchObject({ reversalOf: allocation.id, amountCents: allocation.amountCents, reason: "Asignación incorrecta" });
+    store.reversalFor = vi.fn(async () => reversal);
+    await expect(service.reverseAllocation(admin.id, allocation.id, "Asignación incorrecta")).resolves.toEqual(reversal);
+    await expect(service.reverseAllocation(admin.id, allocation.id, "Motivo diferente")).rejects.toBeInstanceOf(ConflictError);
+  });
+
+  it("rejects imprecise amounts and mismatched cash directions before persistence", async () => {
+    const { service, store } = setup();
+    await expect(service.createObligation(admin.id, {
+      projectId: 7, partyId: party.id, direction: "receivable", sourceType: "opening_balance",
+      sourceId: "9:2", baseCents: 10.5, taxCents: 2,
+    })).rejects.toBeInstanceOf(ValidationError);
+
+    store.obligation = vi.fn(async () => ({ partyId: party.id, direction: "payable", status: "posted", grossCents: 10_000 }));
+    store.movement = vi.fn(async () => ({ partyId: party.id, direction: "inflow", status: "confirmed", amountCents: 10_000 }));
+    await expect(service.allocate(admin.id, {
+      movementId: "00000000-0000-4000-8000-000000000021",
+      obligationId: "00000000-0000-4000-8000-000000000020",
+      amountCents: 1_000,
+      idempotencyKey: "allocation-invalid-direction",
+    })).rejects.toBeInstanceOf(ValidationError);
+    expect(store.addAllocation).not.toHaveBeenCalled();
+  });
+
+  it("rejects cost sources recorded as customer receivables", async () => {
+    const { service, store } = setup();
+    await expect(service.createObligation(admin.id, {
+      projectId: 7, partyId: party.id, direction: "receivable", sourceType: "supplier_invoice",
+      sourceId: "invoice-1", baseCents: 1_000, taxCents: 210,
+    })).rejects.toBeInstanceOf(ValidationError);
+    expect(store.addObligation).not.toHaveBeenCalled();
+  });
+
+  it("reserves estimate and change-order receivables for the automated commercial workflow", async () => {
+    const { service, store } = setup();
+    for (const sourceType of ["estimate", "change_order"] as const) {
+      await expect(service.createObligation(admin.id, {
+        projectId: 7, partyId: party.id, direction: "receivable", sourceType,
+        sourceId: "contract-1", baseCents: 1_000, taxCents: 210,
+      })).rejects.toBeInstanceOf(ValidationError);
+    }
+    expect(store.addObligation).not.toHaveBeenCalled();
+  });
+
+  it("rejects a customer receivable when the financial party belongs to another project's client", async () => {
+    const { service, store } = setup();
+    store.party = vi.fn(async () => ({ ...party, userId: 99 }));
+    await expect(service.createObligation(admin.id, {
+      projectId: 7, partyId: party.id, direction: "receivable", sourceType: "opening_balance",
+      sourceId: "saldo-ajeno", baseCents: 1_000, taxCents: 210,
+    })).rejects.toBeInstanceOf(ValidationError);
+    expect(store.addObligation).not.toHaveBeenCalled();
+  });
+
+  it("rejects cash directions that cannot be reconciled with the party model", async () => {
+    const { service, store } = setup();
+    await expect(service.createMovement(admin.id, {
+      partyId: party.id, direction: "outflow", occurredOn: "2026-12-12", amountCents: 1_000,
+      method: "transfer", idempotencyKey: "invalid-client-refund",
+    })).rejects.toBeInstanceOf(ValidationError);
+    expect(store.addMovement).not.toHaveBeenCalled();
+  });
+
+  it("normalizes bounded administrative list filters", async () => {
+    const { service, store } = setup();
+    store.listObligations = vi.fn(async query => ({ items: [], total: 0, page: query.page, limit: query.limit, pages: 1 }));
+    await expect(service.listObligations(admin.id, { page: "2", limit: "10", projectId: "7", status: "posted", search: " factura " }))
+      .resolves.toMatchObject({ page: 2, limit: 10 });
+    expect(store.listObligations).toHaveBeenCalledWith({ page: 2, limit: 10, projectId: 7, status: "posted", search: "factura" });
+    await expect(service.listObligations(admin.id, { page: 0 })).rejects.toBeInstanceOf(ValidationError);
+    await expect(service.listMovements(admin.id, { unallocatedOnly: "true" })).rejects.toBeInstanceOf(ValidationError);
+    store.listCostPlanEntries = vi.fn(async query => ({ items: [], total: 0, page: query.page, limit: query.limit, pages: 1 }));
+    await service.listCostPlanEntries(admin.id, { projectId: "7", kind: "budget", status: "approved", versionStatus: "approved" });
+    expect(store.listCostPlanEntries).toHaveBeenCalledWith({ page: 1, limit: 20, search: "", projectId: 7, kind: "budget", status: "approved", versionStatus: "approved" });
+    await expect(service.listCostPlanEntries(admin.id, { projectId: "7", versionStatus: "unknown" })).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it("discards only draft obligations with optimistic concurrency", async () => {
+    const { service, store } = setup();
+    store.obligation = vi.fn(async () => ({ id: "00000000-0000-4000-8000-000000000020", status: "draft", revision: 3 }));
+    await expect(service.discardObligation(admin.id, "00000000-0000-4000-8000-000000000020", 3)).resolves.toBeUndefined();
+    expect(store.deleteDraftObligation).toHaveBeenCalledWith("00000000-0000-4000-8000-000000000020", 3);
+    store.obligation = vi.fn(async () => ({ id: "00000000-0000-4000-8000-000000000020", status: "posted", revision: 4 }));
+    await expect(service.discardObligation(admin.id, "00000000-0000-4000-8000-000000000020", 4)).rejects.toBeInstanceOf(ConflictError);
+  });
+
+  it("discards only draft cash movements with optimistic concurrency", async () => {
+    const { service, store } = setup();
+    const id = "00000000-0000-4000-8000-000000000021";
+    store.movement = vi.fn(async () => ({ id, status: "draft", revision: 3 }));
+    await expect(service.discardMovement(admin.id, id, 3)).resolves.toBeUndefined();
+    expect(store.deleteDraftMovement).toHaveBeenCalledWith(id, 3);
+    store.movement = vi.fn(async () => ({ id, status: "confirmed", revision: 4 }));
+    await expect(service.discardMovement(admin.id, id, 4)).rejects.toBeInstanceOf(ConflictError);
+  });
+
+  it("makes reconciliation retries idempotent by key and allows later top-ups", async () => {
+    const { service, store } = setup();
+    const movement = { id: "00000000-0000-4000-8000-000000000021", partyId: party.id, direction: "inflow", status: "confirmed", amountCents: 10_000 } as const;
+    const obligation = { id: "00000000-0000-4000-8000-000000000020", partyId: party.id, direction: "receivable", status: "posted", grossCents: 12_100 } as const;
+    const existing = { id: "00000000-0000-4000-8000-000000000022", idempotencyKey: "allocation-retry", cashMovementId: movement.id, obligationId: obligation.id, amountCents: 6_000, reversalOf: null, reason: null, createdBy: admin.id, createdAt: now } as const;
+    store.movement = vi.fn(async () => movement);
+    store.obligation = vi.fn(async () => obligation);
+    store.allocationByIdempotencyKey = vi.fn(async key => key === existing.idempotencyKey ? existing : null);
+    store.addAllocation = vi.fn(async value => ({ ...value, createdAt: now }));
+    await expect(service.allocate(admin.id, { movementId: movement.id, obligationId: obligation.id, amountCents: 6_000, idempotencyKey: existing.idempotencyKey })).resolves.toEqual(existing);
+    await expect(service.allocate(admin.id, { movementId: movement.id, obligationId: obligation.id, amountCents: 5_000, idempotencyKey: existing.idempotencyKey })).rejects.toBeInstanceOf(ConflictError);
+    await expect(service.allocate(admin.id, { movementId: movement.id, obligationId: obligation.id, amountCents: 4_000, idempotencyKey: "allocation-top-up" })).resolves.toMatchObject({ amountCents: 4_000 });
+    expect(store.addAllocation).toHaveBeenCalledTimes(1);
+  });
+
+  it("lists reconciliation history only for an existing movement", async () => {
+    const { service, store } = setup();
+    const id = "00000000-0000-4000-8000-000000000021";
+    store.movement = vi.fn(async () => ({ id }));
+    store.listAllocations = vi.fn(async (_movementId, requestedPage, requestedLimit) => ({ items: [], total: 0, page: requestedPage, limit: requestedLimit, pages: 1 }));
+    await expect(service.listAllocations(admin.id, { movementId: id, page: "2", limit: "10" })).resolves.toMatchObject({ page: 2, limit: 10 });
+    expect(store.listAllocations).toHaveBeenCalledWith(id, 2, 10);
+    store.movement = vi.fn(async () => null);
+    await expect(service.listAllocations(admin.id, { movementId: id })).rejects.toThrow("Movimiento financiero");
+  });
+
+  it("creates budgets without a party and commitments with an active cost party", async () => {
+    const { service, store } = setup();
+    store.addCostPlanEntry = vi.fn(async value => ({ ...value, planVersionNumber: value.planVersionId ? 1 : null, planVersionStatus: value.planVersionId ? "draft" : null, revision: 1, approvedAt: null, cancelledAt: null, cancellationReason: null, createdAt: now, updatedAt: now }));
+    await expect(service.createCostPlanEntry(admin.id, { projectId: 7, kind: "budget", category: "Carpintería", description: "Presupuesto objetivo", amountCents: 50_000, idempotencyKey: "cost-plan-test-1" })).resolves.toMatchObject({ kind: "budget", partyId: null, planVersionNumber: 1, status: "draft" });
+    const supplier = { ...party, id: "00000000-0000-4000-8000-000000000030", kind: "supplier", userId: null } as const;
+    store.party = vi.fn(async () => supplier);
+    await expect(service.createCostPlanEntry(admin.id, { projectId: 7, kind: "commitment", partyId: supplier.id, category: "Carpintería", description: "Oferta aceptada", amountCents: 42_000, idempotencyKey: "cost-plan-test-2" })).resolves.toMatchObject({ kind: "commitment", partyId: supplier.id });
+    await expect(service.createCostPlanEntry(admin.id, { projectId: 7, kind: "budget", partyId: supplier.id, category: "Error", description: "No válido", amountCents: 1_000, idempotencyKey: "cost-plan-test-3" })).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it("returns the original cost entry for an identical retry and rejects key reuse with different data", async () => {
+    const { service, store } = setup();
+    const existing = {
+      id: "00000000-0000-4000-8000-000000000033", idempotencyKey: "cost-plan-retry-1", projectId: 7,
+      partyId: null, kind: "budget", category: "General", description: "Objetivo", amountCents: 25_000,
+      createdBy: admin.id, status: "draft",
+    };
+    store.costPlanEntryByIdempotencyKey = vi.fn(async () => existing as never);
+
+    await expect(service.createCostPlanEntry(admin.id, {
+      projectId: 7, kind: "budget", category: "General", description: "Objetivo", amountCents: 25_000,
+      idempotencyKey: "cost-plan-retry-1",
+    })).resolves.toBe(existing);
+    expect(store.costPlanEntryByIdempotencyKey).toHaveBeenCalledWith("cost-plan-retry-1", admin.id);
+    expect(store.addCostPlanEntry).not.toHaveBeenCalled();
+
+    await expect(service.createCostPlanEntry(admin.id, {
+      projectId: 7, kind: "budget", category: "General", description: "Otro importe", amountCents: 30_000,
+      idempotencyKey: "cost-plan-retry-1",
+    })).rejects.toBeInstanceOf(ConflictError);
+
+    store.costPlanEntryByIdempotencyKey = vi.fn(async () => null);
+    store.addCostPlanEntry = vi.fn(async () => existing as never);
+    await expect(service.createCostPlanEntry(admin.id, {
+      projectId: 7, kind: "budget", category: "General", description: "Intención concurrente distinta", amountCents: 30_000,
+      idempotencyKey: "cost-plan-retry-1",
+    })).rejects.toBeInstanceOf(ConflictError);
+  });
+
+  it("approves, cancels and discards cost plan entries through explicit states", async () => {
+    const { service, store } = setup();
+    const id = "00000000-0000-4000-8000-000000000031";
+    const draft = { id, projectId: 7, kind: "commitment", status: "draft", revision: 1 } as const;
+    store.costPlanEntry = vi.fn(async () => draft);
+    store.transitionCostPlanEntry = vi.fn(async (_id, _revision, status, at, reason) => ({ ...draft, status, revision: 2, approvedAt: at, cancelledAt: status === "cancelled" ? at : null, cancellationReason: reason ?? null }));
+    await expect(service.approveCostPlanEntry(admin.id, id, 1)).resolves.toMatchObject({ status: "approved" });
+    await expect(service.discardCostPlanEntry(admin.id, id, 1)).resolves.toBeUndefined();
+    expect(store.deleteDraftCostPlanEntry).toHaveBeenCalledWith(id, 1);
+    store.costPlanEntry = vi.fn(async () => ({ ...draft, status: "approved", revision: 2, approvedAt: now }));
+    await expect(service.cancelCostPlanEntry(admin.id, id, 2, "Proveedor sustituido")).resolves.toMatchObject({ status: "cancelled", cancellationReason: "Proveedor sustituido" });
+    await expect(service.discardCostPlanEntry(admin.id, id, 2)).rejects.toBeInstanceOf(ConflictError);
+  });
+
+  it("activates a complete budget version with the reviewed version revision", async () => {
+    const { service, store } = setup();
+    const id = "00000000-0000-4000-8000-000000000031";
+    const versionId = "00000000-0000-4000-8000-000000000032";
+    const draftEntry = { id, kind: "budget", planVersionId: versionId, status: "draft", revision: 1 } as const;
+    const draftVersion = { id: versionId, projectId: 7, versionNumber: 2, status: "draft", revision: 4 } as const;
+    const approved = { ...draftVersion, status: "approved", revision: 5 } as const;
+    store.costPlanEntry = vi.fn(async () => draftEntry as never);
+    store.costPlanVersion = vi.fn(async () => draftVersion as never);
+    store.activateCostPlanVersion = vi.fn(async () => approved as never);
+    await expect(service.approveCostPlanEntry(admin.id, id, 1)).rejects.toBeInstanceOf(ConflictError);
+    await expect(service.approveCostPlanVersion(admin.id, versionId, 4)).resolves.toEqual(approved);
+    expect(store.activateCostPlanVersion).toHaveBeenCalledWith(versionId, 4, now);
+    expect(store.transitionCostPlanEntry).not.toHaveBeenCalled();
+  });
+
+  it("does not approve new costs after the project is archived", async () => {
+    const { service, store, projects } = setup();
+    vi.mocked(projects.findById).mockResolvedValue({ ...project, archivedAt: "2026-12-12T12:00:00.000Z" } as never);
+    const commitment = { id: "00000000-0000-4000-8000-000000000033", projectId: 7, kind: "commitment", status: "draft", revision: 1 };
+    const version = { id: "00000000-0000-4000-8000-000000000034", projectId: 7, status: "draft", revision: 2 };
+    store.costPlanEntry = vi.fn(async () => commitment as never); store.costPlanVersion = vi.fn(async () => version as never);
+    await expect(service.approveCostPlanEntry(admin.id, commitment.id, 1)).rejects.toBeInstanceOf(ConflictError);
+    await expect(service.approveCostPlanVersion(admin.id, version.id, 2)).rejects.toBeInstanceOf(ConflictError);
+    expect(store.transitionCostPlanEntry).not.toHaveBeenCalled(); expect(store.activateCostPlanVersion).not.toHaveBeenCalled();
+  });
+});

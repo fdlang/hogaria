@@ -1,0 +1,294 @@
+export type FinancialDocumentStatus = "draft" | "posted" | "voided";
+export type CashMovementStatus = "draft" | "confirmed" | "reversed";
+export type FinancialPartyKind = "client" | "supplier" | "professional" | "other";
+export type FinancialDirection = "receivable" | "payable";
+export type CashDirection = "inflow" | "outflow";
+export type FinancialSourceType =
+  | "estimate"
+  | "change_order"
+  | "supplier_invoice"
+  | "expense_receipt"
+  | "work_entry"
+  | "opening_balance";
+export type CashMethod = "transfer" | "cash" | "card" | "direct_debit" | "other";
+export type CostPlanEntryKind = "budget" | "commitment";
+export type CostPlanEntryStatus = "draft" | "approved" | "cancelled";
+export type CostPlanVersionStatus = "draft" | "approved" | "superseded" | "cancelled";
+
+export function isFinancialObligationClassificationValid(
+  direction: FinancialDirection,
+  sourceType: FinancialSourceType,
+  partyKind: FinancialPartyKind,
+): boolean {
+  if (direction === "receivable") {
+    return partyKind === "client" && ["estimate", "change_order", "opening_balance"].includes(sourceType);
+  }
+  return partyKind !== "client" && ["supplier_invoice", "expense_receipt", "work_entry", "opening_balance"].includes(sourceType);
+}
+
+export function isCashDirectionValidForParty(direction: CashDirection, partyKind: FinancialPartyKind): boolean {
+  return partyKind === "client" ? direction === "inflow" : direction === "outflow";
+}
+
+export interface FinancialParty {
+  id: string;
+  kind: FinancialPartyKind;
+  userId: number | null;
+  name: string;
+  revision: number;
+  archivedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FinancialObligation {
+  id: string;
+  projectId: number;
+  partyId: string;
+  direction: FinancialDirection;
+  sourceType: FinancialSourceType;
+  sourceId: string;
+  currency: "EUR";
+  baseCents: number;
+  taxCents: number;
+  grossCents: number;
+  status: FinancialDocumentStatus;
+  postedAt: string | null;
+  voidedAt: string | null;
+  voidReason: string | null;
+  revision: number;
+  createdBy: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CashMovement {
+  id: string;
+  partyId: string;
+  direction: CashDirection;
+  occurredOn: string;
+  amountCents: number;
+  currency: "EUR";
+  method: CashMethod;
+  reference: string | null;
+  status: CashMovementStatus;
+  confirmedAt: string | null;
+  reversedAt: string | null;
+  reversalReason: string | null;
+  idempotencyKey: string;
+  revision: number;
+  createdBy: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CashAllocation {
+  id: string;
+  idempotencyKey: string;
+  cashMovementId: string;
+  obligationId: string;
+  amountCents: number;
+  reversalOf: string | null;
+  reason: string | null;
+  createdBy: number;
+  createdAt: string;
+}
+
+export interface CostPlanEntry {
+  id: string;
+  idempotencyKey: string;
+  projectId: number;
+  partyId: string | null;
+  planVersionId: string | null;
+  planVersionNumber: number | null;
+  planVersionStatus: CostPlanVersionStatus | null;
+  planVersionRevision: number | null;
+  kind: CostPlanEntryKind;
+  category: string;
+  description: string;
+  amountCents: number;
+  currency: "EUR";
+  status: CostPlanEntryStatus;
+  approvedAt: string | null;
+  cancelledAt: string | null;
+  cancellationReason: string | null;
+  revision: number;
+  createdBy: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CostPlanVersion {
+  id: string;
+  projectId: number;
+  versionNumber: number;
+  status: CostPlanVersionStatus;
+  approvedAt: string | null;
+  supersededAt: string | null;
+  cancelledAt: string | null;
+  cancellationReason: string | null;
+  revision: number;
+  createdBy: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export function isCostPlanClassificationValid(kind: CostPlanEntryKind, partyId: string | null): boolean {
+  return kind === "budget" ? partyId === null : partyId !== null;
+}
+
+export const canDiscardCostPlanEntry = (status: CostPlanEntryStatus): boolean => status === "draft";
+export const canTransitionCostPlanEntry = (from: CostPlanEntryStatus, to: "approved" | "cancelled"): boolean =>
+  (from === "draft" && to === "approved") || (from === "approved" && to === "cancelled") || from === to;
+
+const financialDocumentTransitions: Readonly<
+  Record<FinancialDocumentStatus, readonly FinancialDocumentStatus[]>
+> = {
+  draft: ["posted"],
+  posted: ["voided"],
+  voided: [],
+};
+
+const cashMovementTransitions: Readonly<
+  Record<CashMovementStatus, readonly CashMovementStatus[]>
+> = {
+  draft: ["confirmed"],
+  confirmed: ["reversed"],
+  reversed: [],
+};
+
+export const canTransitionFinancialDocument = (
+  from: FinancialDocumentStatus,
+  to: FinancialDocumentStatus,
+): boolean => from === to || financialDocumentTransitions[from].includes(to);
+
+export const canDiscardFinancialDocument = (status: FinancialDocumentStatus): boolean => status === "draft";
+
+export const canTransitionCashMovement = (
+  from: CashMovementStatus,
+  to: CashMovementStatus,
+): boolean => from === to || cashMovementTransitions[from].includes(to);
+
+export const canDiscardCashMovement = (status: CashMovementStatus): boolean => status === "draft";
+
+function assertCents(value: number, field: string): void {
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new RangeError(`${field} debe expresarse en céntimos enteros no negativos`);
+  }
+}
+
+function assertSafeCalculation(value: number, field: string): void {
+  if (!Number.isSafeInteger(value)) {
+    throw new RangeError(`${field} supera el rango monetario permitido`);
+  }
+}
+
+export interface CashAllocationDraft {
+  documentId: string;
+  amountCents: number;
+  outstandingCents: number;
+}
+
+export interface CashAllocationInput {
+  movementAmountCents: number;
+  previouslyAllocatedCents: number;
+  allocations: readonly CashAllocationDraft[];
+}
+
+export interface CashAllocationResult {
+  newlyAllocatedCents: number;
+  totalAllocatedCents: number;
+  unallocatedCents: number;
+}
+
+export function calculateCashAllocation(input: CashAllocationInput): CashAllocationResult {
+  assertCents(input.movementAmountCents, "movementAmountCents");
+  assertCents(input.previouslyAllocatedCents, "previouslyAllocatedCents");
+  if (input.previouslyAllocatedCents > input.movementAmountCents) {
+    throw new RangeError("La conciliación previa supera el movimiento");
+  }
+
+  const documentIds = new Set<string>();
+  let newlyAllocatedCents = 0;
+  for (const allocation of input.allocations) {
+    const documentId = allocation.documentId.trim();
+    if (!documentId || documentIds.has(documentId)) {
+      throw new RangeError("Cada documento solo puede aparecer una vez por conciliación");
+    }
+    documentIds.add(documentId);
+    assertCents(allocation.amountCents, "amountCents");
+    assertCents(allocation.outstandingCents, "outstandingCents");
+    if (allocation.amountCents === 0 || allocation.amountCents > allocation.outstandingCents) {
+      throw new RangeError("La asignación debe ser positiva y no superar el saldo del documento");
+    }
+    newlyAllocatedCents += allocation.amountCents;
+    if (!Number.isSafeInteger(newlyAllocatedCents)) {
+      throw new RangeError("La suma conciliada supera el rango monetario permitido");
+    }
+  }
+
+  const totalAllocatedCents = input.previouslyAllocatedCents + newlyAllocatedCents;
+  if (!Number.isSafeInteger(totalAllocatedCents) || totalAllocatedCents > input.movementAmountCents) {
+    throw new RangeError("La conciliación supera el importe del movimiento");
+  }
+  return {
+    newlyAllocatedCents,
+    totalAllocatedCents,
+    unallocatedCents: input.movementAmountCents - totalAllocatedCents,
+  };
+}
+
+export interface ProjectFinancialSummaryInput {
+  initialContractNetCents: number;
+  approvedChangeOrdersNetCents: number;
+  customerObligationsGrossCents: number;
+  customerReceiptsCents: number;
+  approvedCostBudgetNetCents: number | null;
+  committedCostNetCents: number;
+  incurredCostNetCents: number;
+  supplierObligationsGrossCents: number;
+  supplierPaymentsCents: number;
+}
+
+export interface ProjectFinancialSummary {
+  contractedRevenueCents: number;
+  receivableCents: number;
+  customerCreditCents: number;
+  costBudgetCents: number | null;
+  committedCostCents: number;
+  incurredCostCents: number;
+  payableCents: number;
+  supplierPrepaymentCents: number;
+  projectedMarginCents: number | null;
+  currentCashPositionCents: number;
+}
+
+export function calculateProjectFinancialSummary(
+  input: ProjectFinancialSummaryInput,
+): ProjectFinancialSummary {
+  for (const [field, value] of Object.entries(input)) if (value !== null) assertCents(value, field);
+
+  const contractedRevenueCents = input.initialContractNetCents + input.approvedChangeOrdersNetCents;
+  const customerBalanceCents = input.customerObligationsGrossCents - input.customerReceiptsCents;
+  const supplierBalanceCents = input.supplierObligationsGrossCents - input.supplierPaymentsCents;
+  const projectedMarginCents = input.approvedCostBudgetNetCents === null ? null : contractedRevenueCents - input.approvedCostBudgetNetCents;
+  const currentCashPositionCents = input.customerReceiptsCents - input.supplierPaymentsCents;
+  assertSafeCalculation(contractedRevenueCents, "contractedRevenueCents");
+  assertSafeCalculation(customerBalanceCents, "customerBalanceCents");
+  assertSafeCalculation(supplierBalanceCents, "supplierBalanceCents");
+  if (projectedMarginCents !== null) assertSafeCalculation(projectedMarginCents, "projectedMarginCents");
+  assertSafeCalculation(currentCashPositionCents, "currentCashPositionCents");
+
+  return {
+    contractedRevenueCents,
+    receivableCents: Math.max(0, customerBalanceCents),
+    customerCreditCents: Math.max(0, -customerBalanceCents),
+    costBudgetCents: input.approvedCostBudgetNetCents,
+    committedCostCents: input.committedCostNetCents,
+    incurredCostCents: input.incurredCostNetCents,
+    payableCents: Math.max(0, supplierBalanceCents),
+    supplierPrepaymentCents: Math.max(0, -supplierBalanceCents),
+    projectedMarginCents,
+    currentCashPositionCents,
+  };
+}

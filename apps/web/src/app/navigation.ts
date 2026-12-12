@@ -21,6 +21,7 @@ export const adminNavigation: NavigationGroup[] = [
     { to: "#/admin/catalog", label: "Catálogo", icon: "catalog", subtitle: "Precios y partidas base" },
   ] },
   { label: "Administración", icon: "admin", hint: "Accesos y trazabilidad", links: [
+    { to: "#/admin/finance", label: "Control económico", icon: "finance", subtitle: "Ingresos, costes, cobros y pagos por obra" },
     { to: "#/admin/users", label: "Usuarios y accesos", icon: "users", subtitle: "Cuentas, roles y activaciones" },
     { to: "#/admin/audit", label: "Registro de actividad", icon: "history", subtitle: "Historial de acciones y cambios" },
   ] },

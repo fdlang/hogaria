@@ -11,6 +11,7 @@ const paths = {
   catalog: 'M8 5h13M8 12h13M8 19h13M3 5h1M3 12h1M3 19h1',
   users: 'M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8M2 21v-3a5 5 0 0 1 5-5h4M17 12a3 3 0 1 0 0 6 3 3 0 0 0 0-6M17 18v4M17 21h3',
   history: 'M3 11a9 9 0 1 1 2 7M3 4v7h7M12 7v5l4 2',
+  finance: 'M4 20V10M10 20V4M16 20v-7M22 20H2M3 7l7-4 6 6 5-4',
 } as const;
 
 export type NavigationIconName = keyof typeof paths;

@@ -11,6 +11,9 @@
  */
 
 import { useEffect, useRef, useId, forwardRef, ReactNode, ButtonHTMLAttributes, InputHTMLAttributes, TextareaHTMLAttributes, SelectHTMLAttributes } from "react";
+import { createPortal } from "react-dom";
+
+let openModalCount = 0;
 
 // ─────────────────────────────────────────────────────────────
 // Modal — with Escape key, focus trap, proper ARIA
@@ -34,6 +37,9 @@ export function Modal({ open, onClose, title, children, width = 520, unclosable 
 
   useEffect(() => {
     if (!open) return;
+    const applicationRoot = document.getElementById("root");
+    openModalCount += 1;
+    if (applicationRoot) applicationRoot.inert = true;
     const handle = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !unclosable && onClose) onClose();
       if (e.key === "Tab") {
@@ -47,7 +53,12 @@ export function Modal({ open, onClose, title, children, width = 520, unclosable 
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     document.addEventListener("keydown", handle);
-    return () => { document.body.style.overflow = previousOverflow; document.removeEventListener("keydown", handle); };
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", handle);
+      openModalCount = Math.max(0, openModalCount - 1);
+      if (applicationRoot && openModalCount === 0) applicationRoot.inert = false;
+    };
   }, [open, unclosable, onClose]);
 
   useEffect(() => {
@@ -62,7 +73,7 @@ export function Modal({ open, onClose, title, children, width = 520, unclosable 
 
   const onBackdrop = () => { if (!unclosable && onClose) onClose(); };
 
-  return (
+  return createPortal(
     <div className="ui-modal-backdrop" role="presentation" onClick={onBackdrop}
       style={{ position: "fixed", inset: 0, background: "rgba(48,45,41,.52)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 2000, padding: 20 }}>
       <div className={`ui-modal ${className}`} ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}
@@ -77,7 +88,8 @@ export function Modal({ open, onClose, title, children, width = 520, unclosable 
         </header>
         <div className="ui-modal-body" style={{ padding: 24 }}>{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

@@ -1,0 +1,522 @@
+import {
+  calculateCashAllocation,
+  calculateProjectFinancialSummary,
+  canTransitionCashMovement,
+  canDiscardCashMovement,
+  canTransitionFinancialDocument,
+  canDiscardFinancialDocument,
+  canDiscardCostPlanEntry,
+  canTransitionCostPlanEntry,
+  isFinancialObligationClassificationValid,
+  isCashDirectionValidForParty,
+  isCostPlanClassificationValid,
+  type CashDirection,
+  type CashMethod,
+  type CostPlanEntryKind,
+  type FinancialDirection,
+  type FinancialPartyKind,
+  type FinancialSourceType,
+} from "@reformapro/domain";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@reformapro/domain/errors";
+import type { IProjectRepository, IUserRepository } from "@reformapro/domain/repositories";
+import type { ProjectFinanceRepository, ProjectFinanceStore } from "./project-finance.ports.js";
+
+export interface ClientReceivableInput {
+  projectId: number;
+  clientId: number;
+  clientName: string;
+  sourceType: "estimate" | "change_order";
+  sourceId: string;
+  baseCents: number;
+  taxCents: number;
+  grossCents: number;
+  actorId: number;
+  occurredAt: string;
+  newId?: () => string;
+}
+
+export async function postClientReceivable(repository: ProjectFinanceRepository, input: ClientReceivableInput) {
+  const createId = input.newId ?? (() => crypto.randomUUID());
+  const party = await repository.partyByUser(input.clientId) ?? await repository.addParty({
+    id: createId(), kind: "client", userId: input.clientId, name: input.clientName,
+  });
+  const obligation = await repository.addObligation({
+    id: createId(), projectId: input.projectId, partyId: party.id, direction: "receivable",
+    sourceType: input.sourceType, sourceId: input.sourceId, currency: "EUR",
+    baseCents: input.baseCents, taxCents: input.taxCents, grossCents: input.grossCents,
+    status: "draft", createdBy: input.actorId,
+  });
+  return obligation.status === "draft"
+    ? repository.transitionObligation(obligation.id, obligation.revision, "posted", input.occurredAt)
+    : obligation;
+}
+
+const PARTY_KINDS: readonly FinancialPartyKind[] = ["client", "supplier", "professional", "other"];
+const FINANCIAL_DIRECTIONS: readonly FinancialDirection[] = ["receivable", "payable"];
+const CASH_DIRECTIONS: readonly CashDirection[] = ["inflow", "outflow"];
+const SOURCE_TYPES: readonly FinancialSourceType[] = ["estimate", "change_order", "supplier_invoice", "expense_receipt", "work_entry", "opening_balance"];
+const CASH_METHODS: readonly CashMethod[] = ["transfer", "cash", "card", "direct_debit", "other"];
+const DOCUMENT_STATUSES = ["draft", "posted", "voided"] as const;
+const MOVEMENT_STATUSES = ["draft", "confirmed", "reversed"] as const;
+const COST_PLAN_KINDS: readonly CostPlanEntryKind[] = ["budget", "commitment"];
+const COST_PLAN_STATUSES = ["draft", "approved", "cancelled"] as const;
+const COST_PLAN_VERSION_STATUSES = ["draft", "approved", "superseded", "cancelled"] as const;
+const PARTY_PAGE_STATUSES = ["active", "archived", "all"] as const;
+
+function record(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new ValidationError("Datos financieros inválidos");
+  return value as Record<string, unknown>;
+}
+function positiveId(value: unknown, field = "id"): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) throw new ValidationError("Identificador inválido", field);
+  return value;
+}
+function cents(value: unknown, field: string, allowZero = true): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < (allowZero ? 0 : 1)) throw new ValidationError("Importe inválido", field);
+  return value;
+}
+function revision(value: unknown): number {
+  return positiveId(value, "expectedRevision");
+}
+function uuid(value: unknown, field = "id"): string {
+  if (typeof value !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)) throw new ValidationError("Identificador financiero inválido", field);
+  return value;
+}
+function text(value: unknown, field: string, max: number, min = 1): string {
+  if (typeof value !== "string") throw new ValidationError("Texto inválido", field);
+  const normalized = value.trim();
+  if (normalized.length < min || normalized.length > max) throw new ValidationError("Texto inválido", field);
+  return normalized;
+}
+function optionalText(value: unknown, field: string, max: number): string | null {
+  if (value == null || value === "") return null;
+  return text(value, field, max);
+}
+function enumValue<T extends string>(value: unknown, values: readonly T[], field: string): T {
+  if (typeof value !== "string" || !values.includes(value as T)) throw new ValidationError("Valor financiero inválido", field);
+  return value as T;
+}
+function localDate(value: unknown): string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new ValidationError("Fecha inválida", "occurredOn");
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) throw new ValidationError("Fecha inválida", "occurredOn");
+  return value;
+}
+function page(value: unknown): number {
+  if (value == null || value === "") return 1;
+  const parsed = typeof value === "number" ? value : Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 100_000) throw new ValidationError("Página inválida", "page");
+  return parsed;
+}
+function limit(value: unknown): number {
+  if (value == null || value === "") return 20;
+  const parsed = typeof value === "number" ? value : Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 50) throw new ValidationError("Tamaño de página inválido", "limit");
+  return parsed;
+}
+function search(value: unknown): string {
+  if (value == null) return "";
+  if (typeof value !== "string") throw new ValidationError("Búsqueda inválida", "search");
+  return value.trim().slice(0, 100);
+}
+function optionalEnum<T extends string>(value: unknown, values: readonly T[], field: string): T | undefined {
+  return value == null || value === "" ? undefined : enumValue(value, values, field);
+}
+function optionalUuid(value: unknown, field: string): string | undefined {
+  return value == null || value === "" ? undefined : uuid(value, field);
+}
+function optionalBoolean(value: unknown, field: string): boolean | undefined {
+  if (value == null || value === "") return undefined;
+  if (typeof value !== "boolean") throw new ValidationError("Indicador inválido", field);
+  return value;
+}
+
+export class ProjectFinanceUseCases {
+  constructor(
+    private readonly users: IUserRepository,
+    private readonly projects: IProjectRepository,
+    private readonly store: ProjectFinanceStore,
+    private readonly newId: () => string,
+    private readonly clock = () => new Date(),
+  ) {}
+
+  private async admin(id: number) {
+    const user = await this.users.findById(positiveId(id, "actorId"));
+    if (!user?.activo || user.rol !== "admin") throw new ForbiddenError();
+    return user;
+  }
+  private now(): string { return this.clock().toISOString(); }
+  private async activeProject(id: number) {
+    const project = await this.projects.findById(positiveId(id, "projectId"));
+    if (!project) throw new NotFoundError("Obra");
+    if (project.archivedAt) throw new ConflictError("La obra está archivada");
+    return project;
+  }
+
+  async listParties(actorId: number, input: unknown) {
+    await this.admin(actorId);
+    const value = record(input);
+    const kind = optionalEnum(value.kind, PARTY_KINDS, "kind");
+    return this.store.listParties({
+      page: page(value.page), limit: limit(value.limit), search: search(value.search),
+      ...(kind ? { kind } : {}),
+      status: optionalEnum(value.status, PARTY_PAGE_STATUSES, "status") ?? "active",
+    });
+  }
+
+  async listObligations(actorId: number, input: unknown) {
+    await this.admin(actorId);
+    const value = record(input);
+    const projectId = value.projectId == null || value.projectId === "" ? undefined : positiveId(typeof value.projectId === "string" ? Number(value.projectId) : value.projectId, "projectId");
+    if (projectId !== undefined && !(await this.projects.findById(projectId))) throw new NotFoundError("Obra");
+    const partyId = optionalUuid(value.partyId, "partyId");
+    const direction = optionalEnum(value.direction, FINANCIAL_DIRECTIONS, "direction");
+    const status = optionalEnum(value.status, DOCUMENT_STATUSES, "status");
+    return this.store.listObligations({
+      page: page(value.page), limit: limit(value.limit), search: search(value.search),
+      ...(projectId !== undefined ? { projectId } : {}), ...(partyId ? { partyId } : {}),
+      ...(direction ? { direction } : {}), ...(status ? { status } : {}),
+    });
+  }
+
+  async listMovements(actorId: number, input: unknown) {
+    await this.admin(actorId);
+    const value = record(input);
+    const partyId = optionalUuid(value.partyId, "partyId");
+    const direction = optionalEnum(value.direction, CASH_DIRECTIONS, "direction");
+    const status = optionalEnum(value.status, MOVEMENT_STATUSES, "status");
+    const unallocatedOnly = optionalBoolean(value.unallocatedOnly, "unallocatedOnly");
+    return this.store.listMovements({
+      page: page(value.page), limit: limit(value.limit), search: search(value.search),
+      ...(partyId ? { partyId } : {}), ...(direction ? { direction } : {}),
+      ...(status ? { status } : {}), ...(unallocatedOnly !== undefined ? { unallocatedOnly } : {}),
+    });
+  }
+
+  async listAllocations(actorId: number, input: unknown) {
+    await this.admin(actorId);
+    const value = record(input);
+    const movementId = uuid(value.movementId, "movementId");
+    if (!(await this.store.movement(movementId))) throw new NotFoundError("Movimiento financiero");
+    return this.store.listAllocations(movementId, page(value.page), limit(value.limit));
+  }
+
+  async listCostPlanEntries(actorId: number, input: unknown) {
+    await this.admin(actorId);
+    const value = record(input);
+    const projectId = positiveId(typeof value.projectId === "string" ? Number(value.projectId) : value.projectId, "projectId");
+    if (!(await this.projects.findById(projectId))) throw new NotFoundError("Obra");
+    const kind = optionalEnum(value.kind, COST_PLAN_KINDS, "kind");
+    const status = optionalEnum(value.status, COST_PLAN_STATUSES, "status");
+    const versionStatus = optionalEnum(value.versionStatus, COST_PLAN_VERSION_STATUSES, "versionStatus");
+    return this.store.listCostPlanEntries({ page: page(value.page), limit: limit(value.limit), search: search(value.search), projectId, ...(kind ? { kind } : {}), ...(status ? { status } : {}), ...(versionStatus ? { versionStatus } : {}) });
+  }
+
+  async createParty(actorId: number, input: unknown) {
+    await this.admin(actorId);
+    const value = record(input);
+    const kind = enumValue(value.kind, PARTY_KINDS, "kind");
+    const name = text(value.name, "name", 160);
+    const userId = value.userId == null ? null : positiveId(value.userId, "userId");
+    if ((kind === "client" || kind === "professional") !== (userId != null)) throw new ValidationError("La contraparte requiere un usuario vinculado", "userId");
+    if (userId != null) {
+      const user = await this.users.findById(userId);
+      const expectedRole = kind === "client" ? "cliente" : "profesional";
+      if (!user || user.rol !== expectedRole) throw new ValidationError("El usuario no coincide con el tipo de contraparte", "userId");
+      const existing = await this.store.partyByUser(userId);
+      if (existing) {
+        if (existing.kind === kind && existing.name === name && !existing.archivedAt) return existing;
+        throw new ConflictError("El usuario ya tiene otra contraparte financiera");
+      }
+    }
+    return this.store.addParty({ id: uuid(this.newId()), kind, userId, name });
+  }
+
+  async createCostPlanEntry(actorId: number, input: unknown) {
+    const actor = await this.admin(actorId);
+    const value = record(input);
+    const projectId = positiveId(value.projectId, "projectId");
+    const kind = enumValue(value.kind, COST_PLAN_KINDS, "kind");
+    const partyId = optionalUuid(value.partyId, "partyId") ?? null;
+    if (!isCostPlanClassificationValid(kind, partyId)) throw new ValidationError("El presupuesto no lleva contraparte y el compromiso sí la requiere", "partyId");
+    const category = text(value.category, "category", 120);
+    const description = text(value.description, "description", 500);
+    const amountCents = cents(value.amountCents, "amountCents", false);
+    const idempotencyKey = text(value.idempotencyKey, "idempotencyKey", 200, 8);
+    const prior = await this.store.costPlanEntryByIdempotencyKey(idempotencyKey, actor.id);
+    if (prior) {
+      if (prior.projectId === projectId && prior.partyId === partyId && prior.kind === kind && prior.category === category &&
+        prior.description === description && prior.amountCents === amountCents && prior.createdBy === actor.id) return prior;
+      throw new ConflictError("La clave de reintento ya pertenece a otra previsión de coste");
+    }
+    await this.activeProject(projectId);
+    if (partyId) {
+      const party = await this.store.party(partyId);
+      if (!party || party.archivedAt || party.kind === "client") throw new ValidationError("El compromiso requiere una contraparte de coste activa", "partyId");
+    }
+    return this.store.transaction(async repository => {
+      const existing = await repository.costPlanEntryByIdempotencyKey(idempotencyKey, actor.id);
+      if (existing) {
+        if (existing.projectId === projectId && existing.partyId === partyId && existing.kind === kind &&
+          existing.category === category && existing.description === description && existing.amountCents === amountCents &&
+          existing.createdBy === actor.id) return existing;
+        throw new ConflictError("La clave de reintento ya pertenece a otra previsión de coste");
+      }
+      let planVersionId: string | null = null;
+      if (kind === "budget") {
+        const draft = await repository.draftCostPlanVersion(projectId) ?? await repository.addCostPlanVersion({ id: uuid(this.newId()), projectId, createdBy: actor.id });
+        planVersionId = draft.id;
+      }
+      const saved = await repository.addCostPlanEntry({
+        id: uuid(this.newId()), idempotencyKey, projectId, partyId, planVersionId, kind, category, description,
+        amountCents, currency: "EUR", status: "draft", createdBy: actor.id,
+      });
+      if (saved.idempotencyKey !== idempotencyKey || saved.projectId !== projectId || saved.partyId !== partyId || saved.kind !== kind ||
+        saved.category !== category || saved.description !== description || saved.amountCents !== amountCents || saved.createdBy !== actor.id) {
+        throw new ConflictError("La clave de reintento ya pertenece a otra previsión de coste");
+      }
+      return saved;
+    });
+  }
+
+  async approveCostPlanEntry(actorId: number, id: string, expectedRevision: number) {
+    await this.admin(actorId);
+    const entry = await this.store.costPlanEntry(uuid(id));
+    if (!entry) throw new NotFoundError("Previsión de coste");
+    if (entry.kind === "budget") throw new ConflictError("Aprueba la versión completa del presupuesto de costes");
+    if (entry.status === "approved") return entry;
+    if (!canTransitionCostPlanEntry(entry.status, "approved")) throw new ConflictError("La previsión no puede aprobarse");
+    await this.activeProject(entry.projectId);
+    const expected = revision(expectedRevision);
+    return this.store.transitionCostPlanEntry(entry.id, expected, "approved", this.now());
+  }
+
+  async approveCostPlanVersion(actorId: number, id: string, expectedRevision: number) {
+    await this.admin(actorId);
+    const version = await this.store.costPlanVersion(uuid(id));
+    if (!version) throw new NotFoundError("Versión del presupuesto de costes");
+    if (version.status === "approved") return version;
+    if (version.status !== "draft") throw new ConflictError("La versión del presupuesto no puede aprobarse");
+    await this.activeProject(version.projectId);
+    return this.store.transaction(repository => repository.activateCostPlanVersion(version.id, revision(expectedRevision), this.now()));
+  }
+
+  async cancelCostPlanEntry(actorId: number, id: string, expectedRevision: number, reasonValue: unknown) {
+    await this.admin(actorId);
+    const entry = await this.store.costPlanEntry(uuid(id));
+    if (!entry) throw new NotFoundError("Previsión de coste");
+    if (entry.kind === "budget") throw new ConflictError("Cancela la versión completa del presupuesto de costes");
+    const reason = text(reasonValue, "reason", 500, 3);
+    if (entry.status === "cancelled") {
+      if (entry.cancellationReason === reason) return entry;
+      throw new ConflictError("La previsión ya fue cancelada con otro motivo");
+    }
+    if (!canTransitionCostPlanEntry(entry.status, "cancelled")) throw new ConflictError("La previsión no puede cancelarse");
+    const expected = revision(expectedRevision);
+    return this.store.transitionCostPlanEntry(entry.id, expected, "cancelled", this.now(), reason);
+  }
+
+  async cancelCostPlanVersion(actorId: number, id: string, expectedRevision: number, reasonValue: unknown) {
+    await this.admin(actorId);
+    const version = await this.store.costPlanVersion(uuid(id));
+    if (!version) throw new NotFoundError("Versión del presupuesto de costes");
+    const reason = text(reasonValue, "reason", 500, 3);
+    if (version.status === "cancelled") {
+      if (version.cancellationReason === reason) return version;
+      throw new ConflictError("La versión ya fue cancelada con otro motivo");
+    }
+    if (version.status !== "approved") throw new ConflictError("La versión del presupuesto no puede cancelarse");
+    return this.store.transaction(repository => repository.cancelCostPlanVersion(version.id, revision(expectedRevision), this.now(), reason));
+  }
+
+  async discardCostPlanEntry(actorId: number, id: string, expectedRevision: number) {
+    await this.admin(actorId);
+    const entry = await this.store.costPlanEntry(uuid(id));
+    if (!entry) throw new NotFoundError("Previsión de coste");
+    if (!canDiscardCostPlanEntry(entry.status)) throw new ConflictError("Solo se pueden eliminar previsiones en borrador");
+    await this.store.transaction(repository => repository.deleteDraftCostPlanEntry(entry.id, revision(expectedRevision)));
+  }
+
+  async createObligation(actorId: number, input: unknown) {
+    const actor = await this.admin(actorId);
+    const value = record(input);
+    const projectId = positiveId(value.projectId, "projectId");
+    const project = await this.activeProject(projectId);
+    const partyId = uuid(value.partyId, "partyId");
+    const party = await this.store.party(partyId);
+    if (!party || party.archivedAt) throw new NotFoundError("Contraparte financiera");
+    const direction = enumValue(value.direction, FINANCIAL_DIRECTIONS, "direction");
+    const sourceType = enumValue(value.sourceType, SOURCE_TYPES, "sourceType");
+    if (sourceType === "estimate" || sourceType === "change_order") {
+      throw new ValidationError("Los derechos contractuales se generan automáticamente desde ventas", "sourceType");
+    }
+    if (!isFinancialObligationClassificationValid(direction, sourceType, party.kind)) {
+      throw new ValidationError("La fuente, contraparte y dirección financiera no son compatibles", "sourceType");
+    }
+    if (direction === "receivable" && party.userId !== project.clienteId) {
+      throw new ValidationError("La contraparte no pertenece al cliente de la obra", "partyId");
+    }
+    const sourceId = text(value.sourceId, "sourceId", 160);
+    const baseCents = cents(value.baseCents, "baseCents");
+    const taxCents = cents(value.taxCents, "taxCents");
+    const grossCents = baseCents + taxCents;
+    if (!Number.isSafeInteger(grossCents) || grossCents < 1) throw new ValidationError("Total inválido", "grossCents");
+    const existing = await this.store.obligationBySource(partyId, sourceType, sourceId);
+    if (existing) {
+      if (existing.projectId === projectId && existing.partyId === partyId && existing.direction === direction && existing.baseCents === baseCents && existing.taxCents === taxCents) return existing;
+      throw new ConflictError("La fuente ya está registrada con otros importes");
+    }
+    return this.store.addObligation({
+      id: uuid(this.newId()), projectId, partyId, direction, sourceType, sourceId,
+      currency: "EUR", baseCents, taxCents, grossCents, status: "draft", createdBy: actor.id,
+    });
+  }
+
+  async postObligation(actorId: number, id: string, expectedRevision: number) {
+    await this.admin(actorId);
+    const obligation = await this.store.obligation(uuid(id));
+    if (!obligation) throw new NotFoundError("Obligación financiera");
+    if (obligation.status === "posted") return obligation;
+    if (!canTransitionFinancialDocument(obligation.status, "posted")) throw new ConflictError("La obligación no puede contabilizarse");
+    return this.store.transitionObligation(obligation.id, revision(expectedRevision), "posted", this.now());
+  }
+
+  async voidObligation(actorId: number, id: string, expectedRevision: number, reasonValue: unknown) {
+    await this.admin(actorId);
+    const obligation = await this.store.obligation(uuid(id));
+    if (!obligation) throw new NotFoundError("Obligación financiera");
+    const reason = text(reasonValue, "reason", 500, 3);
+    if (obligation.status === "voided") {
+      if (obligation.voidReason === reason) return obligation;
+      throw new ConflictError("La obligación ya fue anulada con otro motivo");
+    }
+    if (!canTransitionFinancialDocument(obligation.status, "voided")) throw new ConflictError("La obligación no puede anularse");
+    return this.store.transitionObligation(obligation.id, revision(expectedRevision), "voided", this.now(), reason);
+  }
+
+  async discardObligation(actorId: number, id: string, expectedRevision: number) {
+    await this.admin(actorId);
+    const obligation = await this.store.obligation(uuid(id));
+    if (!obligation) throw new NotFoundError("Obligación financiera");
+    if (!canDiscardFinancialDocument(obligation.status)) throw new ConflictError("Solo se pueden eliminar documentos en borrador");
+    await this.store.deleteDraftObligation(obligation.id, revision(expectedRevision));
+  }
+
+  async createMovement(actorId: number, input: unknown) {
+    const actor = await this.admin(actorId);
+    const value = record(input);
+    const partyId = uuid(value.partyId, "partyId");
+    const party = await this.store.party(partyId);
+    if (!party || party.archivedAt) throw new NotFoundError("Contraparte financiera");
+    const direction = enumValue(value.direction, CASH_DIRECTIONS, "direction");
+    if (!isCashDirectionValidForParty(direction, party.kind)) throw new ValidationError("La dirección del movimiento no corresponde al tipo de contraparte", "direction");
+    const occurredOn = localDate(value.occurredOn);
+    const amountCents = cents(value.amountCents, "amountCents", false);
+    const method = enumValue(value.method, CASH_METHODS, "method");
+    const reference = optionalText(value.reference, "reference", 200);
+    const idempotencyKey = text(value.idempotencyKey, "idempotencyKey", 160);
+    const existing = await this.store.movementByIdempotencyKey(idempotencyKey);
+    if (existing) {
+      if (existing.partyId === partyId && existing.direction === direction && existing.occurredOn === occurredOn && existing.amountCents === amountCents && existing.method === method && existing.reference === reference && existing.createdBy === actor.id) return existing;
+      throw new ConflictError("La clave idempotente corresponde a otro movimiento");
+    }
+    const saved = await this.store.addMovement({
+      id: uuid(this.newId()), partyId, direction, occurredOn, amountCents, currency: "EUR",
+      method, reference, status: "draft", idempotencyKey, createdBy: actor.id,
+    });
+    if (saved.partyId !== partyId || saved.direction !== direction || saved.occurredOn !== occurredOn || saved.amountCents !== amountCents ||
+      saved.method !== method || saved.reference !== reference || saved.createdBy !== actor.id) throw new ConflictError("La clave idempotente corresponde a otro movimiento");
+    return saved;
+  }
+
+  async confirmMovement(actorId: number, id: string, expectedRevision: number) {
+    await this.admin(actorId);
+    const movement = await this.store.movement(uuid(id));
+    if (!movement) throw new NotFoundError("Movimiento financiero");
+    if (movement.status === "confirmed") return movement;
+    if (!canTransitionCashMovement(movement.status, "confirmed")) throw new ConflictError("El movimiento no puede confirmarse");
+    return this.store.transitionMovement(movement.id, revision(expectedRevision), "confirmed", this.now());
+  }
+
+  async reverseMovement(actorId: number, id: string, expectedRevision: number, reasonValue: unknown) {
+    await this.admin(actorId);
+    const movement = await this.store.movement(uuid(id));
+    if (!movement) throw new NotFoundError("Movimiento financiero");
+    const reason = text(reasonValue, "reason", 500, 3);
+    if (movement.status === "reversed") {
+      if (movement.reversalReason === reason) return movement;
+      throw new ConflictError("El movimiento ya fue revertido con otro motivo");
+    }
+    if (!canTransitionCashMovement(movement.status, "reversed")) throw new ConflictError("El movimiento no puede revertirse");
+    return this.store.transitionMovement(movement.id, revision(expectedRevision), "reversed", this.now(), reason);
+  }
+
+  async discardMovement(actorId: number, id: string, expectedRevision: number) {
+    await this.admin(actorId);
+    const movement = await this.store.movement(uuid(id));
+    if (!movement) throw new NotFoundError("Movimiento financiero");
+    if (!canDiscardCashMovement(movement.status)) throw new ConflictError("Solo se pueden eliminar movimientos en borrador");
+    await this.store.deleteDraftMovement(movement.id, revision(expectedRevision));
+  }
+
+  async allocate(actorId: number, input: unknown) {
+    const actor = await this.admin(actorId);
+    const value = record(input);
+    const movementId = uuid(value.movementId, "movementId");
+    const obligationId = uuid(value.obligationId, "obligationId");
+    const amountCents = cents(value.amountCents, "amountCents", false);
+    const idempotencyKey = text(value.idempotencyKey, "idempotencyKey", 160);
+    return this.store.transaction(async (repository) => {
+      const movement = await repository.movement(movementId);
+      const obligation = await repository.obligation(obligationId);
+      if (!movement || movement.status !== "confirmed") throw new ConflictError("El movimiento no está confirmado");
+      if (!obligation || obligation.status !== "posted") throw new ConflictError("La obligación no está contabilizada");
+      if (movement.partyId !== obligation.partyId) throw new ValidationError("La contraparte no coincide", "partyId");
+      if ((obligation.direction === "receivable" ? "inflow" : "outflow") !== movement.direction) throw new ValidationError("La dirección de cobro o pago no coincide", "direction");
+      const existing = await repository.allocationByIdempotencyKey(idempotencyKey);
+      if (existing) {
+        if (existing.cashMovementId === movement.id && existing.obligationId === obligation.id && existing.amountCents === amountCents && !existing.reversalOf && existing.createdBy === actor.id) return existing;
+        throw new ConflictError("La clave idempotente corresponde a otra conciliación");
+      }
+      const [movementAllocated, obligationAllocated] = await Promise.all([
+        repository.allocatedToMovement(movement.id), repository.allocatedToObligation(obligation.id),
+      ]);
+      calculateCashAllocation({
+        movementAmountCents: movement.amountCents,
+        previouslyAllocatedCents: movementAllocated,
+        allocations: [{ documentId: obligation.id, amountCents, outstandingCents: obligation.grossCents - obligationAllocated }],
+      });
+      return repository.addAllocation({
+        id: uuid(this.newId()), idempotencyKey, cashMovementId: movement.id, obligationId: obligation.id,
+        amountCents, reversalOf: null, reason: null, createdBy: actor.id,
+      });
+    });
+  }
+
+  async reverseAllocation(actorId: number, allocationIdValue: string, reasonValue: unknown) {
+    const actor = await this.admin(actorId);
+    const allocationId = uuid(allocationIdValue, "allocationId");
+    const reason = text(reasonValue, "reason", 500, 3);
+    return this.store.transaction(async (repository: ProjectFinanceRepository) => {
+      const allocation = await repository.allocation(allocationId);
+      if (!allocation || allocation.reversalOf) throw new NotFoundError("Conciliación financiera");
+      const existing = await repository.reversalFor(allocation.id);
+      if (existing) {
+        if (existing.reason === reason && existing.createdBy === actor.id) return existing;
+        throw new ConflictError("La conciliación ya fue revertida con otro motivo");
+      }
+      return repository.addAllocation({
+        id: uuid(this.newId()), idempotencyKey: `reversal:${allocation.id}`, cashMovementId: allocation.cashMovementId,
+        obligationId: allocation.obligationId, amountCents: allocation.amountCents,
+        reversalOf: allocation.id, reason, createdBy: actor.id,
+      });
+    });
+  }
+
+  async summary(actorId: number, projectIdValue: number) {
+    await this.admin(actorId);
+    const projectId = positiveId(projectIdValue, "projectId");
+    if (!(await this.projects.findById(projectId))) throw new NotFoundError("Obra");
+    return calculateProjectFinancialSummary(await this.store.summaryInput(projectId));
+  }
+}

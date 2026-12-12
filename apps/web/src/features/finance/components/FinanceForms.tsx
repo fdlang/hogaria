@@ -1,0 +1,272 @@
+import { useDeferredValue, useEffect, useMemo, useState, type FormEvent } from "react";
+import { CURRENT_FISCAL_POLICY } from "@reformapro/domain";
+import type { ProjectDTO } from "@/features/projects/api/projects.api";
+import type { UserDTO, UsersApi } from "@/features/users/api/users.api";
+import { useResource } from "@/shared/hooks/useResource";
+import { formatMoney } from "@/shared/lib/formatters";
+import { Button, Input, Modal, Select, Spinner, Textarea } from "@/shared/ui";
+import type { CashAllocationHistoryDTO, CashMethod, CashMovementDTO, FinanceApi, FinancialObligationDTO, FinancialPartyDTO, NewFinancialObligationInput, PartyKind } from "../api/finance.api";
+import { eurosToCents, taxCentsFor } from "../finance-form";
+
+export function PartyFormModal({ api, usersApi, onClose, onCreated }: { api: FinanceApi; usersApi: UsersApi; onClose: () => void; onCreated: (party: FinancialPartyDTO) => void }) {
+  const [kind, setKind] = useState<PartyKind>("supplier"); const [name, setName] = useState("");
+  const [userSearch, setUserSearch] = useState(""); const deferredUserSearch = useDeferredValue(userSearch);
+  const [selectedUser, setSelectedUser] = useState<UserDTO | null>(null);
+  const [saving, setSaving] = useState(false); const [error, setError] = useState<string | null>(null);
+  const linked = kind === "client" || kind === "professional";
+  const role = kind === "client" ? "cliente" : "profesional";
+  const users = useResource(signal => linked
+    ? usersApi.page({ page: 1, limit: 50, role, status: "active", search: deferredUserSearch }, signal)
+    : Promise.resolve({ items: [], total: 0, page: 1, limit: 50, pages: 0 }),
+  [usersApi, linked, role, deferredUserSearch]);
+  const candidates = users.data?.items.filter(user => user.activo) ?? [];
+  useEffect(() => { setSelectedUser(null); setUserSearch(""); setError(null); }, [kind]);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault(); setError(null);
+    const user = linked ? selectedUser : null;
+    const resolvedName = user?.nombre ?? name.trim();
+    if (!resolvedName || (linked && !user)) { setError(linked ? "Selecciona un usuario activo." : "Indica el nombre de la contraparte."); return; }
+    setSaving(true);
+    try { onCreated(await api.createParty({ kind, name: resolvedName, ...(user ? { userId: user.id } : {}) })); }
+    catch (cause) { setError((cause as { message?: string }).message ?? "No se pudo crear la contraparte."); }
+    finally { setSaving(false); }
+  };
+
+  return <Modal open onClose={saving ? undefined : onClose} title="Nueva contraparte" width={560} unclosable={saving}>
+    <form onSubmit={submit} className="finance-form">
+      <p className="finance-form__intro">Crea solo la identidad operativa. Los datos fiscales se incorporarán cuando el gestor valide su estructura.</p>
+      <Select label="Tipo" value={kind} onChange={event => setKind(event.target.value as PartyKind)}>
+        <option value="supplier">Proveedor</option><option value="other">Otra contraparte</option><option value="client">Cliente existente</option><option value="professional">Profesional existente</option>
+      </Select>
+      {linked ? <>
+        <Input label="Buscar usuario" value={userSearch} onChange={event => setUserSearch(event.target.value)} placeholder="Nombre o correo electrónico" autoFocus />
+        <Select label={kind === "client" ? "Cliente" : "Profesional"} value={selectedUser?.id ?? ""} onChange={event => setSelectedUser(candidates.find(item => item.id === Number(event.target.value)) ?? null)} disabled={users.loading}>
+          <option value="">Selecciona un usuario</option>
+          {selectedUser && !candidates.some(user => user.id === selectedUser.id) && <option value={selectedUser.id}>{selectedUser.nombre} · {selectedUser.email}</option>}
+          {candidates.map(user => <option key={user.id} value={user.id}>{user.nombre} · {user.email}</option>)}
+        </Select>
+      </> : <Input label="Nombre comercial" value={name} maxLength={160} onChange={event => setName(event.target.value)} autoFocus />}
+      {users.loading && linked && <p className="finance-form__loading"><Spinner size={14} /> Cargando usuarios…</p>}
+      {users.error && linked && <p role="alert" className="finance-form__error">{users.error}</p>}
+      {error && <p role="alert" className="finance-form__error">{error}</p>}
+      <footer className="finance-form__actions"><Button type="button" variant="ghost" onClick={onClose} disabled={saving}>Cancelar</Button><Button type="submit" loading={saving}>Crear contraparte</Button></footer>
+    </form>
+  </Modal>;
+}
+
+type SourceOption = { value: NewFinancialObligationInput["sourceType"]; label: string };
+function sources(kind: PartyKind): SourceOption[] {
+  if (kind === "client") return [{ value: "opening_balance", label: "Saldo inicial de cliente" }];
+  if (kind === "professional") return [{ value: "work_entry", label: "Parte de trabajo" }, { value: "supplier_invoice", label: "Factura profesional" }, { value: "opening_balance", label: "Saldo inicial" }];
+  return [{ value: "supplier_invoice", label: "Factura de proveedor" }, { value: "expense_receipt", label: "Justificante de gasto" }, { value: "opening_balance", label: "Saldo inicial" }];
+}
+
+export function ObligationFormModal({ api, project, onClose, onCreated }: { api: FinanceApi; project: ProjectDTO; onClose: () => void; onCreated: () => void }) {
+  const [partySearch, setPartySearch] = useState(""); const deferredSearch = useDeferredValue(partySearch);
+  const parties = useResource(signal => api.parties({ page: 1, limit: 50, status: "active", search: deferredSearch }, signal), [api, deferredSearch]);
+  const [party, setParty] = useState<FinancialPartyDTO | null>(null); const [sourceType, setSourceType] = useState(""); const [sourceId, setSourceId] = useState("");
+  const [base, setBase] = useState(""); const [vatRate, setVatRate] = useState(CURRENT_FISCAL_POLICY.defaultVatRate); const [review, setReview] = useState(false);
+  const [saving, setSaving] = useState(false); const [error, setError] = useState<string | null>(null);
+  const options = useMemo(() => party ? sources(party.kind) : [], [party]);
+  useEffect(() => { if (!options.some(option => option.value === sourceType)) setSourceType(options[0]?.value ?? ""); }, [options, sourceType]);
+  const baseCents = eurosToCents(base); const taxCents = baseCents === null ? null : taxCentsFor(baseCents, vatRate);
+  const totalCents = baseCents !== null && taxCents !== null ? baseCents + taxCents : null;
+  const direction = party?.kind === "client" ? "receivable" : "payable";
+  const validate = () => {
+    if (!party) return "Selecciona una contraparte.";
+    if (!sourceType) return "Selecciona el origen del documento.";
+    if (!sourceId.trim()) return "Indica una referencia documental.";
+    if (baseCents === null || baseCents <= 0 || taxCents === null || totalCents === null || !Number.isSafeInteger(totalCents)) return "Indica una base imponible válida con un máximo de dos decimales.";
+    return null;
+  };
+  const continueToReview = (event: FormEvent) => { event.preventDefault(); const issue = validate(); setError(issue); if (!issue) setReview(true); };
+  const save = async () => {
+    const issue = validate(); if (issue || !party || baseCents === null || taxCents === null) { setError(issue); setReview(false); return; }
+    setSaving(true); setError(null);
+    try {
+      await api.createObligation({ projectId: project.id, partyId: party.id, direction, sourceType, sourceId: sourceId.trim(), baseCents, taxCents });
+      onCreated();
+    } catch (cause) { setError((cause as { message?: string }).message ?? "No se pudo crear el documento."); }
+    finally { setSaving(false); }
+  };
+
+  return <Modal open onClose={saving ? undefined : onClose} title={review ? "Revisar documento" : "Nuevo documento financiero"} width={640} unclosable={saving}>
+    {!review ? <form onSubmit={continueToReview} className="finance-form">
+      <p className="finance-form__intro">El documento se guardará como borrador. Contabilizarlo será una acción posterior e inmutable.</p>
+      <div className="finance-form__context"><span>Obra</span><strong>{project.nombre}</strong></div>
+      <Input label="Buscar contraparte" value={partySearch} onChange={event => setPartySearch(event.target.value)} placeholder="Nombre del cliente o proveedor" />
+      <Select label="Contraparte" value={party?.id ?? ""} onChange={event => setParty(parties.data?.items.find(item => item.id === event.target.value) ?? null)} disabled={parties.loading}>
+        <option value="">Selecciona una contraparte</option>{party && !parties.data?.items.some(item => item.id === party.id) && <option value={party.id}>{party.name}</option>}{parties.data?.items.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+      </Select>
+      {parties.error && <p role="alert" className="finance-form__error">{parties.error}</p>}
+      <div className="finance-form__grid"><Select label="Tipo de documento" value={sourceType} onChange={event => setSourceType(event.target.value)} disabled={!party}>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</Select><Input label="Referencia" value={sourceId} maxLength={160} onChange={event => setSourceId(event.target.value)} placeholder="Ej. F-2026-104" /></div>
+      <div className="finance-form__grid"><Input label="Base imponible (€)" inputMode="decimal" value={base} onChange={event => setBase(event.target.value)} placeholder="0,00" /><Select label="IVA" value={vatRate} onChange={event => setVatRate(Number(event.target.value))}>{CURRENT_FISCAL_POLICY.selectableVatRates.map(rate => <option key={rate} value={rate}>{rate} %</option>)}</Select></div>
+      {totalCents !== null && <p className="finance-form__total">Total previsto <strong>{formatMoney(totalCents / 100)}</strong></p>}
+      {error && <p role="alert" className="finance-form__error">{error}</p>}
+      <footer className="finance-form__actions"><Button type="button" variant="ghost" onClick={onClose}>Cancelar</Button><Button type="submit">Revisar documento</Button></footer>
+    </form> : <div className="finance-form">
+      <p className="finance-form__intro">Comprueba los datos. Tras crearlo seguirá en borrador y todavía podrá descartarse fuera del registro contable.</p>
+      <dl className="finance-review"><div><dt>Obra</dt><dd>{project.nombre}</dd></div><div><dt>Contraparte</dt><dd>{party?.name}</dd></div><div><dt>Documento</dt><dd>{options.find(option => option.value === sourceType)?.label} · {sourceId.trim()}</dd></div><div><dt>Base imponible</dt><dd>{formatMoney((baseCents ?? 0) / 100)}</dd></div><div><dt>IVA ({vatRate} %)</dt><dd>{formatMoney((taxCents ?? 0) / 100)}</dd></div><div><dt>Total</dt><dd><strong>{formatMoney((totalCents ?? 0) / 100)}</strong></dd></div></dl>
+      {error && <p role="alert" className="finance-form__error">{error}</p>}
+      <footer className="finance-form__actions"><Button type="button" variant="ghost" onClick={() => setReview(false)} disabled={saving}>Volver</Button><Button type="button" loading={saving} onClick={() => void save()}>Crear borrador</Button></footer>
+    </div>}
+  </Modal>;
+}
+
+const cashMethods: ReadonlyArray<{ value: CashMethod; label: string }> = [
+  { value: "transfer", label: "Transferencia" }, { value: "card", label: "Tarjeta" },
+  { value: "direct_debit", label: "Domiciliación" }, { value: "cash", label: "Efectivo" }, { value: "other", label: "Otro" },
+];
+const localDate = () => new Intl.DateTimeFormat("sv-SE").format(new Date());
+const idempotencyKey = () => `cash-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
+
+export function MovementFormModal({ api, onClose, onCreated }: { api: FinanceApi; onClose: () => void; onCreated: () => void }) {
+  const [partySearch, setPartySearch] = useState(""); const deferredSearch = useDeferredValue(partySearch);
+  const parties = useResource(signal => api.parties({ page: 1, limit: 50, status: "active", search: deferredSearch }, signal), [api, deferredSearch]);
+  const [party, setParty] = useState<FinancialPartyDTO | null>(null); const [occurredOn, setOccurredOn] = useState(localDate);
+  const [amount, setAmount] = useState(""); const [method, setMethod] = useState<CashMethod>("transfer"); const [reference, setReference] = useState("");
+  const [key] = useState(idempotencyKey); const [review, setReview] = useState(false); const [saving, setSaving] = useState(false); const [error, setError] = useState<string | null>(null);
+  const amountCents = eurosToCents(amount); const direction = party?.kind === "client" ? "inflow" : "outflow";
+  const validate = () => {
+    if (!party) return "Selecciona una contraparte.";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(occurredOn)) return "Indica una fecha válida.";
+    if (amountCents === null || amountCents <= 0) return "Indica un importe válido con un máximo de dos decimales.";
+    return null;
+  };
+  const continueToReview = (event: FormEvent) => { event.preventDefault(); const issue = validate(); setError(issue); if (!issue) setReview(true); };
+  const save = async () => {
+    const issue = validate(); if (issue || !party || amountCents === null) { setError(issue); setReview(false); return; }
+    setSaving(true); setError(null);
+    try { await api.createMovement({ partyId: party.id, direction, occurredOn, amountCents, method, ...(reference.trim() ? { reference: reference.trim() } : {}), idempotencyKey: key }); onCreated(); }
+    catch (cause) { setError((cause as { message?: string }).message ?? "No se pudo crear el movimiento."); }
+    finally { setSaving(false); }
+  };
+  return <Modal open onClose={saving ? undefined : onClose} title={review ? "Revisar movimiento" : "Nuevo cobro o pago"} width={640} unclosable={saving}>
+    {!review ? <form onSubmit={continueToReview} className="finance-form">
+      <p className="finance-form__intro">Registra primero el movimiento global de caja. Después de confirmarlo podrás conciliarlo con un documento y una obra.</p>
+      <Input label="Buscar contraparte" value={partySearch} onChange={event => setPartySearch(event.target.value)} placeholder="Nombre del cliente, profesional o proveedor" />
+      <Select label="Contraparte" value={party?.id ?? ""} onChange={event => setParty(parties.data?.items.find(item => item.id === event.target.value) ?? null)} disabled={parties.loading}>
+        <option value="">Selecciona una contraparte</option>{party && !parties.data?.items.some(item => item.id === party.id) && <option value={party.id}>{party.name}</option>}{parties.data?.items.map(item => <option key={item.id} value={item.id}>{item.name} · {item.kind === "client" ? "Cliente" : item.kind === "professional" ? "Profesional" : item.kind === "supplier" ? "Proveedor" : "Otro"}</option>)}
+      </Select>
+      {parties.error && <p role="alert" className="finance-form__error">{parties.error}</p>}
+      {party && <div className="finance-form__context"><span>Tipo de movimiento</span><strong>{direction === "inflow" ? "Cobro" : "Pago"}</strong></div>}
+      <div className="finance-form__grid"><Input label="Fecha" type="date" value={occurredOn} onChange={event => setOccurredOn(event.target.value)} /><Input label="Importe (€)" inputMode="decimal" value={amount} onChange={event => setAmount(event.target.value)} placeholder="0,00" /></div>
+      <div className="finance-form__grid"><Select label="Medio" value={method} onChange={event => setMethod(event.target.value as CashMethod)}>{cashMethods.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</Select><Input label="Referencia (opcional)" value={reference} maxLength={160} onChange={event => setReference(event.target.value)} placeholder="Ej. transferencia 12/12" /></div>
+      {error && <p role="alert" className="finance-form__error">{error}</p>}
+      <footer className="finance-form__actions"><Button type="button" variant="ghost" onClick={onClose}>Cancelar</Button><Button type="submit">Revisar movimiento</Button></footer>
+    </form> : <div className="finance-form">
+      <p className="finance-form__intro">Comprueba los datos. El movimiento se guardará como borrador y no afectará a la caja hasta que lo confirmes.</p>
+      <dl className="finance-review"><div><dt>Movimiento</dt><dd>{direction === "inflow" ? "Cobro" : "Pago"}</dd></div><div><dt>Contraparte</dt><dd>{party?.name}</dd></div><div><dt>Fecha</dt><dd>{occurredOn}</dd></div><div><dt>Medio</dt><dd>{cashMethods.find(option => option.value === method)?.label}</dd></div><div><dt>Referencia</dt><dd>{reference.trim() || "Sin referencia"}</dd></div><div><dt>Importe</dt><dd><strong>{formatMoney((amountCents ?? 0) / 100)}</strong></dd></div></dl>
+      {error && <p role="alert" className="finance-form__error">{error}</p>}
+      <footer className="finance-form__actions"><Button type="button" variant="ghost" onClick={() => setReview(false)} disabled={saving}>Volver</Button><Button type="button" loading={saving} onClick={() => void save()}>Crear borrador</Button></footer>
+    </div>}
+  </Modal>;
+}
+
+export function AllocationFormModal({ api, movement, onClose, onCreated }: { api: FinanceApi; movement: CashMovementDTO; onClose: () => void; onCreated: () => void }) {
+  const direction = movement.direction === "inflow" ? "receivable" : "payable";
+  const [documentSearch, setDocumentSearch] = useState("");
+  const [documentPage, setDocumentPage] = useState(1);
+  const deferredDocumentSearch = useDeferredValue(documentSearch);
+  const obligations = useResource(
+    signal => api.obligations({ page: documentPage, limit: 20, search: deferredDocumentSearch, partyId: movement.partyId, direction, status: "posted" }, signal),
+    [api, documentPage, deferredDocumentSearch, movement.partyId, direction],
+  );
+  const candidates = useMemo(() => obligations.data?.items.filter(item => item.grossCents > item.allocatedCents) ?? [], [obligations.data]);
+  const [obligation, setObligation] = useState<FinancialObligationDTO | null>(null); const [amount, setAmount] = useState("");
+  const [review, setReview] = useState(false); const [saving, setSaving] = useState(false); const [error, setError] = useState<string | null>(null);
+  const [idempotencyKey] = useState(() => crypto.randomUUID());
+  const amountCents = eurosToCents(amount); const availableCents = Math.max(0, movement.amountCents - movement.allocatedCents);
+  const outstandingCents = obligation ? Math.max(0, obligation.grossCents - obligation.allocatedCents) : 0;
+  const maximumCents = Math.min(availableCents, outstandingCents);
+  useEffect(() => { if (obligation && !candidates.some(item => item.id === obligation.id)) setObligation(null); }, [candidates, obligation]);
+  const validate = () => {
+    if (!obligation) return "Selecciona un documento pendiente.";
+    if (amountCents === null || amountCents <= 0) return "Indica un importe válido con un máximo de dos decimales.";
+    if (amountCents > maximumCents) return `El importe no puede superar ${formatMoney(maximumCents / 100)}.`;
+    return null;
+  };
+  const continueToReview = (event: FormEvent) => { event.preventDefault(); const issue = validate(); setError(issue); if (!issue) setReview(true); };
+  const save = async () => {
+    const issue = validate(); if (issue || !obligation || amountCents === null) { setError(issue); setReview(false); return; }
+    setSaving(true); setError(null);
+    try { await api.allocate({ movementId: movement.id, obligationId: obligation.id, amountCents, idempotencyKey }); onCreated(); }
+    catch (cause) { setError((cause as { message?: string }).message ?? "No se pudo conciliar el movimiento."); }
+    finally { setSaving(false); }
+  };
+  return <Modal open onClose={saving ? undefined : onClose} title={review ? "Confirmar conciliación" : "Conciliar movimiento"} width={640} unclosable={saving}>
+    {!review ? <form onSubmit={continueToReview} className="finance-form">
+      <p className="finance-form__intro">Asigna el importe de forma explícita. No se distribuye automáticamente para evitar imputaciones incorrectas entre documentos u obras.</p>
+      <div className="finance-form__context"><span>{movement.direction === "inflow" ? "Cobro disponible" : "Pago disponible"}</span><strong>{formatMoney(availableCents / 100)}</strong></div>
+      <Input label="Buscar documento" value={documentSearch} onChange={event => { setDocumentSearch(event.target.value); setDocumentPage(1); }} placeholder="Referencia o contraparte" />
+      <Select label="Documento pendiente" value={obligation?.id ?? ""} onChange={event => setObligation(candidates.find(item => item.id === event.target.value) ?? null)} disabled={obligations.loading}>
+        <option value="">Selecciona un documento</option>{candidates.map(item => <option key={item.id} value={item.id}>{item.sourceId} · pendiente {formatMoney((item.grossCents - item.allocatedCents) / 100)}</option>)}
+      </Select>
+      {obligations.data && obligations.data.pages > 1 && <nav className="private-pagination finance-pagination" aria-label="Páginas de documentos">
+        <Button type="button" small variant="ghost" disabled={documentPage <= 1 || obligations.loading} onClick={() => setDocumentPage(value => value - 1)}>Anterior</Button>
+        <span>Página {obligations.data.page} de {obligations.data.pages}</span>
+        <Button type="button" small variant="ghost" disabled={documentPage >= obligations.data.pages || obligations.loading} onClick={() => setDocumentPage(value => value + 1)}>Siguiente</Button>
+      </nav>}
+      {obligations.error && <p role="alert" className="finance-form__error">{obligations.error}</p>}
+      {!obligations.loading && !obligations.error && candidates.length === 0 && <p className="finance-form__intro">Esta contraparte no tiene documentos contabilizados pendientes compatibles con el movimiento.</p>}
+      <Input label="Importe a conciliar (€)" inputMode="decimal" value={amount} onChange={event => setAmount(event.target.value)} placeholder={maximumCents ? (maximumCents / 100).toFixed(2).replace(".", ",") : "0,00"} disabled={!obligation} />
+      {obligation && <p className="finance-form__limit">Máximo conciliable: <strong>{formatMoney(maximumCents / 100)}</strong></p>}
+      {error && <p role="alert" className="finance-form__error">{error}</p>}
+      <footer className="finance-form__actions"><Button type="button" variant="ghost" onClick={onClose}>Cancelar</Button><Button type="submit" disabled={!candidates.length}>Revisar conciliación</Button></footer>
+    </form> : <div className="finance-form">
+      <p className="finance-form__intro">La conciliación vinculará este movimiento de caja con el documento y la obra indicados.</p>
+      <dl className="finance-review"><div><dt>Contraparte</dt><dd>{movement.partyName}</dd></div><div><dt>Movimiento</dt><dd>{movement.reference ?? movement.occurredOn}</dd></div><div><dt>Documento</dt><dd>{obligation?.sourceId}</dd></div><div><dt>Importe conciliado</dt><dd><strong>{formatMoney((amountCents ?? 0) / 100)}</strong></dd></div></dl>
+      {error && <p role="alert" className="finance-form__error">{error}</p>}
+      <footer className="finance-form__actions"><Button type="button" variant="ghost" onClick={() => setReview(false)} disabled={saving}>Volver</Button><Button type="button" loading={saving} onClick={() => void save()}>Confirmar conciliación</Button></footer>
+    </div>}
+  </Modal>;
+}
+
+export function CorrectionReasonModal({ title, description, actionLabel, onClose, onSubmit }: { title: string; description: string; actionLabel: string; onClose: () => void; onSubmit: (reason: string) => Promise<void> }) {
+  const [reason, setReason] = useState(""); const [saving, setSaving] = useState(false); const [error, setError] = useState<string | null>(null);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault(); const value = reason.trim();
+    if (value.length < 3) { setError("Explica el motivo con al menos tres caracteres."); return; }
+    setSaving(true); setError(null);
+    try { await onSubmit(value); }
+    catch (cause) { setError((cause as { message?: string }).message ?? "No se pudo completar la corrección."); }
+    finally { setSaving(false); }
+  };
+  return <Modal open onClose={saving ? undefined : onClose} title={title} width={560} unclosable={saving}>
+    <form className="finance-form" onSubmit={submit}>
+      <p className="finance-form__intro">{description}</p>
+      <Textarea label="Motivo de la corrección" rows={4} minLength={3} maxLength={500} required value={reason} onChange={event => setReason(event.target.value)} autoFocus />
+      {error && <p role="alert" className="finance-form__error">{error}</p>}
+      <footer className="finance-form__actions"><Button type="button" variant="ghost" onClick={onClose} disabled={saving}>Cancelar</Button><Button type="submit" loading={saving}>{actionLabel}</Button></footer>
+    </form>
+  </Modal>;
+}
+
+export function AllocationHistoryModal({ api, movement, projectName, onClose, onUpdated }: { api: FinanceApi; movement: CashMovementDTO; projectName: (projectId: number) => string; onClose: () => void; onUpdated: () => void }) {
+  const [page, setPage] = useState(1); const history = useResource(signal => api.allocations(movement.id, page, signal), [api, movement.id, page]);
+  const [selected, setSelected] = useState<CashAllocationHistoryDTO | null>(null); const [reason, setReason] = useState("");
+  const [saving, setSaving] = useState(false); const [error, setError] = useState<string | null>(null);
+  const reverse = async (event: FormEvent) => {
+    event.preventDefault(); const value = reason.trim();
+    if (!selected || value.length < 3) { setError("Explica el motivo con al menos tres caracteres."); return; }
+    setSaving(true); setError(null);
+    try { await api.reverseAllocation(selected.id, value); onUpdated(); }
+    catch (cause) { setError((cause as { message?: string }).message ?? "No se pudo revertir la conciliación."); }
+    finally { setSaving(false); }
+  };
+  return <Modal open onClose={saving ? undefined : onClose} title={selected ? "Revertir conciliación" : "Histórico de conciliaciones"} width={700} unclosable={saving}>
+    {selected ? <form className="finance-form" onSubmit={reverse}>
+      <p className="finance-form__intro">Se añadirá un asiento compensatorio. El registro original seguirá visible y el importe volverá a quedar pendiente de conciliación.</p>
+      <dl className="finance-review"><div><dt>Documento</dt><dd>{selected.obligationSourceId}</dd></div><div><dt>Obra</dt><dd>{projectName(selected.projectId)}</dd></div><div><dt>Importe</dt><dd><strong>{formatMoney(selected.amountCents / 100)}</strong></dd></div></dl>
+      <Textarea label="Motivo de la reversión" rows={4} minLength={3} maxLength={500} required value={reason} onChange={event => setReason(event.target.value)} autoFocus />
+      {error && <p role="alert" className="finance-form__error">{error}</p>}
+      <footer className="finance-form__actions"><Button type="button" variant="ghost" onClick={() => { setSelected(null); setReason(""); setError(null); }} disabled={saving}>Volver</Button><Button type="submit" loading={saving}>Revertir conciliación</Button></footer>
+    </form> : <div className="finance-form">
+      <div className="finance-form__context"><span>{movement.direction === "inflow" ? "Cobro" : "Pago"} · {movement.partyName}</span><strong>{formatMoney(movement.amountCents / 100)}</strong></div>
+      {history.loading ? <p className="finance-form__loading"><Spinner size={16} /> Cargando histórico…</p> : history.error ? <p role="alert" className="finance-form__error">{history.error}</p> : !history.data?.items.length ? <p className="finance-form__intro">Este movimiento todavía no tiene conciliaciones.</p> : <div className="finance-allocation-list">{history.data.items.map(item => <article key={item.id}><div><strong>{item.obligationSourceId}</strong><span>{projectName(item.projectId)} · {formatMoney(item.amountCents / 100)}</span>{item.reversed && <small>Revertida: {item.reversalReason}</small>}</div>{!item.reversed && <Button small variant="ghost" onClick={() => setSelected(item)}>Revertir</Button>}</article>)}</div>}
+      {history.data && history.data.pages > 1 && <div className="finance-form__pager"><Button small variant="ghost" disabled={page <= 1 || history.loading} onClick={() => setPage(value => value - 1)}>Anterior</Button><span>{page} de {history.data.pages}</span><Button small variant="ghost" disabled={page >= history.data.pages || history.loading} onClick={() => setPage(value => value + 1)}>Siguiente</Button></div>}
+      <footer className="finance-form__actions"><Button type="button" variant="ghost" onClick={onClose}>Cerrar</Button></footer>
+    </div>}
+  </Modal>;
+}

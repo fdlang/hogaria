@@ -1,0 +1,67 @@
+import type {
+  CashAllocation,
+  CashMovement,
+  CostPlanEntry,
+  CostPlanVersion,
+  FinancialObligation,
+  FinancialParty,
+  ProjectFinancialSummaryInput,
+} from "@reformapro/domain";
+
+export type NewFinancialParty = Omit<FinancialParty, "revision" | "archivedAt" | "createdAt" | "updatedAt">;
+export type NewFinancialObligation = Omit<FinancialObligation, "revision" | "postedAt" | "voidedAt" | "voidReason" | "createdAt" | "updatedAt">;
+export type NewCashMovement = Omit<CashMovement, "revision" | "confirmedAt" | "reversedAt" | "reversalReason" | "createdAt" | "updatedAt">;
+export type NewCashAllocation = Omit<CashAllocation, "createdAt">;
+export type NewCostPlanEntry = Omit<CostPlanEntry, "planVersionNumber" | "planVersionStatus" | "planVersionRevision" | "revision" | "approvedAt" | "cancelledAt" | "cancellationReason" | "createdAt" | "updatedAt">;
+export type NewCostPlanVersion = Omit<CostPlanVersion, "versionNumber" | "status" | "approvedAt" | "supersededAt" | "cancelledAt" | "cancellationReason" | "revision" | "createdAt" | "updatedAt">;
+export interface FinancePage<T> { items: T[]; total: number; page: number; limit: number; pages: number; }
+export interface FinancialPartyPageQuery { page: number; limit: number; search: string; kind?: FinancialParty["kind"]; status?: "active" | "archived" | "all"; }
+export interface FinancialObligationPageQuery { page: number; limit: number; search: string; projectId?: number; partyId?: string; direction?: FinancialObligation["direction"]; status?: FinancialObligation["status"]; }
+export interface CashMovementPageQuery { page: number; limit: number; search: string; partyId?: string; direction?: CashMovement["direction"]; status?: CashMovement["status"]; unallocatedOnly?: boolean; }
+export interface CostPlanEntryPageQuery { page: number; limit: number; search: string; projectId: number; kind?: CostPlanEntry["kind"]; status?: CostPlanEntry["status"]; versionStatus?: CostPlanVersion["status"]; }
+export type FinancialObligationListItem = FinancialObligation & { partyName: string; allocatedCents: number };
+export type CashMovementListItem = CashMovement & { partyName: string; allocatedCents: number };
+export type CashAllocationListItem = CashAllocation & { projectId: number; obligationSourceId: string; reversed: boolean; reversalReason: string | null };
+export type CostPlanEntryListItem = CostPlanEntry & { partyName: string | null };
+
+export interface ProjectFinanceRepository {
+  party(id: string): Promise<FinancialParty | null>;
+  partyByUser(userId: number): Promise<FinancialParty | null>;
+  listParties(query: FinancialPartyPageQuery): Promise<FinancePage<FinancialParty>>;
+  addParty(party: NewFinancialParty): Promise<FinancialParty>;
+  draftCostPlanVersion(projectId: number): Promise<CostPlanVersion | null>;
+  costPlanVersion(id: string): Promise<CostPlanVersion | null>;
+  addCostPlanVersion(version: NewCostPlanVersion): Promise<CostPlanVersion>;
+  activateCostPlanVersion(versionId: string, expectedRevision: number, at: string): Promise<CostPlanVersion>;
+  cancelCostPlanVersion(versionId: string, expectedRevision: number, at: string, reason: string): Promise<CostPlanVersion>;
+  costPlanEntry(id: string): Promise<CostPlanEntry | null>;
+  costPlanEntryByIdempotencyKey(key: string, createdBy: number): Promise<CostPlanEntry | null>;
+  listCostPlanEntries(query: CostPlanEntryPageQuery): Promise<FinancePage<CostPlanEntryListItem>>;
+  addCostPlanEntry(entry: NewCostPlanEntry): Promise<CostPlanEntry>;
+  transitionCostPlanEntry(id: string, revision: number, status: "approved" | "cancelled", at: string, reason?: string): Promise<CostPlanEntry>;
+  deleteDraftCostPlanEntry(id: string, revision: number): Promise<void>;
+  obligation(id: string): Promise<FinancialObligation | null>;
+  obligationBySource(partyId: string, sourceType: FinancialObligation["sourceType"], sourceId: string): Promise<FinancialObligation | null>;
+  listObligations(query: FinancialObligationPageQuery): Promise<FinancePage<FinancialObligationListItem>>;
+  addObligation(obligation: NewFinancialObligation): Promise<FinancialObligation>;
+  transitionObligation(id: string, revision: number, status: "posted" | "voided", at: string, reason?: string): Promise<FinancialObligation>;
+  deleteDraftObligation(id: string, revision: number): Promise<void>;
+  movement(id: string): Promise<CashMovement | null>;
+  movementByIdempotencyKey(key: string): Promise<CashMovement | null>;
+  listMovements(query: CashMovementPageQuery): Promise<FinancePage<CashMovementListItem>>;
+  addMovement(movement: NewCashMovement): Promise<CashMovement>;
+  transitionMovement(id: string, revision: number, status: "confirmed" | "reversed", at: string, reason?: string): Promise<CashMovement>;
+  deleteDraftMovement(id: string, revision: number): Promise<void>;
+  allocation(id: string): Promise<CashAllocation | null>;
+  allocationByIdempotencyKey(key: string): Promise<CashAllocation | null>;
+  reversalFor(allocationId: string): Promise<CashAllocation | null>;
+  listAllocations(movementId: string, page: number, limit: number): Promise<FinancePage<CashAllocationListItem>>;
+  addAllocation(allocation: NewCashAllocation): Promise<CashAllocation>;
+  allocatedToMovement(id: string): Promise<number>;
+  allocatedToObligation(id: string): Promise<number>;
+  summaryInput(projectId: number): Promise<ProjectFinancialSummaryInput>;
+}
+
+export interface ProjectFinanceStore extends ProjectFinanceRepository {
+  transaction<T>(operation: (repository: ProjectFinanceRepository) => Promise<T>): Promise<T>;
+}

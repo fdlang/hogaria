@@ -18,10 +18,11 @@
   "dependencies": {
     "@reformapro/domain": "*",
     "@types/pg": "^8.23.1",
-    "@vercel/blob": "^2.4.0",
+    "@vercel/blob": "2.4.0",
     "bcryptjs": "^2.4.3",
     "pdf-lib": "^1.17.1",
-    "pg": "^8.23.0"
+    "pg": "^8.23.0",
+    "undici": "6.29.1"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.8",

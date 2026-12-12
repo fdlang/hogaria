@@ -9,6 +9,8 @@ const REQUIRED_SECRETS = ["HMAC_SECRET", "SIGNATURE_HMAC_SECRET"];
 export function inspectProductionEnvironment(env) {
   const errors = [];
   const warnings = [];
+  const configuredSeedVariables = ["SEED_ADMIN_EMAIL", "SEED_ADMIN_PASSWORD", "SEED_ADMIN_NAME"].filter((name) => env[name]);
+  if (configuredSeedVariables.length) errors.push(`Las variables de desarrollo ${configuredSeedVariables.join(", ")} no pueden configurarse en producción`);
   for (const name of ["DATABASE_URL", "SIGNATURE_HMAC_KEY_ID", ...REQUIRED_SECRETS]) {
     if (!env[name]) errors.push(`${name} no esta configurada`);
   }

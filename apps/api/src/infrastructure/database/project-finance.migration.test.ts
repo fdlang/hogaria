@@ -1,0 +1,335 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { PGlite } from "@electric-sql/pglite";
+import type { Pool } from "pg";
+import { ConflictError } from "@reformapro/domain/errors";
+import { applyMigrations, MIGRATIONS } from "../../../scripts/migrations.mjs";
+import { MemoryProjectFinanceStore, PostgresProjectFinanceStore } from "./postgresProjectFinanceStore.js";
+
+let database: PGlite | undefined;
+
+afterEach(async () => {
+  await database?.close();
+  database = undefined;
+});
+
+describe("project finance migration", () => {
+  it("scopes cost-plan idempotency keys to the administrator", async () => {
+    const store = new MemoryProjectFinanceStore();
+    const common = { idempotencyKey: "shared-browser-intention", projectId: 1, partyId: "00000000-0000-4000-8000-000000000001", planVersionId: null, kind: "commitment", category: "General", description: "Oferta", amountCents: 1_000, currency: "EUR", status: "draft" } as const;
+    const first = await store.addCostPlanEntry({ ...common, id: "00000000-0000-4000-8000-000000000051", createdBy: 1 });
+    const second = await store.addCostPlanEntry({ ...common, id: "00000000-0000-4000-8000-000000000052", createdBy: 2 });
+    expect(first.id).not.toBe(second.id);
+    await expect(store.costPlanEntryByIdempotencyKey(common.idempotencyKey, 1)).resolves.toMatchObject({ id: first.id, createdBy: 1 });
+    await expect(store.costPlanEntryByIdempotencyKey(common.idempotencyKey, 2)).resolves.toMatchObject({ id: second.id, createdBy: 2 });
+  });
+
+  it("creates an auditable ledger with database-enforced reconciliation", async () => {
+    expect(MIGRATIONS).toContain("project-finance.sql");
+    database = new PGlite();
+    const adapter = {
+      connect: async () => adapter,
+      query: async (sql: string, params?: unknown[]) => {
+        if (sql.includes("pg_advisory_")) return { rows: [] };
+        if (!params && sql.split(";").length > 2) {
+          await database!.exec(sql);
+          return { rows: [] };
+        }
+        return database!.query(sql, params);
+      },
+      release: () => undefined,
+    };
+    await applyMigrations(adapter);
+
+    await database.exec(`
+      INSERT INTO users(id,email,nombre,rol,password_hash)
+      VALUES(1,'admin@test.invalid','Admin','admin','hash'),(2,'client@test.invalid','Client','cliente','hash'),(3,'other@test.invalid','Other','cliente','hash');
+      INSERT INTO opportunities(id,cliente_id,nombre,direccion,tipo)
+      VALUES(1,2,'Obra','Madrid','Reforma integral');
+      INSERT INTO estimates(id,oportunidad_id,cliente_id,numero,titulo,estado,borrador)
+      VALUES(1,1,2,'HOG-TEST','Obra','aceptado','{}');
+      INSERT INTO projects(id,cliente_id,estimate_id,payload)
+      VALUES(1,2,1,'{"id":1,"revision":1,"progreso":0,"profesionalesAsignados":[]}');
+      INSERT INTO financial_parties(id,kind,user_id,name)
+      VALUES('00000000-0000-4000-8000-000000000001','client',2,'Client'),
+        ('00000000-0000-4000-8000-000000000009','client',3,'Marisa');
+      INSERT INTO financial_obligations(
+        id,project_id,party_id,direction,source_type,source_id,
+        base_cents,tax_cents,gross_cents,status,created_by
+      ) VALUES(
+        '00000000-0000-4000-8000-000000000002',1,
+        '00000000-0000-4000-8000-000000000001','receivable','estimate','1:1',
+        10000,2100,12100,'draft',1
+      );
+    `);
+
+    await database.query(`
+      UPDATE financial_obligations
+      SET status='posted',posted_at=now(),revision=revision+1
+      WHERE id='00000000-0000-4000-8000-000000000002'
+    `);
+    await expect(database.query(`
+      INSERT INTO financial_obligations(
+        id,project_id,party_id,direction,source_type,source_id,
+        base_cents,tax_cents,gross_cents,status,created_by
+      ) VALUES(
+        '00000000-0000-4000-8000-000000000011',1,
+        '00000000-0000-4000-8000-000000000001','receivable','supplier_invoice','invalid-source',
+        1000,210,1210,'draft',1
+      )
+    `)).rejects.toThrow("derecho de cobro");
+    await expect(database.query(`
+      INSERT INTO financial_obligations(
+        id,project_id,party_id,direction,source_type,source_id,
+        base_cents,tax_cents,gross_cents,status,created_by
+      ) VALUES(
+        '00000000-0000-4000-8000-000000000012',1,
+        '00000000-0000-4000-8000-000000000009','receivable','opening_balance','wrong-client',
+        1000,210,1210,'draft',1
+      )
+    `)).rejects.toThrow("derecho de cobro");
+    await expect(database.query(`
+      UPDATE financial_obligations SET gross_cents=13000,revision=revision+1
+      WHERE id='00000000-0000-4000-8000-000000000002'
+    `)).rejects.toThrow("inmutable");
+
+    await database.exec(`
+      INSERT INTO cash_movements(
+        id,party_id,direction,occurred_on,amount_cents,method,status,
+        confirmed_at,idempotency_key,created_by
+      ) VALUES(
+        '00000000-0000-4000-8000-000000000003',
+        '00000000-0000-4000-8000-000000000001','inflow','2026-12-11',10000,
+        'transfer','confirmed',now(),'test-receipt-1',1
+      );
+      INSERT INTO cash_allocations(
+        id,idempotency_key,cash_movement_id,obligation_id,amount_cents,created_by
+      ) VALUES(
+        '00000000-0000-4000-8000-000000000004','allocation-1',
+        '00000000-0000-4000-8000-000000000003',
+        '00000000-0000-4000-8000-000000000002',6000,1
+      );
+    `);
+    await database.query("BEGIN");
+    await database.query(`
+      INSERT INTO cash_allocations(id,idempotency_key,cash_movement_id,obligation_id,amount_cents,created_by)
+      VALUES(
+        '00000000-0000-4000-8000-000000000030','allocation-top-up-db',
+        '00000000-0000-4000-8000-000000000003',
+        '00000000-0000-4000-8000-000000000002',1000,1
+      )
+    `);
+    const activeForSamePair = await database.query(`
+      SELECT COUNT(*)::int AS total FROM cash_allocations
+      WHERE cash_movement_id='00000000-0000-4000-8000-000000000003'
+        AND obligation_id='00000000-0000-4000-8000-000000000002'
+        AND reversal_of IS NULL
+    `);
+    expect(activeForSamePair.rows[0]?.total).toBe(2);
+    await database.query("ROLLBACK");
+    await expect(database.query(`
+      INSERT INTO cash_movements(id,party_id,direction,occurred_on,amount_cents,method,status,idempotency_key,created_by)
+      VALUES('00000000-0000-4000-8000-000000000014','00000000-0000-4000-8000-000000000001','outflow','2026-12-11',1000,'transfer','draft','invalid-client-outflow',1)
+    `)).rejects.toThrow("tipo de contraparte");
+
+    await expect(database.query(`
+      UPDATE cash_movements
+      SET status='reversed',reversed_at=now(),reversal_reason='Cobro incorrecto',revision=revision+1
+      WHERE id='00000000-0000-4000-8000-000000000003'
+    `)).rejects.toThrow("conciliaciones activas");
+    await expect(database.query(`
+      UPDATE financial_obligations
+      SET status='voided',voided_at=now(),void_reason='Contrato corregido',revision=revision+1
+      WHERE id='00000000-0000-4000-8000-000000000002'
+    `)).rejects.toThrow("conciliaciones activas");
+
+    await database.exec(`
+      INSERT INTO financial_parties(id,kind,name)
+      VALUES
+        ('00000000-0000-4000-8000-000000000007','supplier','Otra contraparte'),
+        ('00000000-0000-4000-8000-000000000019','supplier','Segundo proveedor');
+      INSERT INTO project_cost_plan_versions(id,project_id,version_number,created_by)
+      VALUES('00000000-0000-4000-8000-000000000027',1,1,1);
+      INSERT INTO project_cost_plan_entries(id,project_id,plan_version_id,kind,category,description,amount_cents,created_by)
+      VALUES('00000000-0000-4000-8000-000000000015',1,'00000000-0000-4000-8000-000000000027','budget','General','Presupuesto aprobado',8000,1);
+      INSERT INTO project_cost_plan_entries(id,project_id,party_id,kind,category,description,amount_cents,status,approved_at,created_by)
+      VALUES('00000000-0000-4000-8000-000000000016',1,'00000000-0000-4000-8000-000000000007','commitment','General','Oferta aceptada',7000,'approved',now(),1);
+      INSERT INTO financial_obligations(
+        id,project_id,party_id,direction,source_type,source_id,
+        base_cents,tax_cents,gross_cents,status,posted_at,created_by
+      ) VALUES(
+        '00000000-0000-4000-8000-000000000008',1,
+        '00000000-0000-4000-8000-000000000007','payable','supplier_invoice','other-party',
+        1000,0,1000,'posted',now(),1
+      );
+      INSERT INTO financial_obligations(
+        id,project_id,party_id,direction,source_type,source_id,
+        base_cents,tax_cents,gross_cents,status,created_by
+      ) VALUES
+        ('00000000-0000-4000-8000-000000000020',1,
+         '00000000-0000-4000-8000-000000000007','payable','supplier_invoice','F-001',
+         100,21,121,'draft',1),
+        ('00000000-0000-4000-8000-000000000021',1,
+         '00000000-0000-4000-8000-000000000019','payable','supplier_invoice','F-001',
+         200,42,242,'draft',1);
+      INSERT INTO financial_obligations(
+        id,project_id,party_id,direction,source_type,source_id,
+        base_cents,tax_cents,gross_cents,status,posted_at,created_by
+      ) VALUES(
+        '00000000-0000-4000-8000-000000000022',1,
+        '00000000-0000-4000-8000-000000000001','receivable','opening_balance','migration-2026',
+        500,0,500,'posted',now(),1
+      );
+    `);
+    await expect(database.query(`INSERT INTO project_cost_plan_entries(id,project_id,party_id,kind,category,description,amount_cents,created_by)
+      VALUES('00000000-0000-4000-8000-000000000017',1,'00000000-0000-4000-8000-000000000001','commitment','Error','Cliente no válido',1000,1)`)).rejects.toThrow("contraparte de coste");
+    await expect(database.query(`
+      INSERT INTO cash_allocations(id,idempotency_key,cash_movement_id,obligation_id,amount_cents,created_by)
+      VALUES(
+        '00000000-0000-4000-8000-000000000009','allocation-invalid-party',
+        '00000000-0000-4000-8000-000000000003',
+        '00000000-0000-4000-8000-000000000008',500,1
+      )
+    `)).rejects.toThrow("contraparte");
+
+    const store = new PostgresProjectFinanceStore(adapter as unknown as Pool);
+    await expect(store.transaction(repository => repository.activateCostPlanVersion(
+      '00000000-0000-4000-8000-000000000027', 1, '2026-12-11T12:00:00.000Z',
+    ))).resolves.toMatchObject({ status: "approved", versionNumber: 1, revision: 2 });
+    await expect(store.party('00000000-0000-4000-8000-000000000001')).resolves.toMatchObject({ kind: "client", userId: 2 });
+    await expect(store.addParty({ id: '00000000-0000-4000-8000-000000000010', kind: "client", userId: 2, name: "Duplicado" })).rejects.toBeInstanceOf(ConflictError);
+    const obligationRetry = {
+      projectId: 1, partyId: '00000000-0000-4000-8000-000000000001', direction: "receivable" as const,
+      sourceType: "estimate" as const, sourceId: "retry-source", currency: "EUR" as const,
+      baseCents: 2_000, taxCents: 420, grossCents: 2_420, status: "draft" as const, createdBy: 1,
+    };
+    const retriedObligations = await Promise.all([
+      store.addObligation({ ...obligationRetry, id: '00000000-0000-4000-8000-000000000023' }),
+      store.addObligation({ ...obligationRetry, id: '00000000-0000-4000-8000-000000000024' }),
+    ]);
+    expect(new Set(retriedObligations.map(item => item.id)).size).toBe(1);
+    const movementRetry = {
+      partyId: '00000000-0000-4000-8000-000000000001', direction: "inflow" as const,
+      occurredOn: "2026-12-12", amountCents: 2_420, currency: "EUR" as const, method: "transfer" as const,
+      reference: "RETRY", status: "draft" as const, idempotencyKey: "movement-retry", createdBy: 1,
+    };
+    const retriedMovements = await Promise.all([
+      store.addMovement({ ...movementRetry, id: '00000000-0000-4000-8000-000000000025' }),
+      store.addMovement({ ...movementRetry, id: '00000000-0000-4000-8000-000000000026' }),
+    ]);
+    expect(new Set(retriedMovements.map(item => item.id)).size).toBe(1);
+    await database.query(`INSERT INTO financial_obligations(id,project_id,party_id,direction,source_type,source_id,base_cents,tax_cents,gross_cents,status,created_by)
+      VALUES('00000000-0000-4000-8000-000000000012',1,'00000000-0000-4000-8000-000000000001','receivable','estimate','discardable-draft',1000,210,1210,'draft',1)`);
+    await expect(store.deleteDraftObligation('00000000-0000-4000-8000-000000000012', 1)).resolves.toBeUndefined();
+    await expect(store.deleteDraftObligation('00000000-0000-4000-8000-000000000002', 2)).rejects.toBeInstanceOf(ConflictError);
+    await database.query(`INSERT INTO cash_movements(id,party_id,direction,occurred_on,amount_cents,method,status,idempotency_key,created_by)
+      VALUES('00000000-0000-4000-8000-000000000013','00000000-0000-4000-8000-000000000001','inflow','2026-12-11',1000,'transfer','draft','discardable-movement',1)`);
+    await expect(store.deleteDraftMovement('00000000-0000-4000-8000-000000000013', 1)).resolves.toBeUndefined();
+    await expect(store.deleteDraftMovement('00000000-0000-4000-8000-000000000003', 1)).rejects.toBeInstanceOf(ConflictError);
+    await expect(store.activeAllocation('00000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000002')).resolves.toMatchObject({ amountCents: 6_000 });
+    await expect(store.summaryInput(1)).resolves.toEqual({
+      initialContractNetCents: 10_000,
+      approvedChangeOrdersNetCents: 0,
+      customerObligationsGrossCents: 12_600,
+      customerReceiptsCents: 6_000,
+      approvedCostBudgetNetCents: 8_000,
+      committedCostNetCents: 7_000,
+      incurredCostNetCents: 1_000,
+      supplierObligationsGrossCents: 1_000,
+      supplierPaymentsCents: 0,
+    });
+    await expect(store.listCostPlanEntries({ page: 1, limit: 10, search: "General", projectId: 1, status: "approved" })).resolves.toMatchObject({ total: 2 });
+    await database.query(`INSERT INTO project_cost_plan_versions(id,project_id,version_number,created_by)
+      VALUES('00000000-0000-4000-8000-000000000028',1,2,1)`);
+    await database.query(`INSERT INTO project_cost_plan_entries(id,project_id,plan_version_id,kind,category,description,amount_cents,created_by)
+      VALUES('00000000-0000-4000-8000-000000000018',1,'00000000-0000-4000-8000-000000000028','budget','Borrador','Descartable',500,1)`);
+    await expect(store.deleteDraftCostPlanEntry('00000000-0000-4000-8000-000000000018', 1)).resolves.toBeUndefined();
+    await expect(store.deleteDraftCostPlanEntry('00000000-0000-4000-8000-000000000015', 1)).rejects.toBeInstanceOf(ConflictError);
+    const revisedCostPlan = {
+      id: '00000000-0000-4000-8000-000000000029', idempotencyKey: 'cost-plan-integration-00029', projectId: 1, partyId: null,
+      planVersionId: '00000000-0000-4000-8000-000000000028', kind: "budget", category: "General",
+      description: "Presupuesto revisado", amountCents: 9_000, currency: "EUR", status: "draft", createdBy: 1,
+    } as const;
+    await expect(store.addCostPlanEntry(revisedCostPlan)).resolves.toMatchObject({ planVersionNumber: 2, planVersionStatus: "draft" });
+    await expect(store.addCostPlanEntry({ ...revisedCostPlan, id: '00000000-0000-4000-8000-000000000039' })).resolves.toMatchObject({ id: revisedCostPlan.id });
+    await expect(store.transaction(repository => repository.activateCostPlanVersion(
+      '00000000-0000-4000-8000-000000000028', 2, '2026-12-12T11:59:00.000Z',
+    ))).rejects.toBeInstanceOf(ConflictError);
+    await expect(database.query(`INSERT INTO project_cost_plan_entries(id,idempotency_key,project_id,plan_version_id,kind,category,description,amount_cents,created_by)
+      VALUES('00000000-0000-4000-8000-000000000038','',1,'00000000-0000-4000-8000-000000000028','budget','General','Clave vacía',100,1)`)).rejects.toThrow();
+    await expect(store.transaction(repository => repository.activateCostPlanVersion(
+      '00000000-0000-4000-8000-000000000028', 3, '2026-12-12T12:00:00.000Z',
+    ))).resolves.toMatchObject({ status: "approved", versionNumber: 2, revision: 4 });
+    await database.query(`INSERT INTO project_cost_plan_versions(id,project_id,version_number,created_by)
+      VALUES('00000000-0000-4000-8000-000000000040',1,3,1)`);
+    await expect(store.transaction(repository => repository.activateCostPlanVersion(
+      '00000000-0000-4000-8000-000000000040', 1, '2026-12-12T12:01:00.000Z',
+    ))).rejects.toBeInstanceOf(ConflictError);
+    await expect(store.costPlanEntry('00000000-0000-4000-8000-000000000015')).resolves.toMatchObject({ planVersionStatus: "superseded" });
+    await expect(store.listCostPlanEntries({ page: 1, limit: 10, search: "", projectId: 1, kind: "budget", status: "approved", versionStatus: "approved" })).resolves.toMatchObject({ total: 1, items: [{ description: "Presupuesto revisado", planVersionStatus: "approved" }] });
+    await expect(store.summaryInput(1)).resolves.toMatchObject({ approvedCostBudgetNetCents: 9_000 });
+    await expect(store.listParties({ page: 1, limit: 10, search: "Client", status: "active" })).resolves.toMatchObject({ total: 1, items: [{ kind: "client" }] });
+    await expect(store.listObligations({ page: 1, limit: 10, search: "Client", projectId: 1, status: "posted" })).resolves.toMatchObject({
+      total: 2,
+    });
+    await expect(store.listMovements({ page: 1, limit: 10, search: "", unallocatedOnly: true })).resolves.toMatchObject({
+      total: 1, items: [{ partyName: "Client", allocatedCents: 6_000, amountCents: 10_000 }],
+    });
+    await expect(store.transaction(repository => repository.allocatedToMovement('00000000-0000-4000-8000-000000000003'))).resolves.toBe(6_000);
+    await expect(store.listAllocations('00000000-0000-4000-8000-000000000003', 1, 10)).resolves.toMatchObject({
+      total: 1, items: [{ obligationSourceId: "1:1", projectId: 1, amountCents: 6_000, reversed: false }],
+    });
+
+    await expect(database.query(`
+      INSERT INTO cash_allocations(id,idempotency_key,cash_movement_id,obligation_id,amount_cents,created_by)
+      VALUES(
+        '00000000-0000-4000-8000-000000000005','allocation-over-limit',
+        '00000000-0000-4000-8000-000000000003',
+        '00000000-0000-4000-8000-000000000002',5000,1
+      )
+    `)).rejects.toThrow("movimiento");
+    await expect(database.query(`
+      INSERT INTO cash_allocations(id,idempotency_key,cash_movement_id,obligation_id,amount_cents,created_by)
+      VALUES(
+        '00000000-0000-4000-8000-000000000035','',
+        '00000000-0000-4000-8000-000000000003',
+        '00000000-0000-4000-8000-000000000002',1,1
+      )
+    `)).rejects.toThrow();
+
+    await database.query(`
+      INSERT INTO cash_allocations(
+        id,idempotency_key,cash_movement_id,obligation_id,amount_cents,reversal_of,reason,created_by
+      ) VALUES(
+        '00000000-0000-4000-8000-000000000006','reversal:00000000-0000-4000-8000-000000000004',
+        '00000000-0000-4000-8000-000000000003',
+        '00000000-0000-4000-8000-000000000002',6000,
+        '00000000-0000-4000-8000-000000000004','Conciliación incorrecta',1
+      )
+    `);
+    await expect(store.listAllocations('00000000-0000-4000-8000-000000000003', 1, 10)).resolves.toMatchObject({
+      total: 1, items: [{ amountCents: 6_000, reversed: true, reversalReason: "Conciliación incorrecta" }],
+    });
+    await expect(database.query("DELETE FROM cash_allocations")).rejects.toThrow("inmutable");
+
+    await database.query(`
+      UPDATE cash_movements
+      SET status='reversed',reversed_at=now(),reversal_reason='Cobro incorrecto',revision=revision+1
+      WHERE id='00000000-0000-4000-8000-000000000003'
+    `);
+    await database.query(`
+      UPDATE financial_obligations
+      SET status='voided',voided_at=now(),void_reason='Contrato corregido',revision=revision+1
+      WHERE id='00000000-0000-4000-8000-000000000002'
+    `);
+    await database.query("UPDATE projects SET payload=jsonb_set(payload,'{archivedAt}',to_jsonb('2026-12-12T13:00:00.000Z'::text)) WHERE id=1");
+    await expect(store.transaction(repository => repository.cancelCostPlanVersion(
+      '00000000-0000-4000-8000-000000000028', 4, '2026-12-12T13:01:00.000Z', 'Corrección posterior al archivo',
+    ))).resolves.toMatchObject({ status: "cancelled", revision: 5 });
+
+    const effective = await database.query<{ amount: number }>(`
+      SELECT COALESCE(SUM(CASE WHEN reversal_of IS NULL THEN amount_cents ELSE -amount_cents END),0)::int AS amount
+      FROM cash_allocations
+    `);
+    expect(effective.rows[0]?.amount).toBe(0);
+  });
+});

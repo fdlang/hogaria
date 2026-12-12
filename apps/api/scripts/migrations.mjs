@@ -31,6 +31,11 @@ export const MIGRATIONS = [
   "blob-cleanup-outbox.sql",
   "work-entry-assignment-guard.sql",
   "account-access-outbox.sql",
+  "project-finance.sql",
+  "project-finance-allocation-idempotency.sql",
+  "project-finance-cost-plan-integrity.sql",
+  "project-finance-allocation-key-hardening.sql",
+  "project-finance-receivable-ownership.sql",
 ];
 
 const sha256 = (sql) => createHash("sha256").update(sql).digest("hex");

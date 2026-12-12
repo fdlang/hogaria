@@ -5,7 +5,7 @@ export function PrivacyPolicyPage() {
       <header>
         <span className="eyebrow">Información legal</span>
         <h1>Política de privacidad</h1>
-        <p>Última actualización: 7 de octubre de 2026</p>
+        <p>Última actualización: 12 de diciembre de 2026</p>
       </header>
 
       <aside>
@@ -40,6 +40,7 @@ export function PrivacyPolicyPage() {
           <li><strong>Firma de propuestas:</strong> identidad y correo del firmante, declaración de aceptación, representación gráfica de la firma, fecha, dirección IP, navegador y evidencias de integridad, para acreditar la decisión adoptada. La imagen de firma no se utiliza para identificar biométricamente al firmante.</li>
           <li><strong>Obras y documentación:</strong> datos del proyecto, fechas, hitos, progreso, órdenes de cambio, fotografías y documentos compartidos, para planificar, ejecutar y comunicar el avance de la obra.</li>
           <li><strong>Profesionales y control del trabajo:</strong> relación profesional, oficio, asignaciones, inicios y finales de jornada, pausas, partes, unidades, observaciones, revisiones, tarifas históricas y costes, para organizar el trabajo, cumplir las obligaciones laborales y controlar costes.</li>
+          <li><strong>Control económico interno:</strong> contrapartes, referencias documentales, previsiones de coste, derechos y obligaciones de cobro o pago, movimientos y conciliaciones, para controlar la situación económica de cada obra, evitar duplicidades y mantener trazabilidad administrativa. Este módulo no sustituye la contabilidad oficial.</li>
           <li><strong>Seguridad y auditoría:</strong> usuario, acción, fecha, dirección IP, navegador y cambios realizados, para controlar accesos, prevenir abusos, investigar incidencias y mantener la trazabilidad.</li>
           <li><strong>Comunicaciones de servicio:</strong> correo e información del evento comunicado, para enviar invitaciones, avisos de seguridad y novedades relevantes de presupuestos, documentos u obras.</li>
         </ul>
@@ -62,6 +63,7 @@ export function PrivacyPolicyPage() {
         <ul>
           <li>Las solicitudes se conservarán mientras se atienden y, después, mientras sean necesarias para acreditar la gestión o atender posibles responsabilidades.</li>
           <li>Los datos de cuentas, clientes, presupuestos, firmas, obras y documentos se conservarán durante la relación y los plazos legales o de prescripción aplicables.</li>
+          <li>Los registros económicos internos se conservarán mientras sean necesarios para gestionar la obra y durante los plazos fiscales, contables o de responsabilidad que valide el gestor; las anulaciones y reversiones conservan la trazabilidad del registro original.</li>
           <li>Los registros de jornada del personal empleado se conservarán durante cuatro años.</li>
           <li>Los tokens de activación o recuperación dejarán de ser válidos al utilizarse o caducar y se eliminarán conforme al proceso de seguridad de cuentas.</li>
           <li>Los registros de seguridad y auditoría se conservarán durante el periodo necesario para investigar incidencias, mantener la trazabilidad y atender responsabilidades. El plazo concreto está pendiente de validación por el gestor o responsable de protección de datos.</li>

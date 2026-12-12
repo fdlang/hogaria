@@ -66,6 +66,10 @@ import { auditedPool } from "./infrastructure/audit/request-audit.js";
 import { PostgresCooldownGate } from "./infrastructure/database/postgresCooldownGate.js";
 import { PostgresCommercialTransaction } from "./infrastructure/database/postgresCommercialTransaction.js";
 import { InMemoryBlobCleanupQueue, PostgresBlobCleanupQueue } from "./infrastructure/database/blobCleanupQueue.js";
+import { ProjectFinanceUseCases } from "./application/use-cases/project-finance.use-cases.js";
+import { MemoryProjectFinanceStore, PgProjectFinanceRepository, PostgresProjectFinanceStore } from "./infrastructure/database/postgresProjectFinanceStore.js";
+import { postClientReceivable } from "./application/use-cases/project-finance.use-cases.js";
+import { randomUUID } from "node:crypto";
 
 // ─────────────────────────────────────────────────────────────
 // Tiny in-memory implementations for repos that don't have one yet
@@ -167,6 +171,7 @@ interface AppDependencies {
     userNotifications:         UserNotifications;
     professionalDocuments:     ProfessionalDocumentUseCases;
     retryPendingDeletions:     RetryPendingDeletionsUseCase;
+    projectFinance:            ProjectFinanceUseCases;
   };
 }
 
@@ -232,7 +237,18 @@ export async function buildApp(): Promise<AppDependencies> {
   const solicitudes: ISolicitudRepository = pool ? new PostgresSolicitudRepository(pool) : new InMemorySolicitudRepository();
   const opportunities: IOpportunityRepository = pool ? new PostgresOpportunityRepository(pool) : new InMemoryOpportunityRepository();
   const estimates: IEstimateRepository = pool ? new PostgresEstimateRepository(pool) : new InMemoryEstimateRepository();
-  const changes: IChangeOrderRepository = pool ? new PostgresChangeOrderRepository(pool) : new InMemoryChangeOrderRepository(projects);
+  const changes: IChangeOrderRepository = pool ? new PostgresChangeOrderRepository(pool, async (client, input) => {
+    const customer = await new PostgresUserRepository(client, hasher).findById(input.project.clienteId);
+    if (!customer || customer.rol !== "cliente") throw new Error("CHANGE_ORDER_CLIENT_NOT_AVAILABLE");
+    await postClientReceivable(new PgProjectFinanceRepository(client), {
+      projectId: input.project.id, clientId: customer.id, clientName: customer.nombre,
+      sourceType: "change_order", sourceId: String(input.order.id),
+      baseCents: Math.round(input.fiscalSnapshot.baseAmount * 100),
+      taxCents: Math.round(input.fiscalSnapshot.vatAmount * 100),
+      grossCents: Math.round(input.fiscalSnapshot.totalAmount * 100),
+      actorId: input.actorId, occurredAt: input.order.aprobadoAt!.toISOString(),
+    });
+  }) : new InMemoryChangeOrderRepository(projects);
   const catalog: ICatalogRepository = pool ? new PostgresCatalogRepository(pool) : new InMemoryCatalogRepository();
   const activationTokens: IActivationTokenRepository = pool
     ? new PostgresActivationTokenRepository(pool, createAccountAccessCipher(process.env.ACCOUNT_ACCESS_ENCRYPTION_KEY))
@@ -240,10 +256,12 @@ export async function buildApp(): Promise<AppDependencies> {
   configureActivationPasswordHasher(value => hasher.hash(value));
   const activation = new AccountActivationUseCases(users, activationTokens, new ResendTransactionalEmail(process.env.RESEND_API_KEY, process.env.EMAIL_FROM), process.env.APP_URL ?? "http://localhost:5173", undefined, events, cooldown);
 
-  // Development seed. PostgreSQL deployments use the same credentials only
-  // during the first bootstrap; override all values through environment vars.
-  const seedEmail = process.env.SEED_ADMIN_EMAIL ?? (isProduction ? undefined : "admin@reformapro.local");
-  const seedPassword = process.env.SEED_ADMIN_PASSWORD ?? (isProduction ? undefined : "ChangeMe_123!");
+  // Development-only seed. Production identities are provisioned through the audited user flow.
+  if (isProduction && [process.env.SEED_ADMIN_EMAIL, process.env.SEED_ADMIN_PASSWORD, process.env.SEED_ADMIN_NAME].some(Boolean)) {
+    throw new Error("Las variables SEED_ADMIN_* están prohibidas en producción");
+  }
+  const seedEmail = isProduction ? undefined : process.env.SEED_ADMIN_EMAIL ?? "admin@reformapro.local";
+  const seedPassword = isProduction ? undefined : process.env.SEED_ADMIN_PASSWORD ?? "ChangeMe_123!";
   if (seedEmail && seedPassword && !(await users.findByEmail(seedEmail))) {
     await users.save({
       id: 1,
@@ -270,7 +288,8 @@ export async function buildApp(): Promise<AppDependencies> {
 
   // ── Use cases ──────────────────────────────────────────────────
   const workStore = pool ? new PostgresWorkStore(pool) : new MemoryWorkStore();
-  const estimateCases = new EstimateUseCases(users, opportunities, estimates, projects, events, sigCrypto, pool ? new PostgresCommercialTransaction(pool, hasher) : undefined, cooldown);
+  const projectFinanceStore = pool ? new PostgresProjectFinanceStore(pool) : new MemoryProjectFinanceStore();
+  const estimateCases = new EstimateUseCases(users, opportunities, estimates, projects, events, sigCrypto, pool ? new PostgresCommercialTransaction(pool, hasher) : undefined, cooldown, projectFinanceStore);
   const useCases = {
     login:                      new LoginUseCase(users, tokens, events, cooldown),
     notifications,
@@ -299,12 +318,13 @@ export async function buildApp(): Promise<AppDependencies> {
     opportunities:              new OpportunityUseCases(users, opportunities, events, solicitudes),
     estimates:                  estimateCases,
     estimateDocuments: new EstimateDocumentUseCases(users,estimateCases,new PdfEstimateRenderer(),cooldown),
-    changes:                    new ChangeOrderUseCases(users, projects, changes, cooldown, events),
+    changes:                    new ChangeOrderUseCases(users, projects, changes, cooldown, events, pool ? undefined : projectFinanceStore),
     catalog:                    new CatalogUseCases(users, catalog),
     activation,
     work: new WorkTrackingUseCases(users, projects, workStore),
     professionalDocuments: new ProfessionalDocumentUseCases(users, professionalDocuments, fileStorage, blobCleanupQueue),
     retryPendingDeletions: new RetryPendingDeletionsUseCase(files, professionalDocuments, fileStorage, projects, blobCleanupQueue),
+    projectFinance: new ProjectFinanceUseCases(users, projects, projectFinanceStore, randomUUID),
   };
 
   return { users, tokens, useCases };

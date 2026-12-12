@@ -15,14 +15,19 @@ export interface AuthUser {
   activo: boolean;
 }
 
+const authUser = (value: unknown, resource: string): AuthUser => {
+  if (!isRecord(value) || !Number.isSafeInteger(value.id) || typeof value.email !== "string" ||
+      typeof value.nombre !== "string" || !["admin", "cliente", "profesional"].includes(String(value.rol)) ||
+      typeof value.activo !== "boolean" || !(value.profesion === undefined || typeof value.profesion === "string"))
+    throw new ApiContractError(resource);
+  return value as unknown as AuthUser;
+};
+
 const loginResponse = (value: unknown): { user: AuthUser; token: string; expiresAt: number } => {
-  if (!isRecord(value) || !isRecord(value.user) ||
-      !Number.isSafeInteger(value.user.id) || typeof value.user.email !== "string" ||
-      typeof value.user.nombre !== "string" || !["admin", "cliente", "profesional"].includes(String(value.user.rol)) ||
-      typeof value.user.activo !== "boolean" || typeof value.token !== "string" ||
+  if (!isRecord(value) || typeof value.token !== "string" ||
       typeof value.expiresAt !== "number" || !Number.isFinite(value.expiresAt))
     throw new ApiContractError("el inicio de sesión");
-  return value as unknown as { user: AuthUser; token: string; expiresAt: number };
+  return { user: authUser(value.user, "el inicio de sesión"), token: value.token, expiresAt: value.expiresAt };
 };
 
 export interface AuthState {
@@ -87,7 +92,7 @@ export class AuthStore {
     this.setState({ status: "restoring" });
     this.api.setToken(token);
     try {
-      const user = await this.api.get<AuthUser>("/auth/me");
+      const user = authUser(await this.api.get<unknown>("/auth/me"), "la sesión restaurada");
       if (Number.isFinite(storedExpiry) && storedExpiry > 0) this.scheduleExpiry(storedExpiry);
       this.setState({ status: "authenticated", user, error: null });
     } catch {

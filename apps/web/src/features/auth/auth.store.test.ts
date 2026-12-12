@@ -83,6 +83,19 @@ describe("AuthStore", () => {
     expect(store.getState()).toMatchObject({ status: "unauthenticated", user: null });
   });
 
+  it("rejects a malformed restored user and clears the local session", async () => {
+    const api = createApi();
+    const storage = createStorage("previous-token", Date.now() + 60_000);
+    vi.mocked(api.get).mockResolvedValue({ ...user, rol: "superadmin" });
+    const store = new AuthStore(api, storage);
+
+    await store.restore();
+
+    expect(api.setToken).toHaveBeenLastCalledWith(null);
+    expect(storage.removeItem).toHaveBeenCalledWith("rp_token");
+    expect(store.getState()).toMatchObject({ status: "unauthenticated", user: null });
+  });
+
   it("removes an expired persisted session during restore", async () => {
     const api = createApi();
     const storage = createStorage("expired-token", Date.now() - 1);

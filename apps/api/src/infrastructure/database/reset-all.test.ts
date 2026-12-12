@@ -5,7 +5,13 @@ import { assertLocalDatabaseTarget } from "../../../scripts/database-safety.mjs"
 describe("full database reset", () => {
   it("removes the migration ledger and every table introduced incrementally", async () => {
     const sql = await readFile(new URL("../../../database/reset-all.sql", import.meta.url), "utf8");
-    for (const table of ["schema_migrations", "notification_event_outbox", "user_notifications", "catalog_price_history", "account_access_outbox"])
+    for (const table of [
+      "schema_migrations", "notification_event_outbox", "user_notifications",
+      "catalog_price_history", "account_access_outbox", "cash_allocations",
+      "cash_movements", "financial_obligations", "financial_parties",
+      "project_cost_plan_entries", "project_cost_plan_versions",
+      "blob_cleanup_jobs",
+    ])
       expect(sql).toMatch(new RegExp(`\\b${table}\\b`));
   });
 

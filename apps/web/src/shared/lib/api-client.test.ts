@@ -82,4 +82,43 @@ describe("ApiClient", () => {
     controller.abort();
     await expect(request).rejects.toMatchObject({ code: "ABORTED" });
   });
+
+  it("keeps the timeout active while the response body is being read", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => ({
+      status: 200,
+      ok: true,
+      json: () => new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+      }),
+    }) as Response));
+    const client = new ApiClient({ baseUrl: "/api", onUnauthorized: vi.fn(), timeoutMs: 100 });
+
+    const request = client.get("/projects");
+    const rejection = expect(request).rejects.toMatchObject({ status: 0, code: "TIMEOUT" });
+    await vi.advanceTimersByTimeAsync(101);
+    await rejection;
+    vi.useRealTimers();
+  });
+
+  it("reports cancellation while reading an error response body", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => ({
+      status: 422,
+      ok: false,
+      json: () => new Promise((_resolve, reject) => {
+        if (init?.signal?.aborted) {
+          reject(new DOMException("Aborted", "AbortError"));
+          return;
+        }
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+      }),
+    }) as Response));
+    const client = new ApiClient({ baseUrl: "/api", onUnauthorized: vi.fn() });
+    const controller = new AbortController();
+
+    const request = client.get("/projects", controller.signal);
+    controller.abort();
+
+    await expect(request).rejects.toMatchObject({ status: 0, code: "ABORTED" });
+  });
 });

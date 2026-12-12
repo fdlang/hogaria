@@ -4,11 +4,12 @@
  */
 
 import { ApiClient } from "@/shared/lib/api-client";
+import { ApiContractError, isRecord } from "@/shared/lib/contracts";
 
 export interface UserDTO {
   id: number; email: string; nombre: string;
   rol: "admin" | "cliente" | "profesional";
-  profesion?: string; telefono?: string;
+  profesion?: string | null; telefono?: string | null;
   activo: boolean; accountStatus?: "pending_activation" | "active" | "archived"; createdAt: string;
 }
 
@@ -24,23 +25,48 @@ export interface ProfessionalDocumentDTO {
 }
 export interface UserPage { items: UserDTO[]; total: number; page: number; limit: number; pages: number }
 
+const roles: UserDTO["rol"][] = ["admin", "cliente", "profesional"];
+const accountStatuses: NonNullable<UserDTO["accountStatus"]>[] = ["pending_activation", "active", "archived"];
+const optionalString = (value: unknown) => value === undefined || value === null || typeof value === "string";
+const isUser = (value: unknown): value is UserDTO => isRecord(value) && Number.isSafeInteger(value.id) &&
+  typeof value.email === "string" && typeof value.nombre === "string" && roles.includes(value.rol as UserDTO["rol"]) &&
+  optionalString(value.profesion) && optionalString(value.telefono) && typeof value.activo === "boolean" &&
+  (value.accountStatus === undefined || accountStatuses.includes(value.accountStatus as NonNullable<UserDTO["accountStatus"]>)) &&
+  typeof value.createdAt === "string";
+
+export const parseUser = (value: unknown): UserDTO => {
+  if (!isUser(value)) throw new ApiContractError("el usuario");
+  return value;
+};
+
+export const parseUserPage = (value: unknown): UserPage => {
+  if (!isRecord(value) || !Array.isArray(value.items) || value.items.some(item => !isUser(item)) ||
+    !Number.isSafeInteger(value.total) || !Number.isSafeInteger(value.page) || !Number.isSafeInteger(value.limit) ||
+    !Number.isSafeInteger(value.pages)) throw new ApiContractError("los usuarios paginados");
+  return value as unknown as UserPage;
+};
+
 export class UsersApi {
   constructor(private readonly http: ApiClient) {}
-  async list(role?: UserDTO["rol"]): Promise<UserDTO[]> {
-    const first = await this.page({ page: 1, limit: 100, role });
+  async list(role?: UserDTO["rol"], signal?: AbortSignal): Promise<UserDTO[]> {
+    const first = await this.page({ page: 1, limit: 100, role }, signal);
     if (first.pages > 5) throw new Error("Hay demasiados usuarios para este selector. Acota la búsqueda.");
-    const remaining = await Promise.all(Array.from({ length: Math.max(0, first.pages - 1) }, (_, index) => this.page({ page: index + 2, limit: 100, role })));
+    const remaining = await Promise.all(Array.from({ length: Math.max(0, first.pages - 1) }, (_, index) => this.page({ page: index + 2, limit: 100, role }, signal)));
     return [first, ...remaining].flatMap(result => result.items);
   }
-  page(query: { page: number; limit?: number; search?: string; role?: UserDTO["rol"] | "all"; status?: string }): Promise<UserPage> {
+  async page(query: { page: number; limit?: number; search?: string; role?: UserDTO["rol"] | "all"; status?: string }, signal?: AbortSignal): Promise<UserPage> {
     const params = new URLSearchParams({ page: String(query.page), limit: String(query.limit ?? 20) });
     if (query.search) params.set("search", query.search);
     if (query.role && query.role !== "all") params.set("role", query.role);
     if (query.status) params.set("status", query.status);
-    return this.http.get(`/users?${params}`);
+    return parseUserPage(await this.http.get<unknown>(`/users?${params}`, signal));
   }
-  create(payload: CreateUserPayload): Promise<{ user: UserDTO; invitationSent: boolean }> { return this.http.post("/users", payload); }
-  update(id: number, changes: Partial<UserDTO>): Promise<UserDTO> { return this.http.patch(`/users/${id}`, changes); }
+  async create(payload: CreateUserPayload): Promise<{ user: UserDTO; invitationSent: boolean }> {
+    const value = await this.http.post<unknown>("/users", payload);
+    if (!isRecord(value) || typeof value.invitationSent !== "boolean") throw new ApiContractError("el alta de usuario");
+    return { user: parseUser(value.user), invitationSent: value.invitationSent };
+  }
+  async update(id: number, changes: Partial<UserDTO>): Promise<UserDTO> { return parseUser(await this.http.patch<unknown>(`/users/${id}`, changes)); }
   delete(id: number): Promise<void> { return this.http.delete(`/users/${id}`); }
   reactivate(id: number): Promise<{ sent: boolean; status: "sent" | "queued" | "existing_or_in_progress"; expiresAt?: string; email: string }> { return this.http.post(`/users/${id}/reactivate`, {}); }
   resetAccess(id: number): Promise<{ sent: boolean; status: "sent" | "queued" | "existing_or_in_progress"; expiresAt?: string; email: string }> { return this.http.post(`/users/${id}/reset-access`, {}); }

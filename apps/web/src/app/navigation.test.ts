@@ -7,7 +7,7 @@ describe("Private navigation", () => {
     expect(adminNavigation.map(g => g.label)).toEqual(["Inicio", "Comercial", "Obras", "Recursos", "Administración"]);
     const links = adminNavigation.flatMap(g => g.links);
     expect(new Set(links.map(l => l.to)).size).toBe(links.length);
-    expect(links.map(l => l.label)).toEqual(["Inicio", "Solicitudes", "Presupuestos", "Proyectos", "Jornadas y costes", "Profesionales", "Catálogo", "Usuarios y accesos", "Registro de actividad"]);
+    expect(links.map(l => l.label)).toEqual(["Inicio", "Solicitudes", "Presupuestos", "Proyectos", "Jornadas y costes", "Profesionales", "Catálogo", "Control económico", "Usuarios y accesos", "Registro de actividad"]);
   });
   it("keeps other roles separate and anonymous navigation empty", () => {
     expect(navigationFor()).toEqual([]);

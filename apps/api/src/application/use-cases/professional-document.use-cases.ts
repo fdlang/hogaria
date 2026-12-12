@@ -50,7 +50,7 @@ export class ProfessionalDocumentUseCases {
 
   async upload(command: { actorId: number; professionalId: number; nombre: string; tipo: string; tamano: number; contenidoBase64: string }): Promise<ProfessionalDocument> {
     await this.authorize(command.actorId, command.professionalId);
-    const bytes = validateUploadedFile(command.contenidoBase64, command.nombre, command.tipo, command.tamano);
+    const bytes = await validateUploadedFile(command.contenidoBase64, command.nombre, command.tipo, command.tamano);
     const storageKey = createStorageKey("professionals", command.professionalId, command.nombre.trim());
     await this.cleanupQueue.stage(storageKey);
     let stored: { key: string };

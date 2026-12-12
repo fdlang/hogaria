@@ -14,6 +14,7 @@ import type { AuditApi } from "@/features/audit/api/audit.api";
 import type { SolicitudesApi } from "@/features/solicitudes/api/solicitudes.api";
 import type { AdminSolicitudesApi } from "@/features/solicitudes/api/admin-solicitudes.api";
 import type { SalesApi } from "@/features/sales/api/sales.api";
+import type { FinanceApi } from "@/features/finance/api/finance.api";
 import { PublicLanding } from "@/features/solicitudes/components/PublicLanding";
 
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
@@ -37,6 +38,7 @@ const CatalogManager = lazy(() => import("@/features/catalog/CatalogManager").th
 const AdminUsers = lazy(() => import("@/features/users/components/AdminUsers").then(module => ({ default: module.AdminUsers })));
 const AdminProfesionales = lazy(() => import("@/features/users/components/AdminProfesionales").then(module => ({ default: module.AdminProfesionales })));
 const AdminActivity = lazy(() => import("@/features/audit/components/AdminActivity").then(module => ({ default: module.AdminActivity })));
+const FinanceDashboard = lazy(() => import("@/features/finance/components/FinanceDashboard").then(module => ({ default: module.FinanceDashboard })));
 const LoginPage = lazy(() => import("@/features/auth/components/LoginPage").then(module => ({ default: module.LoginPage })));
 const ActivateAccountPage = lazy(() => import("@/features/auth/components/ActivateAccountPage").then(module => ({ default: module.ActivateAccountPage })));
 const ForgotPasswordPage = lazy(() => import("@/features/auth/components/ForgotPasswordPage").then(module => ({ default: module.ForgotPasswordPage })));
@@ -52,6 +54,7 @@ interface AllApis {
   adminSolicitudes: AdminSolicitudesApi;
   sales:            SalesApi;
   notifications:    UserNotificationsApi;
+  finance:          FinanceApi;
 }
 
 export function App({ apis }: { apis: AllApis }) {
@@ -85,6 +88,7 @@ export function App({ apis }: { apis: AllApis }) {
     { path: "#/admin/profesionales",   roles: ["admin"],        element: <AdminProfesionales apis={apis} /> },
     { path: "#/admin/solicitudes",     roles: ["admin"],        element: <AdminSolicitudes api={apis.adminSolicitudes} /> },
     { path: "#/admin/audit",           roles: ["admin"],        element: <AdminActivity api={apis.audit} /> },
+    { path: "#/admin/finance",         roles: ["admin"],        element: <FinanceDashboard api={apis.finance} projectsApi={apis.projects} usersApi={apis.users} /> },
 
     // Cliente
     { path: "#/cliente",               roles: ["cliente"],      element: <ClientDashboardRoute apis={apis} /> },

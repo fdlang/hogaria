@@ -21,6 +21,8 @@ import { auditedPool, requestAudit } from "../audit/request-audit.js";
 import { PostgresCooldownGate } from "./postgresCooldownGate.js";
 import { PostgresBlobCleanupQueue } from "./blobCleanupQueue.js";
 import { createAccountAccessCipher } from "../../../scripts/account-access-cipher.mjs";
+import { PgProjectFinanceRepository } from "./postgresProjectFinanceStore.js";
+import { postClientReceivable } from "../../application/use-cases/project-finance.use-cases.js";
 
 const accessCipher = createAccountAccessCipher(Buffer.alloc(32, 9).toString("base64url"));
 describe("Audit: PostgreSQL transactions and outbox (PGlite)", () => {
@@ -105,6 +107,7 @@ describe("Audit: PostgreSQL transactions and outbox (PGlite)", () => {
       "blob-cleanup-outbox.sql",
       "work-entry-assignment-guard.sql",
       "account-access-outbox.sql",
+      "project-finance.sql",
     ])
       await db.exec(
         await readFile(
@@ -116,7 +119,7 @@ describe("Audit: PostgreSQL transactions and outbox (PGlite)", () => {
   afterAll(() => db.close());
   beforeEach(async () => {
     await db.exec(
-      "ALTER TABLE budget_versions DISABLE TRIGGER budget_version_no_truncate; ALTER TABLE projects DISABLE TRIGGER project_history_no_truncate; ALTER TABLE project_files DISABLE TRIGGER project_files_no_truncate; ALTER TABLE work_budgets DISABLE TRIGGER work_budgets_no_truncate; ALTER TABLE work_entries DISABLE TRIGGER work_entries_no_truncate; ALTER TABLE change_orders DISABLE TRIGGER change_orders_no_truncate; TRUNCATE users CASCADE; ALTER TABLE change_orders ENABLE TRIGGER change_orders_no_truncate; ALTER TABLE work_entries ENABLE TRIGGER work_entries_no_truncate; ALTER TABLE work_budgets ENABLE TRIGGER work_budgets_no_truncate; ALTER TABLE project_files ENABLE TRIGGER project_files_no_truncate; ALTER TABLE projects ENABLE TRIGGER project_history_no_truncate; ALTER TABLE budget_versions ENABLE TRIGGER budget_version_no_truncate; TRUNCATE client_email_notifications; TRUNCATE rate_limit_windows; TRUNCATE blob_cleanup_jobs; DROP TRIGGER IF EXISTS test_failure ON estimates; DROP TRIGGER IF EXISTS activation_failure ON users;",
+      "ALTER TABLE budget_versions DISABLE TRIGGER budget_version_no_truncate; ALTER TABLE projects DISABLE TRIGGER project_history_no_truncate; ALTER TABLE project_files DISABLE TRIGGER project_files_no_truncate; ALTER TABLE work_budgets DISABLE TRIGGER work_budgets_no_truncate; ALTER TABLE work_entries DISABLE TRIGGER work_entries_no_truncate; ALTER TABLE change_orders DISABLE TRIGGER change_orders_no_truncate; ALTER TABLE cash_allocations DISABLE TRIGGER cash_allocation_no_truncate; TRUNCATE users CASCADE; ALTER TABLE cash_allocations ENABLE TRIGGER cash_allocation_no_truncate; ALTER TABLE change_orders ENABLE TRIGGER change_orders_no_truncate; ALTER TABLE work_entries ENABLE TRIGGER work_entries_no_truncate; ALTER TABLE work_budgets ENABLE TRIGGER work_budgets_no_truncate; ALTER TABLE project_files ENABLE TRIGGER project_files_no_truncate; ALTER TABLE projects ENABLE TRIGGER project_history_no_truncate; ALTER TABLE budget_versions ENABLE TRIGGER budget_version_no_truncate; TRUNCATE client_email_notifications; TRUNCATE rate_limit_windows; TRUNCATE blob_cleanup_jobs; DROP TRIGGER IF EXISTS test_failure ON estimates; DROP TRIGGER IF EXISTS activation_failure ON users;",
     );
     adminId = (
       await users.save({
@@ -211,7 +214,14 @@ describe("Audit: PostgreSQL transactions and outbox (PGlite)", () => {
     const project = await projects.save({ id:0,estimateId,clienteId:clientId,nombre:"Obra",descripcion:"",direccion:"Madrid",tipo:"Reforma",estado:"planificacion",progreso:Percentage.zero(),presupuesto:Money.of(100),fechaInicio:new Date(),fechaFinPrevista:new Date(),profesionalesAsignados:[],hitos:[],createdAt:new Date() });
     await projects.update(project.id,{ nombre:"New" },0);
     await expect(projects.update(project.id,{ descripcion:"Stale" },0)).rejects.toThrow("ha cambiado");
-    const changes = new PostgresChangeOrderRepository(pool);
+    const changes = new PostgresChangeOrderRepository(pool, async (client, input) => {
+      await postClientReceivable(new PgProjectFinanceRepository(client), {
+        projectId: input.project.id, clientId, clientName: "Client", sourceType: "change_order", sourceId: String(input.order.id),
+        baseCents: Math.round(input.fiscalSnapshot.baseAmount * 100), taxCents: Math.round(input.fiscalSnapshot.vatAmount * 100),
+        grossCents: Math.round(input.fiscalSnapshot.totalAmount * 100), actorId: input.actorId,
+        occurredAt: input.order.aprobadoAt!.toISOString(),
+      });
+    });
     const order = await changes.save({ projectId:project.id,numero:"OC-test",estado:"borrador",payload:draft,aprobadoAt:null,revision:0 });
     const editedOrder = await changes.update(order.id, { payload: { ...draft, titulo: "Edición vigente" } }, order.revision);
     await expect(changes.update(order.id, { payload: draft }, order.revision)).rejects.toThrow("ha cambiado");
@@ -222,10 +232,19 @@ describe("Audit: PostgreSQL transactions and outbox (PGlite)", () => {
       expect((await changes.findByProject(project.id))[0]?.estado).toBe("enviado");
       expect((await projects.findById(project.id))?.presupuesto.amount).toBe(100);
     } finally { await db.exec("DROP TRIGGER change_apply_failure ON projects; DROP FUNCTION fail_apply_change();"); }
+    await db.exec("CREATE FUNCTION fail_change_finance() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'finance unavailable'; END $$; CREATE TRIGGER change_finance_failure BEFORE INSERT ON financial_obligations FOR EACH ROW EXECUTE FUNCTION fail_change_finance();");
+    try {
+      await expect(changes.transition(order.id,project.id,"enviado","aprobado",clientId,sentOrder.revision)).rejects.toThrow("obligación contradice");
+      expect((await changes.findByProject(project.id))[0]?.estado).toBe("enviado");
+      expect((await projects.findById(project.id))?.presupuesto.amount).toBe(100);
+    } finally { await db.exec("DROP TRIGGER change_finance_failure ON financial_obligations; DROP FUNCTION fail_change_finance();"); }
     const approvedOrder = await changes.transition(order.id,project.id,"enviado","aprobado",clientId,sentOrder.revision);
     const updated = await projects.findById(project.id);
     expect(updated?.presupuesto.amount).toBe(200);
     expect(updated?.fiscalSnapshots).toHaveLength(1);
+    expect((await query("SELECT source_type,source_id,base_cents,tax_cents,gross_cents,status FROM financial_obligations WHERE project_id=$1",[project.id])).rows).toEqual([
+      { source_type:"change_order", source_id:String(order.id), base_cents:10000, tax_cents:2100, gross_cents:12100, status:"posted" },
+    ]);
     await expect(changes.transition(order.id,project.id,"enviado","aprobado",clientId,approvedOrder.revision)).rejects.toThrow();
     expect((await projects.findById(project.id))?.presupuesto.amount).toBe(200);
     await expect(query("DELETE FROM projects WHERE id=$1",[project.id])).rejects.toThrow("histórico");

@@ -40,21 +40,35 @@ export class ApiClient {
         signal: request.signal,
       });
     } catch (cause) {
+      request.cleanup();
       throw this.transportError(cause, request.timedOut());
+    }
+
+    try {
+      if (res.status === 401) {
+        // A failed login is expected form validation, not an expired session.
+        if (this.token && path !== "/auth/login") this.onUnauthorized();
+        throw this.mapError(res, await res.json().catch(cause => {
+          if (request.signal.aborted) throw cause;
+          return {};
+        }));
+      }
+      if (!res.ok) throw this.mapError(res, await res.json().catch(cause => {
+        if (request.signal.aborted) throw cause;
+        return {};
+      }));
+
+      // 204 No Content
+      if (res.status === 204) return undefined as T;
+      return await res.json() as T;
+    } catch (cause) {
+      if (request.signal.aborted || request.timedOut() || (cause as { name?: string } | null)?.name === "AbortError") {
+        throw this.transportError(cause, request.timedOut());
+      }
+      throw cause;
     } finally {
       request.cleanup();
     }
-
-    if (res.status === 401) {
-      // A failed login is expected form validation, not an expired session.
-      if (this.token && path !== "/auth/login") this.onUnauthorized();
-      throw this.mapError(res, await res.json().catch(() => ({})));
-    }
-    if (!res.ok) throw this.mapError(res, await res.json().catch(() => ({})));
-
-    // 204 No Content
-    if (res.status === 204) return undefined as T;
-    return res.json() as Promise<T>;
   }
 
   get<T>(path: string, signal?: AbortSignal):                    Promise<T> { return this.request<T>(path, { method: "GET", signal }); }
@@ -70,13 +84,24 @@ export class ApiClient {
     try {
       res = await fetch(`${this.baseUrl}${path}`, { headers, signal: request.signal });
     } catch (cause) {
+      request.cleanup();
       throw this.transportError(cause, request.timedOut());
+    }
+    try {
+      if (res.status === 401 && this.token) this.onUnauthorized();
+      if (!res.ok) throw this.mapError(res, await res.json().catch(cause => {
+        if (request.signal.aborted) throw cause;
+        return {};
+      }));
+      return await res.blob();
+    } catch (cause) {
+      if (request.signal.aborted || request.timedOut() || (cause as { name?: string } | null)?.name === "AbortError") {
+        throw this.transportError(cause, request.timedOut());
+      }
+      throw cause;
     } finally {
       request.cleanup();
     }
-    if (res.status === 401 && this.token) this.onUnauthorized();
-    if (!res.ok) throw this.mapError(res, await res.json().catch(() => ({})));
-    return res.blob();
   }
 
   private mapError(res: Response, body: { code?: string; message?: string; field?: string }): ApiError {

@@ -34,7 +34,7 @@ export interface BusinessRuleMetadata {
 
 const metric = (id: string, meaning: string, source: RuleMetric["source"] = "not_instrumented"): RuleMetric => ({ id, meaning, source });
 
-export const BUSINESS_RULES_REVIEWED_AT = "2026-12-11" as const;
+export const BUSINESS_RULES_REVIEWED_AT = "2026-12-12" as const;
 
 type RuleDefinition = Omit<BusinessRuleMetadata, "status" | "validationStatus" | "reviewedAt"> &
   Partial<Pick<BusinessRuleMetadata, "status" | "validationStatus" | "reviewedAt">>;
@@ -300,6 +300,19 @@ const RULE_DEFINITIONS = [
     implementation: ["packages/domain/src/value-objects/index.ts", "apps/api/src/application/use-cases/estimate-validation.ts", "apps/api/src/application/use-cases/project-validation.ts"], tests: ["apps/api/src/application/use-cases/audit-regressions.test.ts", "apps/api/src/application/use-cases/work-tracking.use-cases.test.ts"],
   },
   {
+    id: "HOG-FIN-006", description: "Crear una previsión de coste es idempotente por actor; toda edición avanza la revisión y solo una versión no vacía, revisada e inmutable puede aprobarse.", origin: "technical", owner: "administracion",
+    assumption: "Los reintentos de red y la concurrencia entre edición y aprobación no deben duplicar costes, aprobar un conjunto distinto al revisado ni crear una línea base vacía; archivar una obra impide nuevos costes, pero no una cancelación correctiva trazable.", validScale: "Concurrencia administrativa moderada y cualquier volumen de reintentos con una clave única por intención y actor.", validFrom: "2026-12-12", validUntil: null, nextReview: "2027-03-12",
+    metrics: [metric("cost_plan_idempotent_retry_rate", "Reintentos de previsiones resueltos sin duplicado", "database"), metric("cost_plan_version_conflict_rate", "Altas rechazadas por versión ya cerrada", "audit_log")],
+    implementation: ["packages/domain/src/project-finance.ts", "apps/api/src/application/use-cases/project-finance.use-cases.ts", "apps/api/src/infrastructure/database/postgresProjectFinanceStore.ts", "apps/api/database/project-finance-cost-plan-integrity.sql"], tests: ["apps/api/src/application/use-cases/project-finance.use-cases.test.ts", "apps/api/src/infrastructure/database/project-finance.migration.test.ts"],
+  },
+  {
+    id: "HOG-FIN-007", description: "Los derechos de cobro de presupuestos y órdenes de cambio solo nacen del flujo comercial aceptado; el alta manual queda limitada a fuentes operativas autorizadas.", origin: "business", owner: "administracion",
+    assumption: "Permitir referencias contractuales libres duplicaría o inventaría saldos ajenos al documento firmado.", validScale: "Un flujo comercial integrado con contabilidad interna; revisar si se importa una contabilidad externa con reconciliación documental.", validFrom: "2026-12-12", validUntil: null, nextReview: "2027-03-12",
+    metrics: [metric("manual_contract_receivable_denial_rate", "Altas manuales contractuales rechazadas", "audit_log"), metric("automated_receivable_coverage", "Documentos aceptados con derecho de cobro generado", "database")],
+    externalValidation: "gestor",
+    implementation: ["apps/api/src/application/use-cases/project-finance.use-cases.ts", "apps/api/src/application/use-cases/sales.use-cases.ts"], tests: ["apps/api/src/application/use-cases/project-finance.use-cases.test.ts", "apps/api/src/application/use-cases/sales.use-cases.test.ts"],
+  },
+  {
     id: "HOG-NTF-001", description: "Los cambios relevantes generan un aviso persistente y encolan un correo transaccional al rol afectado, salvo contenido reservado o acciones del propio usuario.", origin: "business", owner: "operaciones",
     assumption: "La campana y el correo son canales independientes derivados de un evento duradero; solo se avisa cuando existe una acción o información útil para el destinatario.", validScale: "Miles de usuarios y eventos con entrega por lotes; requiere preferencias y resúmenes antes de elevar sustancialmente la frecuencia.", validFrom: "2026-10-07", validUntil: null, nextReview: "2027-01-07",
     metrics: [metric("notification_channel_delivery_rate", "Entregas aceptadas por canal frente a encoladas", "database"), metric("notification_read_rate", "Avisos leídos frente a visibles", "database"), metric("notification_deduplication_rate", "Eventos duplicados descartados", "database")],
@@ -403,9 +416,29 @@ const RULE_DEFINITIONS = [
     implementation: ["apps/api/database/notification-outbox.sql", "apps/api/src/application/notifications/client-notifications.ts"], tests: ["apps/api/src/application/notifications/client-notifications.test.ts", "apps/api/src/application/use-cases/solicitud.use-cases.test.ts"],
   },
   {
+    id: "HOG-FIN-003", description: "El control económico interno calcula contrato, cobros, costes, pagos y saldos en céntimos enteros sin permitir editar los totales derivados.", origin: "business", owner: "administracion",
+    assumption: "Una entidad opera inicialmente en euros y cada importe confirmado puede reconstruirse desde documentos, movimientos y asignaciones explícitas.", validScale: "Una entidad y una moneda; revisar antes de incorporar sociedades, divisas o consolidación contable.", validFrom: "2026-12-11", validUntil: null, nextReview: "2027-03-11",
+    metrics: [metric("project_financial_balance_mismatch_rate", "Descuadres entre eventos y saldos derivados", "database"), metric("unsafe_money_rejection_rate", "Importes rechazados por precisión o rango")],
+    implementation: ["packages/domain/src/project-finance.ts", "apps/api/database/project-finance.sql", "apps/api/src/application/use-cases/project-finance.use-cases.ts", "apps/api/src/infrastructure/database/postgresProjectFinanceStore.ts", "apps/api/src/interfaces/http/projectFinanceController.ts", "apps/web/src/features/finance/components/FinanceDashboard.tsx", "apps/web/src/features/finance/components/FinanceForms.tsx"], tests: ["packages/domain/src/project-finance.test.ts", "apps/api/src/application/use-cases/project-finance.use-cases.test.ts", "apps/api/src/infrastructure/database/project-finance.migration.test.ts", "apps/api/src/interfaces/http/projectFinanceController.test.ts", "apps/web/src/features/finance/api/finance.api.test.ts", "apps/web/src/features/finance/finance-form.test.ts"],
+  },
+  {
+    id: "HOG-FIN-004", description: "Los documentos contabilizados y movimientos confirmados son inmutables salvo reversión, cada conciliación asigna importes explícitos sin reparto proporcional automático y el flujo ordinario admite cobros de clientes o pagos a no clientes.", origin: "legal_fiscal", owner: "administracion", status: "draft",
+    blockedReason: "Pendiente de validación por el gestor antes de considerar definitivo su tratamiento fiscal y contable.",
+    assumption: "Separar documento, movimiento de caja y conciliación evita confundir factura, cobro y pago; las devoluciones requieren documentos y un flujo específico antes de habilitar direcciones de caja excepcionales.", validScale: "Control económico interno por obra sin devoluciones; la emisión fiscal y los modelos tributarios permanecen fuera del alcance hasta validación profesional.", validFrom: "2026-12-11", validUntil: null, nextReview: "2027-03-11", externalValidation: "gestor",
+    metrics: [metric("financial_reversal_rate", "Movimientos y documentos revertidos", "database"), metric("cash_unallocated_amount", "Importe confirmado pendiente de conciliación", "database")],
+    implementation: ["packages/domain/src/project-finance.ts", "apps/api/database/project-finance.sql", "apps/api/src/application/use-cases/project-finance.use-cases.ts", "apps/api/src/infrastructure/database/postgresProjectFinanceStore.ts", "apps/api/src/interfaces/http/projectFinanceController.ts", "apps/web/src/features/finance/components/FinanceDashboard.tsx", "apps/web/src/features/finance/components/FinanceForms.tsx"], tests: ["packages/domain/src/project-finance.test.ts", "apps/api/src/application/use-cases/project-finance.use-cases.test.ts", "apps/api/src/infrastructure/database/project-finance.migration.test.ts", "apps/api/src/interfaces/http/projectFinanceController.test.ts", "apps/web/src/features/finance/api/finance.api.test.ts", "apps/web/src/features/finance/finance-form.test.ts"],
+  },
+  {
+    id: "HOG-FIN-005", description: "La previsión operativa separa versiones del presupuesto de costes, compromisos aprobados y costes contabilizados; el margen solo usa la línea base vigente y compara importes sin IVA.", origin: "legal_fiscal", owner: "administracion", status: "draft",
+    blockedReason: "Pendiente de validación por el gestor antes de considerar definitivo el cálculo de margen sin IVA.",
+    assumption: "Comparar bases sin IVA evita mezclar flujo tributario con margen operativo, pero la deducibilidad y clasificación fiscal definitivas deben validarse por el gestor.", validScale: "Control interno de una entidad en euros; no incluye costes de estructura, impuestos directos, financiación ni consolidación.", validFrom: "2026-12-12", validUntil: null, nextReview: "2027-03-12", reviewedAt: "2026-12-12", externalValidation: "gestor",
+    metrics: [metric("approved_cost_budget_coverage", "Obras activas con presupuesto de costes aprobado", "database"), metric("cost_commitment_variance", "Diferencia entre presupuesto, compromisos y coste contabilizado", "database")],
+    implementation: ["packages/domain/src/project-finance.ts", "apps/api/database/project-finance.sql", "apps/api/src/application/use-cases/project-finance.use-cases.ts", "apps/api/src/infrastructure/database/postgresProjectFinanceStore.ts", "apps/api/src/interfaces/http/projectFinanceController.ts", "apps/web/src/features/finance/components/FinanceDashboard.tsx"], tests: ["packages/domain/src/project-finance.test.ts", "apps/api/src/application/use-cases/project-finance.use-cases.test.ts", "apps/api/src/infrastructure/database/project-finance.migration.test.ts", "apps/api/src/interfaces/http/projectFinanceController.test.ts"],
+  },
+  {
     id: "HOG-BIL-001", description: "Facturas y cobros usarán estados explícitos y solo transiciones autorizadas cuando se active el módulo.", origin: "legal_fiscal", owner: "administracion", status: "draft",
-    blockedReason: "Existe el modelo de dominio, pero faltan validación del gestor, persistencia, casos de uso e interfaz antes de activarlo.",
-    assumption: "El modelo se define antes de implementar emision, cobro y conciliacion.", validScale: "Una entidad fiscal y pagos en euros; pendiente de validar por gestor antes de activar el modulo.", validFrom: "2026-09-26", validUntil: null, nextReview: "2026-12-20", externalValidation: "gestor",
+    blockedReason: "El control económico interno ya persiste obligaciones, movimientos y conciliaciones, pero la emisión de facturas fiscales sigue fuera de alcance hasta la validación del gestor.",
+    assumption: "La tesorería interna se mantiene separada de la emisión fiscal de facturas.", validScale: "Una entidad fiscal y pagos en euros; pendiente de validar por gestor antes de activar la facturación fiscal.", validFrom: "2026-09-26", validUntil: null, nextReview: "2027-03-12", externalValidation: "gestor",
     metrics: [metric("invoice_transition_denial_rate", "Transiciones de factura rechazadas"), metric("payment_reconciliation_exception_rate", "Excepciones de conciliacion")],
     implementation: ["packages/domain/src/billing.ts"], tests: ["packages/domain/src/billing.test.ts"],
   },

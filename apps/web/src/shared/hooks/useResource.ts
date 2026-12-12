@@ -29,26 +29,37 @@ export interface ResourceHandle<T> extends ResourceState<T> {
   setData: (updater: T | ((prev: T | null) => T)) => void;
 }
 
-export function useResource<T>(fetcher: () => Promise<T>, deps: unknown[] = []): ResourceHandle<T> {
+export function useResource<T>(fetcher: (signal: AbortSignal) => Promise<T>, deps: unknown[] = []): ResourceHandle<T> {
   const [state, setState] = useState<ResourceState<T>>({ data: null, loading: true, error: null });
   const requests = useRef(new RequestSequence());
+  const activeRequest = useRef<AbortController | null>(null);
 
   const load = useCallback(async () => {
+    activeRequest.current?.abort();
+    const controller = new AbortController();
+    activeRequest.current = controller;
     const request = requests.current.begin();
     setState(s => ({ ...s, loading: true, error: null }));
     try {
-      const data = await fetcher();
+      const data = await fetcher(controller.signal);
       if (requests.current.isCurrent(request)) setState({ data, loading: false, error: null });
     } catch (e) {
+      if (controller.signal.aborted) return;
       const message = (e as { message?: string }).message ?? "Error";
       if (requests.current.isCurrent(request)) setState(s => ({ ...s, loading: false, error: message }));
+    } finally {
+      if (activeRequest.current === controller) activeRequest.current = null;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 
   useEffect(() => {
-    load();
-    return () => { requests.current.invalidate(); };
+    void load();
+    return () => {
+      requests.current.invalidate();
+      activeRequest.current?.abort();
+      activeRequest.current = null;
+    };
   }, [load]);
 
   const setData = useCallback((updater: T | ((prev: T | null) => T)) => {

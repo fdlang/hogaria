@@ -174,11 +174,16 @@ export function ClientEstimates({
         <dl className="client-estimates__summary" aria-label="Resumen de tu cuenta">
           <div>
             <dt>Obras activas</dt>
-            <dd>{projects.filter(project => project.estado !== "finalizado").length}</dd>
+            <dd>{loading ? "…" : error ? "No disponible" : projects.filter(project => project.estado !== "finalizado").length}</dd>
           </div>
           <div>
             <dt>Próximo paso</dt>
-            <dd><a href={projects.length ? "#client-projects" : "#/cliente/budgets"}>{projects.length ? "Seguir la obra" : "Consultar presupuestos"}</a></dd>
+            <dd>{loading
+              ? "Cargando…"
+              : error
+                ? <Button small variant="ghost" onClick={() => void refresh()}>Reintentar</Button>
+                : <a href={projects.length ? "#client-projects" : "#/cliente/budgets"}>{projects.length ? "Seguir la obra" : "Consultar presupuestos"}</a>}
+            </dd>
           </div>
         </dl>
       </header>}

@@ -1,0 +1,52 @@
+import type { ProjectFinanceUseCases } from "../../application/use-cases/project-finance.use-cases.js";
+import type { HttpRequest, HttpResponse } from "./authController.js";
+import { toHttpError } from "./errorMiddleware.js";
+import { positiveId } from "./requestValidation.js";
+import { ValidationError } from "@reformapro/domain/errors";
+
+type Request = HttpRequest & { actorId: number; params: Record<string, string>; query: Record<string, string> };
+
+function body(request: Request): Record<string, unknown> {
+  if (!request.body || typeof request.body !== "object" || Array.isArray(request.body)) throw new ValidationError("Objeto JSON obligatorio");
+  return request.body as Record<string, unknown>;
+}
+function query(request: Request, parseUnallocated = false): Record<string, unknown> {
+  const value: Record<string, unknown> = { ...request.query };
+  if (parseUnallocated && request.query.unallocatedOnly !== undefined) {
+    if (!['true', 'false'].includes(request.query.unallocatedOnly)) throw new ValidationError("Indicador inválido", "unallocatedOnly");
+    value.unallocatedOnly = request.query.unallocatedOnly === 'true';
+  }
+  return value;
+}
+
+export function projectFinanceController(finance: ProjectFinanceUseCases) {
+  const command = (status: number, execute: (request: Request) => Promise<unknown>) => async (request: Request): Promise<HttpResponse> => {
+    try { return { status, headers: { "Cache-Control": "no-store" }, body: await execute(request) }; }
+    catch (error) { return toHttpError(error); }
+  };
+  return {
+    listParties: command(200, request => finance.listParties(request.actorId, query(request))),
+    createParty: command(201, request => finance.createParty(request.actorId, body(request))),
+    listCostPlanEntries: command(200, request => finance.listCostPlanEntries(request.actorId, query(request))),
+    createCostPlanEntry: command(201, request => finance.createCostPlanEntry(request.actorId, body(request))),
+    approveCostPlanVersion: command(200, request => finance.approveCostPlanVersion(request.actorId, request.params.id!, body(request).expectedRevision as number)),
+    cancelCostPlanVersion: command(200, request => { const value = body(request); return finance.cancelCostPlanVersion(request.actorId, request.params.id!, value.expectedRevision as number, value.reason); }),
+    approveCostPlanEntry: command(200, request => finance.approveCostPlanEntry(request.actorId, request.params.id!, body(request).expectedRevision as number)),
+    cancelCostPlanEntry: command(200, request => { const value = body(request); return finance.cancelCostPlanEntry(request.actorId, request.params.id!, value.expectedRevision as number, value.reason); }),
+    discardCostPlanEntry: command(204, request => finance.discardCostPlanEntry(request.actorId, request.params.id!, positiveId(request.query.expectedRevision, "expectedRevision"))),
+    listObligations: command(200, request => finance.listObligations(request.actorId, query(request))),
+    createObligation: command(201, request => finance.createObligation(request.actorId, body(request))),
+    postObligation: command(200, request => finance.postObligation(request.actorId, request.params.id!, body(request).expectedRevision as number)),
+    voidObligation: command(200, request => { const value = body(request); return finance.voidObligation(request.actorId, request.params.id!, value.expectedRevision as number, value.reason); }),
+    discardObligation: command(204, request => finance.discardObligation(request.actorId, request.params.id!, positiveId(request.query.expectedRevision, "expectedRevision"))),
+    createMovement: command(201, request => finance.createMovement(request.actorId, body(request))),
+    listMovements: command(200, request => finance.listMovements(request.actorId, query(request, true))),
+    listAllocations: command(200, request => finance.listAllocations(request.actorId, query(request))),
+    confirmMovement: command(200, request => finance.confirmMovement(request.actorId, request.params.id!, body(request).expectedRevision as number)),
+    reverseMovement: command(200, request => { const value = body(request); return finance.reverseMovement(request.actorId, request.params.id!, value.expectedRevision as number, value.reason); }),
+    discardMovement: command(204, request => finance.discardMovement(request.actorId, request.params.id!, positiveId(request.query.expectedRevision, "expectedRevision"))),
+    allocate: command(201, request => finance.allocate(request.actorId, body(request))),
+    reverseAllocation: command(201, request => finance.reverseAllocation(request.actorId, request.params.id!, body(request).reason)),
+    summary: command(200, request => finance.summary(request.actorId, positiveId(request.params.id, "projectId"))),
+  };
+}

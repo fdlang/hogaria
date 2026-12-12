@@ -4,6 +4,7 @@
  */
 
 import { ApiClient } from "@/shared/lib/api-client";
+import { ApiContractError, isRecord } from "@/shared/lib/contracts";
 
 export interface ProjectDTO {
   revision?: number;
@@ -22,22 +23,57 @@ export interface ProjectDTO {
 }
 export interface ProjectPage { items: ProjectDTO[]; total: number; page: number; limit: number; pages: number }
 
+const projectStates: ProjectDTO["estado"][] = ["planificacion", "en_curso", "pausado", "finalizado"];
+const finiteNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+const nullableString = (value: unknown) => value === undefined || value === null || typeof value === "string";
+
+const isFinancialSummary = (value: unknown) => value === undefined || value === null || (
+  isRecord(value) && finiteNumber(value.baseAmount) && finiteNumber(value.vatAmount) && finiteNumber(value.totalAmount) &&
+  Array.isArray(value.vatBreakdown) && value.vatBreakdown.every(line => isRecord(line) && finiteNumber(line.rate) &&
+    finiteNumber(line.baseAmount) && finiteNumber(line.vatAmount) && finiteNumber(line.totalAmount))
+);
+
+const isProject = (value: unknown): value is ProjectDTO => isRecord(value) &&
+  Number.isSafeInteger(value.id) && (value.revision === undefined || Number.isSafeInteger(value.revision)) &&
+  typeof value.nombre === "string" && typeof value.descripcion === "string" && typeof value.direccion === "string" &&
+  typeof value.tipo === "string" && projectStates.includes(value.estado as ProjectDTO["estado"]) &&
+  finiteNumber(value.progreso) && (value.presupuesto === undefined || finiteNumber(value.presupuesto)) &&
+  typeof value.fechaInicio === "string" && typeof value.fechaFinPrevista === "string" &&
+  Array.isArray(value.hitos) && value.hitos.every(hito => isRecord(hito) &&
+    (typeof hito.id === "string" || Number.isSafeInteger(hito.id)) && typeof hito.nombre === "string" &&
+    typeof hito.completado === "boolean" && typeof hito.fecha === "string") &&
+  (value.profesionalesAsignados === undefined || (Array.isArray(value.profesionalesAsignados) &&
+    value.profesionalesAsignados.every(item => isRecord(item) && Number.isSafeInteger(item.userId) && typeof item.profesion === "string"))) &&
+  isFinancialSummary(value.financialSummary) && nullableString(value.archivedAt) && nullableString(value.archiveReason);
+
+export const parseProject = (value: unknown): ProjectDTO => {
+  if (!isProject(value)) throw new ApiContractError("la obra");
+  return value;
+};
+
+export const parseProjectPage = (value: unknown): ProjectPage => {
+  if (!isRecord(value) || !Array.isArray(value.items) || value.items.some(item => !isProject(item)) ||
+    !Number.isSafeInteger(value.total) || !Number.isSafeInteger(value.page) || !Number.isSafeInteger(value.limit) ||
+    !Number.isSafeInteger(value.pages)) throw new ApiContractError("las obras paginadas");
+  return value as unknown as ProjectPage;
+};
+
 export class ProjectsApi {
   constructor(private readonly http: ApiClient) {}
-  async list(): Promise<ProjectDTO[]> {
-    const first = await this.page({ page: 1, limit: 100 });
+  async list(signal?: AbortSignal): Promise<ProjectDTO[]> {
+    const first = await this.page({ page: 1, limit: 100 }, signal);
     if (first.pages > 5) throw new Error("Hay demasiadas obras para este selector. Acota la búsqueda.");
-    const remaining = await Promise.all(Array.from({ length: Math.max(0, first.pages - 1) }, (_, index) => this.page({ page: index + 2, limit: 100 })));
+    const remaining = await Promise.all(Array.from({ length: Math.max(0, first.pages - 1) }, (_, index) => this.page({ page: index + 2, limit: 100 }, signal)));
     return [first, ...remaining].flatMap(result => result.items);
   }
-  page(query: { page: number; limit?: number; search?: string; status?: ProjectDTO["estado"] | "archivado" | "all" }): Promise<ProjectPage> { const params = new URLSearchParams({ page: String(query.page), limit: String(query.limit ?? 20) }); if (query.search) params.set("search", query.search); if (query.status) params.set("status", query.status); return this.http.get(`/projects?${params}`); }
-  get(id: number):                     Promise<ProjectDTO>     { return this.http.get(`/projects/${id}`); }
-  update(id: number, changes: Partial<ProjectDTO>): Promise<ProjectDTO> { return this.http.patch(`/projects/${id}`, changes); }
+  page(query: { page: number; limit?: number; search?: string; status?: ProjectDTO["estado"] | "archivado" | "all" }, signal?: AbortSignal): Promise<ProjectPage> { const params = new URLSearchParams({ page: String(query.page), limit: String(query.limit ?? 20) }); if (query.search) params.set("search", query.search); if (query.status) params.set("status", query.status); return this.http.get<unknown>(`/projects?${params}`, signal).then(parseProjectPage); }
+  get(id: number, signal?: AbortSignal): Promise<ProjectDTO> { return this.http.get<unknown>(`/projects/${id}`, signal).then(parseProject); }
+  update(id: number, changes: Partial<ProjectDTO>): Promise<ProjectDTO> { return this.http.patch<unknown>(`/projects/${id}`, changes).then(parseProject); }
   changes(id: number) { return this.http.get<import("@/features/sales/api/sales.api").ChangeOrderDTO[]>(`/projects/${id}/change-orders`); }
   createChange(id: number, borrador: import("@/features/sales/api/sales.api").EstimateDraftDTO) { return this.http.post(`/projects/${id}/change-orders`, { borrador }); }
   editChange(projectId: number, id: number, borrador: import("@/features/sales/api/sales.api").EstimateDraftDTO, revision: number) { return this.http.patch(`/projects/${projectId}/change-orders/${id}`, { borrador, revision }); }
   decideChange(projectId: number, id: number, estado: string, revision: number, password?: string) { return this.http.post(`/projects/${projectId}/change-orders/${id}/transition`, { estado, revision, password }); }
-  assign(projectId: number, userId: number): Promise<ProjectDTO> { return this.http.post(`/projects/${projectId}/professionals`, { userId }); }
-  unassign(projectId: number, userId: number):                    Promise<ProjectDTO> { return this.http.delete(`/projects/${projectId}/professionals/${userId}`); }
-  archive(projectId: number, reason: string, revision: number): Promise<ProjectDTO> { return this.http.post(`/projects/${projectId}/archive`, { reason, revision }); }
+  assign(projectId: number, userId: number): Promise<ProjectDTO> { return this.http.post<unknown>(`/projects/${projectId}/professionals`, { userId }).then(parseProject); }
+  unassign(projectId: number, userId: number): Promise<ProjectDTO> { return this.http.delete<unknown>(`/projects/${projectId}/professionals/${userId}`).then(parseProject); }
+  archive(projectId: number, reason: string, revision: number): Promise<ProjectDTO> { return this.http.post<unknown>(`/projects/${projectId}/archive`, { reason, revision }).then(parseProject); }
 }

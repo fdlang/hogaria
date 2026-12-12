@@ -13,6 +13,7 @@ import { IEventEmitter } from "@reformapro/domain/events";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@reformapro/domain/errors";
 import { PermissionPolicy, Profesion } from "@reformapro/domain/services";
 import type { UserRole } from "@reformapro/domain/entities";
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRef, PDFStream, type PDFObject } from "pdf-lib";
 import { ClientContext } from "./auth.use-cases.js";
 
 export interface ProjectFile {
@@ -134,7 +135,7 @@ export class UploadFileUseCase {
     }
 
     // Metadata alone is never accepted: persist exactly the bytes selected in the browser.
-    const bytes = validateUploadedFile(cmd.contenidoBase64, cmd.nombre, cmd.tipo, cmd.tamaño);
+    const bytes = await validateUploadedFile(cmd.contenidoBase64, cmd.nombre, cmd.tipo, cmd.tamaño);
     const storageKey = createStorageKey("projects", cmd.projectId, cmd.nombre.trim());
     await this.cleanupQueue.stage(storageKey);
     let stored: { key: string };
@@ -262,32 +263,71 @@ function startsWith(bytes: Uint8Array, signature: number[]) {
   return bytes.length >= signature.length && signature.every((byte, index) => bytes[index] === byte);
 }
 
-function containsAscii(bytes: Uint8Array, value: string) {
-  const pattern = new TextEncoder().encode(value);
-  outer: for (let i = 0; i <= bytes.length - pattern.length; i += 1) {
-    for (let j = 0; j < pattern.length; j += 1) if (bytes[i + j] !== pattern[j]) continue outer;
-    return true;
+const ACTIVE_PDF_NAMES = new Set([
+  "JavaScript", "JS", "OpenAction", "AA", "Launch", "EmbeddedFile", "EmbeddedFiles",
+  "RichMedia", "SubmitForm", "ImportData", "FileAttachment", "GoToE", "Rendition", "Movie", "Sound",
+]);
+
+async function assertPassivePdf(bytes: Uint8Array) {
+  let document: PDFDocument;
+  try {
+    document = await PDFDocument.load(bytes, {
+      ignoreEncryption: false,
+      throwOnInvalidObject: true,
+      updateMetadata: false,
+    });
+  } catch {
+    throw new ValidationError("El PDF está dañado, cifrado o no se puede inspeccionar", "contenidoBase64");
   }
-  return false;
+
+  const visited = new Set<PDFObject>();
+  const inspect = (object: PDFObject | undefined): void => {
+    if (!object || visited.has(object)) return;
+    visited.add(object);
+    if (object instanceof PDFRef) {
+      inspect(document.context.lookup(object));
+      return;
+    }
+    if (object instanceof PDFName) {
+      if (ACTIVE_PDF_NAMES.has(object.decodeText())) throw new ValidationError("El PDF contiene contenido activo no permitido", "contenidoBase64");
+      return;
+    }
+    if (object instanceof PDFStream) {
+      inspect(object.dict);
+      return;
+    }
+    if (object instanceof PDFDict) {
+      for (const [key, value] of object.entries()) {
+        inspect(key);
+        inspect(value);
+      }
+      return;
+    }
+    if (object instanceof PDFArray) {
+      for (let index = 0; index < object.size(); index += 1) inspect(object.get(index));
+    }
+  };
+  inspect(document.catalog);
+  for (const [, object] of document.context.enumerateIndirectObjects()) inspect(object);
 }
 
 /** MIME is client-controlled, so verify the bytes before storage. */
-function assertFileSignature(bytes: Uint8Array, mime: string) {
+async function assertFileSignature(bytes: Uint8Array, mime: string) {
   const valid = (() => {
     switch (mime) {
       case "image/jpeg": return startsWith(bytes, [0xff, 0xd8, 0xff]);
       case "image/png": return startsWith(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
       case "image/gif": return startsWith(bytes, [0x47, 0x49, 0x46, 0x38, 0x37, 0x61]) || startsWith(bytes, [0x47, 0x49, 0x46, 0x38, 0x39, 0x61]);
       case "image/webp": return startsWith(bytes, [0x52, 0x49, 0x46, 0x46]) && String.fromCharCode(...bytes.slice(8, 12)) === "WEBP";
-      case "application/pdf": return startsWith(bytes, [0x25, 0x50, 0x44, 0x46, 0x2d]) &&
-        !["/JavaScript", "/JS", "/OpenAction", "/Launch", "/EmbeddedFile", "/RichMedia"].some(marker => containsAscii(bytes, marker));
+      case "application/pdf": return startsWith(bytes, [0x25, 0x50, 0x44, 0x46, 0x2d]);
       default: return false;
     }
   })();
   if (!valid) throw new ValidationError("El contenido no coincide con el tipo de archivo declarado", "contenidoBase64");
+  if (mime === "application/pdf") await assertPassivePdf(bytes);
 }
 
-export function validateUploadedFile(contentBase64: string, filename: string, mime: string, declaredSize: number): Uint8Array {
+export async function validateUploadedFile(contentBase64: string, filename: string, mime: string, declaredSize: number): Promise<Uint8Array> {
   if (typeof filename !== "string" || !filename.trim() || filename.length > 255) throw new ValidationError("Nombre de archivo obligatorio");
   if (!Number.isSafeInteger(declaredSize) || declaredSize < 0 || declaredSize > MAX_FILE_BYTES) throw new ValidationError(`Archivo supera ${MAX_FILE_BYTES / 1024 / 1024} MB`);
   if (!ALLOWED_MIMES.has(mime)) throw new ValidationError(`Tipo de archivo no permitido: ${mime}`);
@@ -295,6 +335,6 @@ export function validateUploadedFile(contentBase64: string, filename: string, mi
   if (bytes.byteLength === 0) throw new ValidationError("El archivo está vacío");
   if (bytes.byteLength > MAX_FILE_BYTES) throw new ValidationError(`Archivo supera ${MAX_FILE_BYTES / 1024 / 1024} MB`);
   if (bytes.byteLength !== declaredSize) throw new ValidationError("El tamaño declarado no coincide con el archivo");
-  assertFileSignature(bytes, mime);
+  await assertFileSignature(bytes, mime);
   return bytes;
 }

@@ -1,0 +1,181 @@
+import { ApiClient } from "@/shared/lib/api-client";
+import { ApiContractError, isRecord } from "@/shared/lib/contracts";
+
+export type PartyKind = "client" | "supplier" | "professional" | "other";
+export type ObligationStatus = "draft" | "posted" | "voided";
+export type MovementStatus = "draft" | "confirmed" | "reversed";
+export type CostPlanKind = "budget" | "commitment";
+export type CostPlanStatus = "draft" | "approved" | "cancelled";
+export type CostPlanVersionStatus = "draft" | "approved" | "superseded" | "cancelled";
+
+export interface FinancialPartyDTO { id: string; kind: PartyKind; userId: number | null; name: string; archivedAt: string | null; revision: number; }
+export interface FinancialObligationDTO {
+  id: string; projectId: number; partyId: string; partyName: string; direction: "receivable" | "payable";
+  sourceType: string; sourceId: string; baseCents: number; taxCents: number; grossCents: number;
+  allocatedCents: number; status: ObligationStatus; revision: number; createdAt: string;
+}
+export interface CashMovementDTO {
+  id: string; partyId: string; partyName: string; direction: "inflow" | "outflow"; occurredOn: string;
+  amountCents: number; allocatedCents: number; method: string; reference: string | null;
+  status: MovementStatus; revision: number; createdAt: string;
+}
+export interface ProjectFinancialSummaryDTO {
+  contractedRevenueCents: number; receivableCents: number; customerCreditCents: number;
+  costBudgetCents: number | null; committedCostCents: number; incurredCostCents: number; payableCents: number;
+  supplierPrepaymentCents: number; projectedMarginCents: number | null; currentCashPositionCents: number;
+}
+export interface FinancePage<T> { items: T[]; total: number; page: number; limit: number; pages: number; }
+export interface NewFinancialPartyInput { kind: PartyKind; userId?: number; name: string; }
+export interface NewFinancialObligationInput { projectId: number; partyId: string; direction: "receivable" | "payable"; sourceType: string; sourceId: string; baseCents: number; taxCents: number; }
+export type CashMethod = "transfer" | "cash" | "card" | "direct_debit" | "other";
+export interface NewCashMovementInput { partyId: string; direction: "inflow" | "outflow"; occurredOn: string; amountCents: number; method: CashMethod; reference?: string; idempotencyKey: string; }
+export interface NewCashAllocationInput { movementId: string; obligationId: string; amountCents: number; idempotencyKey: string; }
+export interface CashAllocationDTO { id: string; cashMovementId: string; obligationId: string; amountCents: number; reversalOf: string | null; reason: string | null; createdAt: string; }
+export interface CashAllocationHistoryDTO extends CashAllocationDTO { projectId: number; obligationSourceId: string; reversed: boolean; reversalReason: string | null; }
+export interface FinancialMutationDTO { id: string; status: string; revision: number; }
+export interface CostPlanEntryDTO {
+  id: string; idempotencyKey: string; projectId: number; partyId: string | null; partyName: string | null;
+  planVersionId: string | null; planVersionNumber: number | null; planVersionStatus: CostPlanVersionStatus | null;
+  planVersionRevision: number | null; kind: CostPlanKind; category: string; description: string;
+  amountCents: number; currency: "EUR"; status: CostPlanStatus; approvedAt: string | null;
+  cancelledAt: string | null; cancellationReason: string | null; revision: number; createdAt: string; updatedAt: string;
+}
+export interface NewCostPlanEntryInput {
+  projectId: number; kind: CostPlanKind; partyId?: string; category: string; description: string;
+  amountCents: number; idempotencyKey: string;
+}
+
+type Query = Record<string, string | number | boolean | null | undefined>;
+const PARTY_KINDS = ["client", "supplier", "professional", "other"] as const;
+const OBLIGATION_STATUSES = ["draft", "posted", "voided"] as const;
+const MOVEMENT_STATUSES = ["draft", "confirmed", "reversed"] as const;
+const COST_PLAN_KINDS = ["budget", "commitment"] as const;
+const COST_PLAN_STATUSES = ["draft", "approved", "cancelled"] as const;
+const COST_PLAN_VERSION_STATUSES = ["draft", "approved", "superseded", "cancelled"] as const;
+
+function params(query: Query): string {
+  const result = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== null && value !== "") result.set(key, String(value));
+  return result.toString();
+}
+function integer(value: unknown): value is number { return typeof value === "number" && Number.isSafeInteger(value); }
+function nullableString(value: unknown): value is string | null { return value === null || typeof value === "string"; }
+function page<T>(value: unknown, item: (row: unknown) => row is T, resource: string): FinancePage<T> {
+  if (!isRecord(value) || !Array.isArray(value.items) || !value.items.every(item) || !integer(value.total) || !integer(value.page) || !integer(value.limit) || !integer(value.pages)) throw new ApiContractError(resource);
+  return value as unknown as FinancePage<T>;
+}
+function party(value: unknown): value is FinancialPartyDTO {
+  return isRecord(value) && typeof value.id === "string" && PARTY_KINDS.includes(value.kind as PartyKind) &&
+    (value.userId === null || integer(value.userId)) && typeof value.name === "string" && nullableString(value.archivedAt) && integer(value.revision);
+}
+function obligation(value: unknown): value is FinancialObligationDTO {
+  return isRecord(value) && typeof value.id === "string" && integer(value.projectId) && typeof value.partyId === "string" && typeof value.partyName === "string" &&
+    ["receivable", "payable"].includes(String(value.direction)) && typeof value.sourceType === "string" && typeof value.sourceId === "string" &&
+    integer(value.baseCents) && integer(value.taxCents) && integer(value.grossCents) && integer(value.allocatedCents) &&
+    OBLIGATION_STATUSES.includes(value.status as ObligationStatus) && integer(value.revision) && typeof value.createdAt === "string";
+}
+function movement(value: unknown): value is CashMovementDTO {
+  return isRecord(value) && typeof value.id === "string" && typeof value.partyId === "string" && typeof value.partyName === "string" &&
+    ["inflow", "outflow"].includes(String(value.direction)) && typeof value.occurredOn === "string" && integer(value.amountCents) && integer(value.allocatedCents) &&
+    typeof value.method === "string" && nullableString(value.reference) && MOVEMENT_STATUSES.includes(value.status as MovementStatus) && integer(value.revision) && typeof value.createdAt === "string";
+}
+function nullableInteger(value: unknown): value is number | null { return value === null || integer(value); }
+function costPlanEntry(value: unknown): value is CostPlanEntryDTO {
+  return isRecord(value) && typeof value.id === "string" && typeof value.idempotencyKey === "string" && integer(value.projectId) &&
+    nullableString(value.partyId) && nullableString(value.partyName) && nullableString(value.planVersionId) && nullableInteger(value.planVersionNumber) &&
+    (value.planVersionStatus === null || COST_PLAN_VERSION_STATUSES.includes(value.planVersionStatus as CostPlanVersionStatus)) &&
+    nullableInteger(value.planVersionRevision) && COST_PLAN_KINDS.includes(value.kind as CostPlanKind) && typeof value.category === "string" &&
+    typeof value.description === "string" && integer(value.amountCents) && value.currency === "EUR" &&
+    COST_PLAN_STATUSES.includes(value.status as CostPlanStatus) && nullableString(value.approvedAt) && nullableString(value.cancelledAt) &&
+    nullableString(value.cancellationReason) && integer(value.revision) && typeof value.createdAt === "string" && typeof value.updatedAt === "string";
+}
+function summary(value: unknown): ProjectFinancialSummaryDTO {
+  const fields = ["contractedRevenueCents", "receivableCents", "customerCreditCents", "committedCostCents", "incurredCostCents", "payableCents", "supplierPrepaymentCents", "currentCashPositionCents"];
+  if (!isRecord(value) || !fields.every(field => integer(value[field])) || (value.costBudgetCents !== null && !integer(value.costBudgetCents)) || (value.projectedMarginCents !== null && !integer(value.projectedMarginCents))) throw new ApiContractError("el resumen económico");
+  return value as unknown as ProjectFinancialSummaryDTO;
+}
+function mutation(value: unknown, resource: string): FinancialMutationDTO {
+  if (!isRecord(value) || typeof value.id !== "string" || typeof value.status !== "string" || !integer(value.revision)) throw new ApiContractError(resource);
+  return { id: value.id, status: value.status, revision: value.revision };
+}
+function allocation(value: unknown): CashAllocationDTO {
+  if (!isRecord(value) || typeof value.id !== "string" || typeof value.cashMovementId !== "string" || typeof value.obligationId !== "string" ||
+    !integer(value.amountCents) || !nullableString(value.reversalOf) || !nullableString(value.reason) || typeof value.createdAt !== "string") throw new ApiContractError("la conciliación financiera");
+  return value as unknown as CashAllocationDTO;
+}
+function allocationHistory(value: unknown): value is CashAllocationHistoryDTO {
+  try {
+    allocation(value);
+    return isRecord(value) && integer(value.projectId) && typeof value.obligationSourceId === "string" && typeof value.reversed === "boolean" && nullableString(value.reversalReason);
+  } catch { return false; }
+}
+
+export class FinanceApi {
+  constructor(private readonly http: ApiClient) {}
+  async parties(query: Query, signal?: AbortSignal): Promise<FinancePage<FinancialPartyDTO>> { return page(await this.http.get(`/finance/parties?${params(query)}`, signal), party, "las contrapartes"); }
+  async obligations(query: Query, signal?: AbortSignal): Promise<FinancePage<FinancialObligationDTO>> { return page(await this.http.get(`/finance/obligations?${params(query)}`, signal), obligation, "las obligaciones financieras"); }
+  async movements(query: Query, signal?: AbortSignal): Promise<FinancePage<CashMovementDTO>> { return page(await this.http.get(`/finance/movements?${params(query)}`, signal), movement, "los movimientos de caja"); }
+  async projectSummary(projectId: number, signal?: AbortSignal): Promise<ProjectFinancialSummaryDTO> { return summary(await this.http.get(`/finance/projects/${projectId}/summary`, signal)); }
+  async costPlanEntries(query: Query, signal?: AbortSignal): Promise<FinancePage<CostPlanEntryDTO>> {
+    return page(await this.http.get(`/finance/cost-plan-entries?${params(query)}`, signal), costPlanEntry, "el plan de costes");
+  }
+  async createCostPlanEntry(input: NewCostPlanEntryInput): Promise<CostPlanEntryDTO> {
+    const result = await this.http.post("/finance/cost-plan-entries", input);
+    const normalized = isRecord(result) ? { ...result, partyName: typeof result.partyName === "string" ? result.partyName : null } : result;
+    if (!costPlanEntry(normalized)) throw new ApiContractError("la previsión de costes creada");
+    return normalized;
+  }
+  async approveCostPlanVersion(id: string, expectedRevision: number): Promise<FinancialMutationDTO> {
+    return mutation(await this.http.post(`/finance/cost-plan-versions/${id}/approve`, { expectedRevision }), "la versión del presupuesto aprobada");
+  }
+  async cancelCostPlanVersion(id: string, expectedRevision: number, reason: string): Promise<FinancialMutationDTO> {
+    return mutation(await this.http.post(`/finance/cost-plan-versions/${id}/cancel`, { expectedRevision, reason }), "la versión del presupuesto cancelada");
+  }
+  async approveCostPlanEntry(id: string, expectedRevision: number): Promise<FinancialMutationDTO> {
+    return mutation(await this.http.post(`/finance/cost-plan-entries/${id}/approve`, { expectedRevision }), "el compromiso aprobado");
+  }
+  async cancelCostPlanEntry(id: string, expectedRevision: number, reason: string): Promise<FinancialMutationDTO> {
+    return mutation(await this.http.post(`/finance/cost-plan-entries/${id}/cancel`, { expectedRevision, reason }), "la previsión cancelada");
+  }
+  async discardCostPlanEntry(id: string, expectedRevision: number): Promise<void> {
+    return this.http.delete(`/finance/cost-plan-entries/${id}?expectedRevision=${expectedRevision}`);
+  }
+  async createParty(input: NewFinancialPartyInput): Promise<FinancialPartyDTO> {
+    const result = await this.http.post("/finance/parties", input);
+    if (!party(result)) throw new ApiContractError("la contraparte creada");
+    return result;
+  }
+  async createObligation(input: NewFinancialObligationInput): Promise<FinancialMutationDTO> {
+    return mutation(await this.http.post("/finance/obligations", input), "el documento financiero creado");
+  }
+  async postObligation(id: string, expectedRevision: number): Promise<FinancialMutationDTO> {
+    return mutation(await this.http.post(`/finance/obligations/${id}/post`, { expectedRevision }), "el documento contabilizado");
+  }
+  async discardObligation(id: string, expectedRevision: number): Promise<void> {
+    return this.http.delete(`/finance/obligations/${id}?expectedRevision=${expectedRevision}`);
+  }
+  async createMovement(input: NewCashMovementInput): Promise<FinancialMutationDTO> {
+    return mutation(await this.http.post("/finance/movements", input), "el movimiento de caja creado");
+  }
+  async confirmMovement(id: string, expectedRevision: number): Promise<FinancialMutationDTO> {
+    return mutation(await this.http.post(`/finance/movements/${id}/confirm`, { expectedRevision }), "el movimiento confirmado");
+  }
+  async discardMovement(id: string, expectedRevision: number): Promise<void> {
+    return this.http.delete(`/finance/movements/${id}?expectedRevision=${expectedRevision}`);
+  }
+  async allocate(input: NewCashAllocationInput): Promise<CashAllocationDTO> {
+    return allocation(await this.http.post("/finance/allocations", input));
+  }
+  async allocations(movementId: string, pageNumber = 1, signal?: AbortSignal): Promise<FinancePage<CashAllocationHistoryDTO>> {
+    return page(await this.http.get(`/finance/allocations?${params({ movementId, page: pageNumber, limit: 20 })}`, signal), allocationHistory, "el histórico de conciliaciones");
+  }
+  async reverseAllocation(id: string, reason: string): Promise<CashAllocationDTO> {
+    return allocation(await this.http.post(`/finance/allocations/${id}/reverse`, { reason }));
+  }
+  async voidObligation(id: string, expectedRevision: number, reason: string): Promise<FinancialMutationDTO> {
+    return mutation(await this.http.post(`/finance/obligations/${id}/void`, { expectedRevision, reason }), "el documento anulado");
+  }
+  async reverseMovement(id: string, expectedRevision: number, reason: string): Promise<FinancialMutationDTO> {
+    return mutation(await this.http.post(`/finance/movements/${id}/reverse`, { expectedRevision, reason }), "el movimiento revertido");
+  }
+}

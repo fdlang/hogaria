@@ -22,6 +22,10 @@ describe("versioned migration runner", () => {
       "blob-cleanup-outbox.sql",
       "work-entry-assignment-guard.sql",
       "account-access-outbox.sql",
+      "project-finance.sql",
+      "project-finance-cost-plan-integrity.sql",
+      "project-finance-allocation-key-hardening.sql",
+      "project-finance-receivable-ownership.sql",
     ]));
   });
 

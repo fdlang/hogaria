@@ -1,0 +1,143 @@
+import { describe, expect, it } from "vitest";
+import {
+  calculateCashAllocation,
+  calculateProjectFinancialSummary,
+  canTransitionCashMovement,
+  canDiscardCashMovement,
+  canTransitionFinancialDocument,
+  canDiscardFinancialDocument,
+  isFinancialObligationClassificationValid,
+  isCashDirectionValidForParty,
+  isCostPlanClassificationValid,
+  canDiscardCostPlanEntry,
+  canTransitionCostPlanEntry,
+} from "./project-finance.js";
+
+describe("project financial governance", () => {
+  it("keeps revenue sources with clients and cost sources with non-client parties", () => {
+    expect(isFinancialObligationClassificationValid("receivable", "estimate", "client")).toBe(true);
+    expect(isFinancialObligationClassificationValid("receivable", "supplier_invoice", "client")).toBe(false);
+    expect(isFinancialObligationClassificationValid("payable", "supplier_invoice", "supplier")).toBe(true);
+    expect(isFinancialObligationClassificationValid("payable", "work_entry", "professional")).toBe(true);
+    expect(isFinancialObligationClassificationValid("payable", "expense_receipt", "client")).toBe(false);
+    expect(isCashDirectionValidForParty("inflow", "client")).toBe(true);
+    expect(isCashDirectionValidForParty("outflow", "client")).toBe(false);
+    expect(isCashDirectionValidForParty("outflow", "supplier")).toBe(true);
+    expect(isCashDirectionValidForParty("inflow", "professional")).toBe(false);
+  });
+
+  it("keeps posted documents and confirmed movements immutable except for reversal", () => {
+    expect(canDiscardFinancialDocument("draft")).toBe(true);
+    expect(canDiscardFinancialDocument("posted")).toBe(false);
+    expect(canDiscardFinancialDocument("voided")).toBe(false);
+    expect(canTransitionFinancialDocument("draft", "posted")).toBe(true);
+    expect(canTransitionFinancialDocument("posted", "draft")).toBe(false);
+    expect(canTransitionFinancialDocument("posted", "voided")).toBe(true);
+    expect(canTransitionFinancialDocument("voided", "posted")).toBe(false);
+
+    expect(canTransitionCashMovement("draft", "confirmed")).toBe(true);
+    expect(canDiscardCashMovement("draft")).toBe(true);
+    expect(canDiscardCashMovement("confirmed")).toBe(false);
+    expect(canDiscardCashMovement("reversed")).toBe(false);
+    expect(canTransitionCashMovement("confirmed", "draft")).toBe(false);
+    expect(canTransitionCashMovement("confirmed", "reversed")).toBe(true);
+    expect(canTransitionCashMovement("reversed", "confirmed")).toBe(false);
+  });
+
+  it("separates project budgets from supplier commitments", () => {
+    expect(isCostPlanClassificationValid("budget", null)).toBe(true);
+    expect(isCostPlanClassificationValid("budget", "party-1")).toBe(false);
+    expect(isCostPlanClassificationValid("commitment", "party-1")).toBe(true);
+    expect(isCostPlanClassificationValid("commitment", null)).toBe(false);
+    expect(canDiscardCostPlanEntry("draft")).toBe(true);
+    expect(canTransitionCostPlanEntry("draft", "approved")).toBe(true);
+    expect(canTransitionCostPlanEntry("approved", "cancelled")).toBe(true);
+    expect(canTransitionCostPlanEntry("cancelled", "approved")).toBe(false);
+  });
+
+  it("requires explicit allocations and never distributes a payment proportionally", () => {
+    expect(calculateCashAllocation({
+      movementAmountCents: 10_000,
+      previouslyAllocatedCents: 1_000,
+      allocations: [
+        { documentId: "invoice-a", amountCents: 4_000, outstandingCents: 7_000 },
+        { documentId: "invoice-b", amountCents: 2_500, outstandingCents: 2_500 },
+      ],
+    })).toEqual({
+      newlyAllocatedCents: 6_500,
+      totalAllocatedCents: 7_500,
+      unallocatedCents: 2_500,
+    });
+  });
+
+  it("rejects duplicate, excessive and fractional-cent allocations", () => {
+    expect(() => calculateCashAllocation({
+      movementAmountCents: 10_000,
+      previouslyAllocatedCents: 0,
+      allocations: [
+        { documentId: "invoice-a", amountCents: 4_000, outstandingCents: 7_000 },
+        { documentId: "invoice-a", amountCents: 2_000, outstandingCents: 7_000 },
+      ],
+    })).toThrow(RangeError);
+
+    expect(() => calculateCashAllocation({
+      movementAmountCents: 5_000,
+      previouslyAllocatedCents: 0,
+      allocations: [{ documentId: "invoice-a", amountCents: 5_001, outstandingCents: 7_000 }],
+    })).toThrow(RangeError);
+
+    expect(() => calculateCashAllocation({
+      movementAmountCents: 5_000,
+      previouslyAllocatedCents: 0,
+      allocations: [{ documentId: "invoice-a", amountCents: 1.5, outstandingCents: 7_000 }],
+    })).toThrow(RangeError);
+  });
+
+  it("separates contractual, cost and cash balances without hiding advances", () => {
+    expect(calculateProjectFinancialSummary({
+      initialContractNetCents: 1_000_000,
+      approvedChangeOrdersNetCents: 100_000,
+      customerObligationsGrossCents: 1_331_000,
+      customerReceiptsCents: 1_200_000,
+      approvedCostBudgetNetCents: 700_000,
+      committedCostNetCents: 620_000,
+      incurredCostNetCents: 650_000,
+      supplierObligationsGrossCents: 786_500,
+      supplierPaymentsCents: 680_000,
+    })).toEqual({
+      contractedRevenueCents: 1_100_000,
+      receivableCents: 131_000,
+      customerCreditCents: 0,
+      costBudgetCents: 700_000,
+      committedCostCents: 620_000,
+      incurredCostCents: 650_000,
+      payableCents: 106_500,
+      supplierPrepaymentCents: 0,
+      projectedMarginCents: 400_000,
+      currentCashPositionCents: 520_000,
+    });
+  });
+
+  it("rejects negative, unsafe or non-integer monetary inputs", () => {
+    const valid = {
+      initialContractNetCents: 1,
+      approvedChangeOrdersNetCents: 0,
+      customerObligationsGrossCents: 1,
+      customerReceiptsCents: 0,
+      approvedCostBudgetNetCents: null,
+      committedCostNetCents: 0,
+      incurredCostNetCents: 0,
+      supplierObligationsGrossCents: 0,
+      supplierPaymentsCents: 0,
+    };
+    expect(calculateProjectFinancialSummary(valid).projectedMarginCents).toBeNull();
+    expect(() => calculateProjectFinancialSummary({ ...valid, incurredCostNetCents: -1 })).toThrow(RangeError);
+    expect(() => calculateProjectFinancialSummary({ ...valid, incurredCostNetCents: 1.2 })).toThrow(RangeError);
+    expect(() => calculateProjectFinancialSummary({ ...valid, incurredCostNetCents: Number.MAX_SAFE_INTEGER + 1 })).toThrow(RangeError);
+    expect(() => calculateProjectFinancialSummary({
+      ...valid,
+      initialContractNetCents: Number.MAX_SAFE_INTEGER,
+      approvedChangeOrdersNetCents: 1,
+    })).toThrow(RangeError);
+  });
+});

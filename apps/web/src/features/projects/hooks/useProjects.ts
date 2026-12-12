@@ -8,7 +8,7 @@ import { ProjectsApi, ProjectDTO } from "../api/projects.api";
 import { useResource, withOptimistic } from "@/shared/hooks/useResource";
 
 export function useProjects(api: ProjectsApi) {
-  const resource = useResource<ProjectDTO[]>(() => api.list(), [api]);
+  const resource = useResource<ProjectDTO[]>(signal => api.list(signal), [api]);
   useEffect(() => {
     const refresh = () => { void resource.refresh(); };
     const refreshWhenVisible = () => {
@@ -25,12 +25,12 @@ export function useProjects(api: ProjectsApi) {
 }
 
 export function useProjectPage(api: ProjectsApi, page: number, search: string, status: ProjectDTO["estado"] | "archivado" | "all") {
-  return useResource(() => api.page({ page, search, status }), [api, page, search, status]);
+  return useResource(signal => api.page({ page, search, status }, signal), [api, page, search, status]);
 }
 
 export function useProject(api: ProjectsApi, id: number | null) {
   return useResource<ProjectDTO | null>(
-    () => id == null ? Promise.resolve(null) : api.get(id),
+    signal => id == null ? Promise.resolve(null) : api.get(id, signal),
     [api, id],
   );
 }

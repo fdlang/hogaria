@@ -3,9 +3,14 @@ import { Email } from "@reformapro/domain/value-objects";
 import { InMemoryUserRepository } from "../../infrastructure/database/inMemoryRepositories.js";
 import { ProfessionalDocumentUseCases, type IProfessionalDocumentRepository, type ProfessionalDocument } from "./professional-document.use-cases.js";
 import type { IFileStorage } from "./file.use-cases.js";
+import { PDFDocument } from "pdf-lib";
 
 const hasher = { hash: async (value: string) => value, verify: async (value: string, hash: string) => value === hash };
-const pdf = btoa("%PDF-1.4\nhello");
+async function pdfPayload() {
+  const document = await PDFDocument.create();
+  document.addPage();
+  return Buffer.from(await document.save()).toString("base64");
+}
 
 class Documents implements IProfessionalDocumentRepository {
   items: ProfessionalDocument[] = [];
@@ -37,6 +42,7 @@ async function setup() {
 describe("professional documents", () => {
   it("allows an administrator to upload, list and download a private professional document", async () => {
     const { admin, professional, cases } = await setup();
+    const pdf = await pdfPayload();
     const document = await cases.upload({ actorId: admin.id, professionalId: professional.id, nombre: "certificado.pdf", tipo: "application/pdf", tamano: atob(pdf).length, contenidoBase64: pdf });
     expect((await cases.list(admin.id, professional.id)).map(item => item.nombre)).toEqual(["certificado.pdf"]);
     expect((await cases.download(admin.id, document.id)).bytes.byteLength).toBeGreaterThan(0);
@@ -44,6 +50,7 @@ describe("professional documents", () => {
 
   it("does not expose professional documents to clients or professionals", async () => {
     const { admin, professional, client, cases } = await setup();
+    const pdf = await pdfPayload();
     const document = await cases.upload({ actorId: admin.id, professionalId: professional.id, nombre: "certificado.pdf", tipo: "application/pdf", tamano: atob(pdf).length, contenidoBase64: pdf });
     await expect(cases.list(client.id, professional.id)).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(cases.download(professional.id, document.id)).rejects.toMatchObject({ code: "FORBIDDEN" });
@@ -56,6 +63,7 @@ describe("professional documents", () => {
     const worker = await users.save({ id: professional.id, email: Email.of("pro2@example.com"), nombre: "Pro", rol: "profesional", profesion: "reformista", activo: true, createdAt: new Date() });
     const deleteSpy = vi.spyOn(storage, "delete");
     const cases = new ProfessionalDocumentUseCases(users, documents, storage, cleanup);
+    const pdf = await pdfPayload();
     const saved = await cases.upload({ actorId: actor.id, professionalId: worker.id, nombre: "certificado.pdf", tipo: "application/pdf", tamano: atob(pdf).length, contenidoBase64: pdf });
     expect(saved.storageKey).toBeTruthy();
     expect(deleteSpy).not.toHaveBeenCalled();

@@ -7,11 +7,11 @@ import { UsersApi, UserDTO } from "../api/users.api";
 import { useResource, useMutation } from "@/shared/hooks/useResource";
 
 export function useUsers(api: UsersApi, role?: UserDTO["rol"], enabled = true) {
-  return useResource<UserDTO[]>(() => enabled ? api.list(role) : Promise.resolve([]), [api, role, enabled]);
+  return useResource<UserDTO[]>(signal => enabled ? api.list(role, signal) : Promise.resolve([]), [api, role, enabled]);
 }
 
 export function useUserPage(api: UsersApi, page: number, search: string, role: UserDTO["rol"] | "all", status: string) {
-  return useResource(() => api.page({ page, search, role, status }), [api, page, search, role, status]);
+  return useResource(signal => api.page({ page, search, role, status }, signal), [api, page, search, role, status]);
 }
 
 export function useUserMutations(api: UsersApi) {

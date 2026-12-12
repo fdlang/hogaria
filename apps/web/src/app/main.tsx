@@ -23,6 +23,7 @@ import { NotificationsProvider } from "@/shared/ui/notifications";
 import { ConfirmProvider } from "@/shared/ui/confirm";
 import { ErrorBoundary } from "@/shared/ui/error-boundary";
 import { UserNotificationsApi } from "@/features/notifications/api/notifications.api";
+import { FinanceApi } from "@/features/finance/api/finance.api";
 import { MaintenancePage } from "@/features/maintenance/MaintenancePage";
 import { isMaintenanceModeEnabled } from "@/features/maintenance/maintenance-config";
 
@@ -71,6 +72,7 @@ function renderApplication() {
     adminSolicitudes: new AdminSolicitudesApi(api),
     sales:            salesApi,
     notifications:    new UserNotificationsApi(api),
+    finance:          new FinanceApi(api),
   };
 
   let cachedUserId: number | null = null;

@@ -31,6 +31,13 @@ describe("production preflight", () => {
     expect(result.errors.join(" ")).not.toContain("shared");
   });
 
+  it("rejects development administrator seeds in production", () => {
+    const result = inspectProductionEnvironment({ ...validEnvironment, SEED_ADMIN_EMAIL: "seed@hogaria.test", SEED_ADMIN_PASSWORD: "not-printed" });
+    expect(result.errors.some(error => error.includes("SEED_ADMIN_EMAIL"))).toBe(true);
+    expect(result.errors.join(" ")).not.toContain("seed@hogaria.test");
+    expect(result.errors.join(" ")).not.toContain("not-printed");
+  });
+
   it("blocks unverifiable historical signatures", () => {
     const result = assessSignatureInventory({ v1: 1, v2: 2, v3: 3, unknown: 1, v3KeyIds: ["retired"] }, validEnvironment);
     expect(result.errors).toEqual(expect.arrayContaining([expect.stringContaining("v1"), expect.stringContaining("v2"), expect.stringContaining("desconocido"), expect.stringContaining("retired")]));

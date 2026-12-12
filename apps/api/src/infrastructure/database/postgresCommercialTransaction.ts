@@ -9,6 +9,7 @@ import {
   PostgresProjectRepository,
   PostgresUserRepository,
 } from "./postgresRepositories.js";
+import { PgProjectFinanceRepository } from "./postgresProjectFinanceStore.js";
 
 import type { PasswordHasher } from "./inMemoryRepositories.js";
 
@@ -43,6 +44,7 @@ export class PostgresCommercialTransaction implements ICommercialTransaction {
         estimates: new PostgresEstimateRepository(client),
         opportunities: new PostgresOpportunityRepository(client),
         projects: new PostgresProjectRepository(client),
+        finance: new PgProjectFinanceRepository(client),
       });
       await client.query("COMMIT");
       return result;

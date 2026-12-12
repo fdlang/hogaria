@@ -11,6 +11,7 @@ import { EstimateUseCases } from "./sales.use-cases.js";
 import { InMemoryEstimateRepository } from "../../infrastructure/database/inMemoryRepositories.js";
 import { projectController, toProjectDTO } from "../../interfaces/http/projectController.js";
 import { toFileDTO } from "../../interfaces/http/otherControllers.js";
+import { PDFDocument, PDFName, PDFString } from "pdf-lib";
 
 const hasher = { hash: async (s: string) => `hash:${s}`, verify: async () => true };
 const ctx = { ip: "test", userAgent: "test" };
@@ -205,8 +206,13 @@ describe("Security and integrity regressions", () => {
     const storage = { put: vi.fn(), delete: vi.fn() };
     const cleanup = { stage: vi.fn(), find: vi.fn(), remove: vi.fn(), fail: vi.fn() };
     const service = new UploadFileUseCase(users, projects, { save: vi.fn() } as never, storage as never, events, cleanup as never);
-    const payload = btoa("%PDF-1.7\n1 0 obj <</OpenAction 2 0 R /JavaScript (alert)>>");
-    await expect(service.execute({ actorId: admin.id, projectId: project.id, nombre: "activo.pdf", tipo: "application/pdf", tamaño: payload.length, sensitive: false, classification: "publico", contenidoBase64: payload, ctx })).rejects.toThrow("no coincide");
+    const document = await PDFDocument.create();
+    document.addPage();
+    const action = document.context.obj({ S: "JavaScript", JS: PDFString.of("app.alert(1)") });
+    document.catalog.set(PDFName.of("OpenAction"), document.context.register(action));
+    const bytes = await document.save({ useObjectStreams: true });
+    const payload = Buffer.from(bytes).toString("base64");
+    await expect(service.execute({ actorId: admin.id, projectId: project.id, nombre: "activo.pdf", tipo: "application/pdf", tamaño: bytes.byteLength, sensitive: false, classification: "publico", contenidoBase64: payload, ctx })).rejects.toThrow("contenido activo");
     expect(storage.put).not.toHaveBeenCalled();
   });
   it("registra la limpieza antes de una carga Blob con resultado ambiguo", async () => {
@@ -221,8 +227,10 @@ describe("Security and integrity regressions", () => {
       find: vi.fn(), remove: vi.fn(), fail: vi.fn(async () => { calls.push("fail"); }),
     };
     const service = new UploadFileUseCase(users, projects, { save: vi.fn() } as never, storage as never, events, cleanup as never);
-    const raw = "%PDF-1.4\nsafe";
-    await expect(service.execute({ actorId: admin.id, projectId: project.id, nombre: "safe.pdf", tipo: "application/pdf", tamaño: raw.length, sensitive: false, classification: "publico", contenidoBase64: btoa(raw), ctx })).rejects.toThrow("resultado desconocido");
+    const document = await PDFDocument.create();
+    document.addPage();
+    const bytes = await document.save({ useObjectStreams: true });
+    await expect(service.execute({ actorId: admin.id, projectId: project.id, nombre: "safe.pdf", tipo: "application/pdf", tamaño: bytes.byteLength, sensitive: false, classification: "publico", contenidoBase64: Buffer.from(bytes).toString("base64"), ctx })).rejects.toThrow("resultado desconocido");
     expect(calls).toEqual(["stage", "put", "fail"]);
     expect(pending.size).toBe(1);
   });

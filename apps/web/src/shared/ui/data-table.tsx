@@ -76,14 +76,20 @@ export function DataTable<T>({ data, columns, rowKey, onRowClick, rowLabel, load
                 {c.sortBy ? <button type="button" onClick={() => toggleSort(c.key)} style={{ border: 0, padding: 0, background: "transparent", color: "inherit", font: "inherit", letterSpacing: "inherit", textTransform: "inherit", cursor: "pointer" }}>{c.header}{sort?.key === c.key && (sort.dir === "asc" ? " ↑" : " ↓")}</button> : c.header}
               </th>
             ))}
-            {actions && <th scope="col" style={{ padding: "12px 14px", width: 1 }} />}
+            {actions && <th scope="col" aria-label="Acciones" style={{ padding: "12px 14px", width: 1 }} />}
           </tr>
         </thead>
         <tbody>
           {sorted.map(row => (
             <tr key={rowKey(row)}
               onClick={onRowClick ? () => onRowClick(row) : undefined}
-              onKeyDown={onRowClick ? event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onRowClick(row); } } : undefined}
+              onKeyDown={onRowClick ? event => {
+                if (event.target !== event.currentTarget) return;
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  onRowClick(row);
+                }
+              } : undefined}
               tabIndex={onRowClick ? 0 : undefined}
               aria-label={onRowClick ? (rowLabel?.(row) ?? `Abrir detalle ${rowKey(row)}`) : undefined}
               style={{ borderBottom: "1px solid #decdb8", cursor: onRowClick ? "pointer" : "default" }}

@@ -15,6 +15,7 @@ import http from "node:http";
 import { requestAudit } from "./infrastructure/audit/request-audit.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { URL } from "node:url";
+import { trustedClientIp } from "./interfaces/http/trusted-client-ip.js";
 import { buildApp } from "./bootstrap.js";
 import { authController, requireAuth, HttpRequest, HttpResponse } from "./interfaces/http/authController.js";
 import { userController }    from "./interfaces/http/userController.js";
@@ -30,6 +31,7 @@ import { notificationRetryController } from "./interfaces/http/notificationRetry
 import { userNotificationController } from "./interfaces/http/userNotificationController.js";
 import { authenticateBeforeBody } from "./interfaces/http/requestPipeline.js";
 import { isApiMaintenanceModeEnabled, maintenanceResponse } from "./interfaces/http/maintenance.js";
+import { projectFinanceController } from "./interfaces/http/projectFinanceController.js";
 
 const PORT = Number(process.env.PORT ?? 3001);
 const isProduction = process.env.NODE_ENV === "production" || process.env.VERCEL === "1";
@@ -94,6 +96,7 @@ function getRuntime(): Promise<Runtime> {
     const work = workController(app.useCases.work);
     const documents = estimateDocumentController(app.useCases.estimateDocuments);
     const userNotifications = userNotificationController(app.useCases.userNotifications);
+    const projectFinance = projectFinanceController(app.useCases.projectFinance);
 
     return {
       authMiddleware: requireAuth(app.tokens, app.users),
@@ -161,6 +164,31 @@ function getRuntime(): Promise<Runtime> {
   route("POST",  "/estimates/:id/accept",req => sales.acceptEstimate(req as never),    { protected: true }),
   route("GET",   "/projects/:projectId/change-orders", req => sales.listChanges(req as never), { protected: true }),
   route("POST",  "/projects/:projectId/change-orders", req => sales.createChange(req as never), { protected: true }),
+
+  // Internal financial control. Use cases enforce active administrator access.
+  route("GET", "/finance/parties", req => projectFinance.listParties(req as never), { protected: true }),
+  route("POST", "/finance/parties", req => projectFinance.createParty(req as never), { protected: true }),
+  route("GET", "/finance/cost-plan-entries", req => projectFinance.listCostPlanEntries(req as never), { protected: true }),
+  route("POST", "/finance/cost-plan-entries", req => projectFinance.createCostPlanEntry(req as never), { protected: true }),
+  route("POST", "/finance/cost-plan-versions/:id/approve", req => projectFinance.approveCostPlanVersion(req as never), { protected: true }),
+  route("POST", "/finance/cost-plan-versions/:id/cancel", req => projectFinance.cancelCostPlanVersion(req as never), { protected: true }),
+  route("POST", "/finance/cost-plan-entries/:id/approve", req => projectFinance.approveCostPlanEntry(req as never), { protected: true }),
+  route("POST", "/finance/cost-plan-entries/:id/cancel", req => projectFinance.cancelCostPlanEntry(req as never), { protected: true }),
+  route("DELETE", "/finance/cost-plan-entries/:id", req => projectFinance.discardCostPlanEntry(req as never), { protected: true }),
+  route("GET", "/finance/obligations", req => projectFinance.listObligations(req as never), { protected: true }),
+  route("POST", "/finance/obligations", req => projectFinance.createObligation(req as never), { protected: true }),
+  route("POST", "/finance/obligations/:id/post", req => projectFinance.postObligation(req as never), { protected: true }),
+  route("POST", "/finance/obligations/:id/void", req => projectFinance.voidObligation(req as never), { protected: true }),
+  route("DELETE", "/finance/obligations/:id", req => projectFinance.discardObligation(req as never), { protected: true }),
+  route("POST", "/finance/movements", req => projectFinance.createMovement(req as never), { protected: true }),
+  route("GET", "/finance/movements", req => projectFinance.listMovements(req as never), { protected: true }),
+  route("POST", "/finance/movements/:id/confirm", req => projectFinance.confirmMovement(req as never), { protected: true }),
+  route("POST", "/finance/movements/:id/reverse", req => projectFinance.reverseMovement(req as never), { protected: true }),
+  route("DELETE", "/finance/movements/:id", req => projectFinance.discardMovement(req as never), { protected: true }),
+  route("GET", "/finance/allocations", req => projectFinance.listAllocations(req as never), { protected: true }),
+  route("POST", "/finance/allocations", req => projectFinance.allocate(req as never), { protected: true }),
+  route("POST", "/finance/allocations/:id/reverse", req => projectFinance.reverseAllocation(req as never), { protected: true }),
+  route("GET", "/finance/projects/:id/summary", req => projectFinance.summary(req as never), { protected: true }),
 
   // Users
   route("GET",    "/users",        req => users.list(req   as never), { protected: true }),
@@ -320,9 +348,4 @@ function parseJsonBody(req: IncomingMessage): Promise<unknown> {
   });
 }
 
-function getClientIP(req: IncomingMessage): string {
-  // Behind a reverse proxy use X-Forwarded-For; otherwise use the socket
-  const forwarded = req.headers["x-forwarded-for"];
-  if (typeof forwarded === "string") return forwarded.split(",")[0]!.trim();
-  return req.socket.remoteAddress ?? "unknown";
-}
+const getClientIP = (req: IncomingMessage): string => trustedClientIp(req);

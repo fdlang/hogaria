@@ -292,13 +292,20 @@ export class PostgresChangeOrderRepository implements IChangeOrderRepository {
           fiscalSnapshots: [...(current.fiscalSnapshots ?? []), fiscalSnapshot],
         };
         await client.query("UPDATE projects SET payload=$2 WHERE id=$1", [projectId, projectPayload(updated)]);
+        await this.onApproved?.(client, { order, project: updated, fiscalSnapshot, actorId });
       }
       await client.query("COMMIT");
       return this.map(result.rows[0]);
     } catch (error) { await client.query("ROLLBACK"); throw error; }
     finally { client.release(); }
   }
-  constructor(private readonly pool: pg.Pool) {}
+  constructor(
+    private readonly pool: pg.Pool,
+    private readonly onApproved?: (
+      client: pg.PoolClient,
+      input: { order: ChangeOrder; project: Project; fiscalSnapshot: import("@reformapro/domain").FiscalSnapshot; actorId: number },
+    ) => Promise<void>,
+  ) {}
   private map(r: Row): ChangeOrder { return { id: Number(r.id), revision: Number(r.revision ?? 0), projectId: Number(r.project_id), numero: r.numero, estado: r.estado, payload: r.payload as EstimateDraft, aprobadoAt: r.aprobado_at ? date(r.aprobado_at) : null, createdAt: date(r.created_at) }; }
   async findByProject(projectId: number) { return (await this.pool.query("SELECT * FROM change_orders WHERE project_id=$1 ORDER BY id DESC", [projectId])).rows.map(row => this.map(row)); }
   async save(c: Omit<ChangeOrder, "id" | "createdAt">) { const r = await this.pool.query("INSERT INTO change_orders(project_id,numero,estado,payload,aprobado_at,revision) VALUES($1,$2,$3,$4,$5,$6) RETURNING *", [c.projectId,c.numero,c.estado,c.payload,c.aprobadoAt,c.revision]); return this.map(r.rows[0]); }

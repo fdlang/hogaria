@@ -29,6 +29,8 @@ import type { ClientContext } from "./auth.use-cases.js";
 import type { ISolicitudRepository, ICooldownGate } from "./solicitud.use-cases.js";
 import { ABUSE_LIMITS, canAdministrativelyCancelEstimate, canPermanentlyDeleteEstimate, canTransitionOpportunity, createEstimateReference, duplicateEstimateDraft, isOpenOpportunity } from "@reformapro/domain";
 import type { ISignatureCrypto } from "../../infrastructure/crypto/crypto.service.js";
+import type { ProjectFinanceRepository } from "./project-finance.ports.js";
+import { postClientReceivable } from "./project-finance.use-cases.js";
 import { calculateEstimateTotals, createFiscalSnapshot, isValidSpanishPhone } from "@reformapro/domain";
 
 type OpportunityInput = Pick<
@@ -82,6 +84,7 @@ export interface CommercialRepositories {
   opportunities: IOpportunityRepository;
   estimates: IEstimateRepository;
   projects: IProjectRepository;
+  finance?: ProjectFinanceRepository;
 }
 export interface ICommercialTransaction {
   execute<T>(
@@ -289,6 +292,7 @@ export class EstimateUseCases {
     private readonly crypto: ISignatureCrypto,
     transaction?: ICommercialTransaction,
     private readonly gate?: ICooldownGate,
+    finance?: ProjectFinanceRepository,
   ) {
     this.transaction =
       transaction ??
@@ -297,6 +301,7 @@ export class EstimateUseCases {
         opportunities,
         estimates,
         projects,
+        ...(finance ? { finance } : {}),
       });
   }
   private async mutate<T>(
@@ -320,6 +325,7 @@ export class EstimateUseCases {
         this.crypto,
         new PassthroughCommercialTransaction(repositories),
         this.gate,
+        repositories.finance,
       );
       service.locked = true;
       return operation(service);
@@ -766,8 +772,9 @@ export class EstimateUseCases {
       return this.mutate(id, (service) => service.accept(actorId, id, ctx));
     const actor = await this.users.findById(actorId);
     assertAdmin(actor);
+    const acceptedAt = new Date();
     const saved = await this.transaction.execute(
-      async ({ estimates, opportunities, projects }) => {
+      async ({ users, estimates, opportunities, projects, finance }) => {
         const estimate = await estimates.findById(id);
         if (!estimate) throw new NotFoundError("Presupuesto");
         if (estimate.estado !== "firmado")
@@ -810,6 +817,17 @@ export class EstimateUseCases {
           createdAt: new Date(),
         };
         const created = await projects.save(project);
+        if (finance) {
+          const customer = await users.findById(estimate.clienteId);
+          if (!customer || customer.rol !== "cliente") throw new ConflictError("El cliente del presupuesto ya no está disponible");
+          await postClientReceivable(finance, {
+            projectId: created.id, clientId: estimate.clienteId, clientName: customer.nombre,
+            sourceType: "estimate", sourceId: `${estimate.id}:${current.version}`,
+            baseCents: Math.round(fiscalSnapshot.baseAmount * 100), taxCents: Math.round(fiscalSnapshot.vatAmount * 100),
+            grossCents: Math.round(fiscalSnapshot.totalAmount * 100), actorId: actor.id,
+            occurredAt: acceptedAt.toISOString(),
+          });
+        }
         await estimates.update(id, { estado: "aceptado" });
         if (opportunity.estado !== "en_estudio")
           await opportunities.update(opportunity.id, { estado: "en_estudio" });
@@ -925,6 +943,7 @@ export class ChangeOrderUseCases {
     private readonly changes: IChangeOrderRepository,
     private readonly gate?: ICooldownGate,
     private readonly events?: IEventEmitter,
+    private readonly finance?: import("./project-finance.ports.js").ProjectFinanceStore,
   ) {}
   async edit(actorId: number, projectId: number, id: number, payload: EstimateDraft, expectedRevision: number) {
     assertAdmin(await this.users.findById(actorId));
@@ -959,7 +978,17 @@ export class ChangeOrderUseCases {
     if (actor.rol !== "cliente" || project.clienteId !== actor.id) throw new ForbiddenError();
     if (this.gate && !(await this.gate.check(`change-decision:${actorId}`, ABUSE_LIMITS.changeDecision.limit, ABUSE_LIMITS.changeDecision.windowMs))) throw new ForbiddenError("Espera un minuto antes de volver a intentarlo");
     if (typeof password !== "string" || password.length > 72 || !(await this.users.verifyPassword(actor.email.value, password))) throw new ForbiddenError("Confirma tu contraseña para registrar la decisión");
-    await this.changes.transition(id, projectId, "enviado", next as "aprobado" | "rechazado", actor.id, expectedRevision);
+    const decided = await this.changes.transition(id, projectId, "enviado", next as "aprobado" | "rechazado", actor.id, expectedRevision);
+    if (next === "aprobado" && this.finance) {
+      const fiscalSnapshot = createFiscalSnapshot(decided.payload.partidas, { type: "change_order", id: decided.id }, decided.aprobadoAt!);
+      await this.finance.transaction(repository => postClientReceivable(repository, {
+        projectId, clientId: actor.id, clientName: actor.nombre,
+        sourceType: "change_order", sourceId: String(decided.id),
+        baseCents: Math.round(fiscalSnapshot.baseAmount * 100), taxCents: Math.round(fiscalSnapshot.vatAmount * 100),
+        grossCents: Math.round(fiscalSnapshot.totalAmount * 100), actorId: actor.id,
+        occurredAt: decided.aprobadoAt!.toISOString(),
+      }));
+    }
     return (await this.list(actorId, projectId)).find(item => item.id === id)!;
   }
   async list(

@@ -8,6 +8,7 @@ import { AssignProjectProfessionalUseCase, ListProjectsUseCase } from "./project
 import { PermissionPolicy } from "@reformapro/domain/services";
 import { Money, Percentage } from "@reformapro/domain/value-objects";
 import { aggregateFiscalSnapshots, createFiscalSnapshot } from "@reformapro/domain";
+import { MemoryProjectFinanceStore } from "../../infrastructure/database/postgresProjectFinanceStore.js";
 
 const hasher = { hash: async () => "hash", verify: async (_plain: string, hash: string) => hash === "hash" };
 const cryptoPort = { hashDocument: async () => ({ value: "sha256:test" }), generateSignatureToken: async () => "token", verifySignatureToken: async () => true };
@@ -23,13 +24,14 @@ async function setup() {
   const opportunities = new InMemoryOpportunityRepository();
   const estimates = new InMemoryEstimateRepository();
   const projects = new InMemoryProjectRepository();
-  const estimateUseCases = new EstimateUseCases(users, opportunities, estimates, projects, new InMemoryEventEmitter(), cryptoPort);
+  const finance = new MemoryProjectFinanceStore();
+  const estimateUseCases = new EstimateUseCases(users, opportunities, estimates, projects, new InMemoryEventEmitter(), cryptoPort, undefined, undefined, finance);
   const opportunityA = await opportunities.save({ clienteId: clientA.id, nombre: "A", email: null, telefono: null, direccion: "Calle A", tipo: "Reforma", descripcion: "", estado: "en_estudio", fechaVisita: null, notasInternas: "" });
   const opportunityB = await opportunities.save({ clienteId: clientB.id, nombre: "B", email: null, telefono: null, direccion: "Calle B", tipo: "Reforma", descripcion: "", estado: "en_estudio", fechaVisita: null, notasInternas: "" });
   const estimateA = await estimates.save({ oportunidadId: opportunityA.id, clienteId: clientA.id, numero: "HOG-A", titulo: draft.titulo, estado: "enviado", versionActual: 1, borrador: draft });
   const estimateB = await estimates.save({ oportunidadId: opportunityB.id, clienteId: clientB.id, numero: "HOG-B", titulo: draft.titulo, estado: "enviado", versionActual: 1, borrador: draft });
   for (const estimate of [estimateA, estimateB]) await estimates.saveVersion({ estimateId: estimate.id, version: 1, snapshot: { ...draft, notasInternas: "", partidas: draft.partidas.map(({ costeUnitario: _, notaInterna: __, ...line }) => ({ ...line, costeUnitario: null })) }, enviadoAt: new Date(), firmadoAt: null, firma: null });
-  return { users, clientA, clientB, opportunityA, opportunityB, estimateA, estimateB, estimates, estimateUseCases, opportunities, projects };
+  return { users, clientA, clientB, opportunityA, opportunityB, estimateA, estimateB, estimates, estimateUseCases, opportunities, projects, finance };
 }
 
 describe("EstimateUseCases — client privacy and authorization", () => {
@@ -118,7 +120,8 @@ describe("EstimateUseCases — client privacy and authorization", () => {
     const initialSnapshot = createFiscalSnapshot([{ cantidad: 1, precioVentaUnitario: 100, descuento: 0, iva: 21 }], { type: "estimate", id: 1, version: 1 }, new Date("2026-09-20T09:00:00.000Z"));
     const project = await projects.save({id:0,estimateId:1,clienteId:clientA.id,nombre:"Obra",descripcion:"",direccion:"Madrid",tipo:"Reforma",estado:"planificacion",progreso:Percentage.zero(),presupuesto:Money.of(100),fiscalSnapshots:[initialSnapshot],fechaInicio:new Date(),fechaFinPrevista:new Date(),profesionalesAsignados:[],hitos:[],createdAt:new Date()});
     const repository = new InMemoryChangeOrderRepository(projects);
-    const service = new ChangeOrderUseCases(users,projects,repository);
+    const finance = new MemoryProjectFinanceStore();
+    const service = new ChangeOrderUseCases(users,projects,repository,undefined,undefined,finance);
     const change = await service.create(admin.id,project.id,draft);
     const sent = await service.transition(admin.id,project.id,change.id,"enviado",undefined,change.revision);
     await expect(service.edit(admin.id,project.id,change.id,draft,change.revision)).rejects.toThrow();
@@ -131,6 +134,10 @@ describe("EstimateUseCases — client privacy and authorization", () => {
     expect(updatedProject?.presupuesto.amount).toBe(300);
     expect(updatedProject?.fiscalSnapshots).toHaveLength(2);
     expect(aggregateFiscalSnapshots(updatedProject?.fiscalSnapshots ?? [])).toMatchObject({ baseAmount: 300, vatAmount: 63, totalAmount: 363 });
+    await expect(finance.listObligations({ page: 1, limit: 10, search: "", projectId: project.id, direction: "receivable", status: "posted" })).resolves.toMatchObject({
+      total: 1,
+      items: [{ sourceType: "change_order", sourceId: String(change.id), baseCents: 20_000, taxCents: 4_200, grossCents: 24_200 }],
+    });
     await expect(service.transition(clientA.id,project.id,change.id,"aprobado","valid",result.revision)).rejects.toThrow();
   });
   it("rejects a stale concurrent edit of a change-order draft", async () => {
@@ -163,7 +170,7 @@ describe("EstimateUseCases — client privacy and authorization", () => {
   });
 
   it("shows a converted project to its client and only to assigned professionals", async () => {
-    const { users, clientA, clientB, estimateA, estimates, estimateUseCases, projects } = await setup();
+    const { users, clientA, clientB, estimateA, estimates, estimateUseCases, projects, finance } = await setup();
     const admin = await users.save({ id: 0, email: Email.of("project-admin@hogaria.test"), nombre: "Admin", rol: "admin", activo: true, createdAt: new Date() }, "hash");
     const assigned = await users.save({ id: 0, email: Email.of("assigned@hogaria.test"), nombre: "Asignado", rol: "profesional", profesion: "reformista", activo: true, createdAt: new Date() }, "hash");
     const unassigned = await users.save({ id: 0, email: Email.of("unassigned@hogaria.test"), nombre: "No asignado", rol: "profesional", profesion: "pintor", activo: true, createdAt: new Date() }, "hash");
@@ -187,6 +194,10 @@ describe("EstimateUseCases — client privacy and authorization", () => {
     expect((await list.executePage({ actorId: assigned.id, ...page })).items.map(item => item.id)).toEqual([project.id]);
     expect((await list.executePage({ actorId: unassigned.id, ...page })).items).toEqual([]);
     expect((await estimates.findById(estimateA.id))?.estado).toBe("aceptado");
+    await expect(finance.listObligations({ page: 1, limit: 10, search: "", projectId: project.id, direction: "receivable", status: "posted" })).resolves.toMatchObject({
+      total: 1,
+      items: [{ sourceType: "estimate", sourceId: `${estimateA.id}:1`, baseCents: 20_000, taxCents: 4_200, grossCents: 24_200 }],
+    });
   });
 
   it("hides another client's proposal behind a not-found response", async () => {

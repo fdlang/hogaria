@@ -3,6 +3,13 @@
 BEGIN;
 DROP TABLE IF EXISTS account_access_outbox CASCADE;
 DROP TABLE IF EXISTS
+  cash_allocations,
+  cash_movements,
+  financial_obligations,
+  project_cost_plan_entries,
+  project_cost_plan_versions,
+  financial_parties,
+  blob_cleanup_jobs,
   user_notifications,
   notification_event_outbox,
   catalog_price_history,

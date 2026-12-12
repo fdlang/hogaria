@@ -1,0 +1,619 @@
+import type { Pool, PoolClient, QueryResult } from "pg";
+import type {
+  CashAllocation,
+  CashMovement,
+  CostPlanEntry,
+  CostPlanVersion,
+  FinancialObligation,
+  FinancialParty,
+  ProjectFinancialSummaryInput,
+} from "@reformapro/domain";
+import { ConflictError } from "@reformapro/domain/errors";
+import type {
+  NewCashAllocation,
+  NewCashMovement,
+  NewCostPlanEntry,
+  NewCostPlanVersion,
+  NewFinancialObligation,
+  NewFinancialParty,
+  CashMovementListItem,
+  CashMovementPageQuery,
+  CashAllocationListItem,
+  FinancePage,
+  FinancialObligationListItem,
+  FinancialObligationPageQuery,
+  FinancialPartyPageQuery,
+  ProjectFinanceRepository,
+  ProjectFinanceStore,
+  CostPlanEntryListItem,
+  CostPlanEntryPageQuery,
+} from "../../application/use-cases/project-finance.ports.js";
+
+type Queryable = Pick<Pool, "query"> | Pick<PoolClient, "query">;
+type Row = Record<string, unknown>;
+
+const iso = (value: unknown): string => value instanceof Date ? value.toISOString() : new Date(String(value)).toISOString();
+const nullableIso = (value: unknown): string | null => value == null ? null : iso(value);
+const dateOnly = (value: unknown): string => value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10);
+function safeCents(value: unknown): number {
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed)) throw new RangeError("Importe financiero fuera del rango seguro");
+  return parsed;
+}
+
+export class PgProjectFinanceRepository implements ProjectFinanceRepository {
+  constructor(protected readonly db: Queryable) {}
+
+  private mapParty(row: Row): FinancialParty {
+    return { id: String(row.id), kind: row.kind as FinancialParty["kind"], userId: row.user_id == null ? null : Number(row.user_id), name: String(row.name), revision: Number(row.revision), archivedAt: nullableIso(row.archived_at), createdAt: iso(row.created_at), updatedAt: iso(row.updated_at) };
+  }
+  private mapObligation(row: Row): FinancialObligation {
+    return {
+      id: String(row.id), projectId: Number(row.project_id), partyId: String(row.party_id), direction: row.direction as FinancialObligation["direction"],
+      sourceType: row.source_type as FinancialObligation["sourceType"], sourceId: String(row.source_id), currency: "EUR",
+      baseCents: safeCents(row.base_cents), taxCents: safeCents(row.tax_cents), grossCents: safeCents(row.gross_cents),
+      status: row.status as FinancialObligation["status"], postedAt: nullableIso(row.posted_at), voidedAt: nullableIso(row.voided_at),
+      voidReason: row.void_reason == null ? null : String(row.void_reason), revision: Number(row.revision), createdBy: Number(row.created_by),
+      createdAt: iso(row.created_at), updatedAt: iso(row.updated_at),
+    };
+  }
+  private mapMovement(row: Row): CashMovement {
+    return {
+      id: String(row.id), partyId: String(row.party_id), direction: row.direction as CashMovement["direction"], occurredOn: dateOnly(row.occurred_on),
+      amountCents: safeCents(row.amount_cents), currency: "EUR", method: row.method as CashMovement["method"], reference: row.reference == null ? null : String(row.reference),
+      status: row.status as CashMovement["status"], confirmedAt: nullableIso(row.confirmed_at), reversedAt: nullableIso(row.reversed_at),
+      reversalReason: row.reversal_reason == null ? null : String(row.reversal_reason), idempotencyKey: String(row.idempotency_key),
+      revision: Number(row.revision), createdBy: Number(row.created_by), createdAt: iso(row.created_at), updatedAt: iso(row.updated_at),
+    };
+  }
+  private mapCostPlanEntry(row: Row): CostPlanEntry {
+    return {
+      id: String(row.id), idempotencyKey: String(row.idempotency_key), projectId: Number(row.project_id), partyId: row.party_id == null ? null : String(row.party_id),
+      planVersionId: row.plan_version_id == null ? null : String(row.plan_version_id),
+      planVersionNumber: row.plan_version_number == null ? null : Number(row.plan_version_number),
+      planVersionStatus: row.plan_version_status == null ? null : row.plan_version_status as CostPlanEntry["planVersionStatus"],
+      planVersionRevision: row.plan_version_revision == null ? null : Number(row.plan_version_revision),
+      kind: row.kind as CostPlanEntry["kind"], category: String(row.category), description: String(row.description),
+      amountCents: safeCents(row.amount_cents), currency: "EUR", status: row.status as CostPlanEntry["status"],
+      approvedAt: nullableIso(row.approved_at), cancelledAt: nullableIso(row.cancelled_at),
+      cancellationReason: row.cancellation_reason == null ? null : String(row.cancellation_reason), revision: Number(row.revision),
+      createdBy: Number(row.created_by), createdAt: iso(row.created_at), updatedAt: iso(row.updated_at),
+    };
+  }
+  private mapCostPlanVersion(row: Row): CostPlanVersion {
+    return {
+      id: String(row.id), projectId: Number(row.project_id), versionNumber: Number(row.version_number), status: row.status as CostPlanVersion["status"],
+      approvedAt: nullableIso(row.approved_at), supersededAt: nullableIso(row.superseded_at), cancelledAt: nullableIso(row.cancelled_at),
+      cancellationReason: row.cancellation_reason == null ? null : String(row.cancellation_reason), revision: Number(row.revision),
+      createdBy: Number(row.created_by), createdAt: iso(row.created_at), updatedAt: iso(row.updated_at),
+    };
+  }
+  private mapAllocation(row: Row): CashAllocation {
+    return { id: String(row.id), idempotencyKey: String(row.idempotency_key), cashMovementId: String(row.cash_movement_id), obligationId: String(row.obligation_id), amountCents: safeCents(row.amount_cents), reversalOf: row.reversal_of == null ? null : String(row.reversal_of), reason: row.reason == null ? null : String(row.reason), createdBy: Number(row.created_by), createdAt: iso(row.created_at) };
+  }
+  private async one(sql: string, params: unknown[]): Promise<Row | null> {
+    return ((await this.db.query(sql, params)) as QueryResult<Row>).rows[0] ?? null;
+  }
+  private async writeOne(sql: string, params: unknown[], message: string): Promise<Row | null> {
+    try { return await this.one(sql, params); }
+    catch (error) {
+      const code = (error as { code?: string }).code;
+      if (["23503", "23505", "23514", "P0001"].includes(code ?? "")) throw new ConflictError(message);
+      throw error;
+    }
+  }
+  private page<T>(items: T[], total: number, page: number, limit: number): FinancePage<T> {
+    return { items, total, page, limit, pages: Math.max(1, Math.ceil(total / limit)) };
+  }
+  private searchTerm(value: string): string { return `%${value.replace(/[\\%_]/g, "\\$&")}%`; }
+
+  async party(id: string) { const row = await this.one("SELECT * FROM financial_parties WHERE id=$1", [id]); return row ? this.mapParty(row) : null; }
+  async partyByUser(userId: number) { const row = await this.one("SELECT * FROM financial_parties WHERE user_id=$1", [userId]); return row ? this.mapParty(row) : null; }
+  async listParties(query: FinancialPartyPageQuery) {
+    const values: unknown[] = []; const where: string[] = [];
+    const add = (value: unknown) => { values.push(value); return `$${values.length}`; };
+    if (query.search) where.push(`name ILIKE ${add(this.searchTerm(query.search))} ESCAPE '\\'`);
+    if (query.kind) where.push(`kind=${add(query.kind)}`);
+    if (query.status === "active") where.push("archived_at IS NULL");
+    if (query.status === "archived") where.push("archived_at IS NOT NULL");
+    const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    const count = await this.one(`SELECT COUNT(*)::int total FROM financial_parties ${clause}`, values);
+    const offset = add((query.page - 1) * query.limit); const limit = add(query.limit);
+    const result = await this.db.query(`SELECT * FROM financial_parties ${clause} ORDER BY name,id OFFSET ${offset} LIMIT ${limit}`, values) as QueryResult<Row>;
+    return this.page(result.rows.map(row => this.mapParty(row)), Number(count?.total ?? 0), query.page, query.limit);
+  }
+  async addParty(value: NewFinancialParty) {
+    const row = await this.writeOne("INSERT INTO financial_parties(id,kind,user_id,name) VALUES($1,$2,$3,$4) ON CONFLICT(user_id) DO NOTHING RETURNING *", [value.id, value.kind, value.userId, value.name], "La contraparte no es válida");
+    if (row) return this.mapParty(row);
+    if (value.userId != null) {
+      const existing = await this.partyByUser(value.userId);
+      if (existing && existing.kind === value.kind && existing.name === value.name && !existing.archivedAt) return existing;
+    }
+    throw new ConflictError("El usuario ya tiene otra contraparte financiera");
+  }
+  async draftCostPlanVersion(projectId: number) { const row = await this.one("SELECT * FROM project_cost_plan_versions WHERE project_id=$1 AND status='draft'", [projectId]); return row ? this.mapCostPlanVersion(row) : null; }
+  async costPlanVersion(id: string) { const row = await this.one("SELECT * FROM project_cost_plan_versions WHERE id=$1", [id]); return row ? this.mapCostPlanVersion(row) : null; }
+  async addCostPlanVersion(value: NewCostPlanVersion) {
+    const row = await this.writeOne(`WITH next_version AS (
+        SELECT COALESCE(MAX(version_number),0)+1 AS version_number FROM project_cost_plan_versions WHERE project_id=$2
+      ) INSERT INTO project_cost_plan_versions(id,project_id,version_number,created_by)
+      SELECT $1,$2,version_number,$3 FROM next_version ON CONFLICT DO NOTHING RETURNING *`, [value.id, value.projectId, value.createdBy], "No se pudo crear la versión del presupuesto");
+    if (row) return this.mapCostPlanVersion(row);
+    const existing = await this.draftCostPlanVersion(value.projectId);
+    if (existing) return existing;
+    throw new ConflictError("La versión del presupuesto ha cambiado; actualiza los datos");
+  }
+  async costPlanEntry(id: string) { const row = await this.one(`SELECT entry.*,version.version_number plan_version_number,version.status plan_version_status,version.revision plan_version_revision
+    FROM project_cost_plan_entries entry LEFT JOIN project_cost_plan_versions version ON version.id=entry.plan_version_id WHERE entry.id=$1`, [id]); return row ? this.mapCostPlanEntry(row) : null; }
+  async costPlanEntryByIdempotencyKey(key: string, createdBy: number) { const row = await this.one(`SELECT entry.*,version.version_number plan_version_number,version.status plan_version_status,version.revision plan_version_revision
+    FROM project_cost_plan_entries entry LEFT JOIN project_cost_plan_versions version ON version.id=entry.plan_version_id WHERE entry.idempotency_key=$1 AND entry.created_by=$2`, [key, createdBy]); return row ? this.mapCostPlanEntry(row) : null; }
+  async listCostPlanEntries(query: CostPlanEntryPageQuery) {
+    const values: unknown[] = []; const where: string[] = ["entry.project_id=$1"]; values.push(query.projectId);
+    const add = (value: unknown) => { values.push(value); return `$${values.length}`; };
+    if (query.search) { const term = add(this.searchTerm(query.search)); where.push(`(entry.category ILIKE ${term} ESCAPE '\\' OR entry.description ILIKE ${term} ESCAPE '\\' OR COALESCE(party.name,'') ILIKE ${term} ESCAPE '\\')`); }
+    if (query.kind) where.push(`entry.kind=${add(query.kind)}`);
+    if (query.status) where.push(`entry.status=${add(query.status)}`);
+    if (query.versionStatus) where.push(`version.status=${add(query.versionStatus)}`);
+    const clause = `WHERE ${where.join(" AND ")}`;
+    const joins = "LEFT JOIN financial_parties party ON party.id=entry.party_id LEFT JOIN project_cost_plan_versions version ON version.id=entry.plan_version_id";
+    const count = await this.one(`SELECT COUNT(*)::int total FROM project_cost_plan_entries entry ${joins} ${clause}`, values);
+    const offset = add((query.page - 1) * query.limit); const limit = add(query.limit);
+    const result = await this.db.query(`SELECT entry.*,party.name party_name,version.version_number plan_version_number,version.status plan_version_status,version.revision plan_version_revision FROM project_cost_plan_entries entry ${joins} ${clause} ORDER BY COALESCE(version.version_number,0) DESC,entry.created_at DESC,entry.id DESC OFFSET ${offset} LIMIT ${limit}`, values) as QueryResult<Row>;
+    const items: CostPlanEntryListItem[] = result.rows.map(row => ({ ...this.mapCostPlanEntry(row), partyName: row.party_name == null ? null : String(row.party_name) }));
+    return this.page(items, Number(count?.total ?? 0), query.page, query.limit);
+  }
+  async addCostPlanEntry(value: NewCostPlanEntry) {
+    if (value.planVersionId) {
+      const version = await this.one("SELECT status FROM project_cost_plan_versions WHERE id=$1 FOR UPDATE", [value.planVersionId]);
+      if (!version || version.status !== "draft") throw new ConflictError("La versión del presupuesto ha cambiado; actualiza los datos");
+    }
+    const row = await this.writeOne(`INSERT INTO project_cost_plan_entries(id,idempotency_key,project_id,party_id,plan_version_id,kind,category,description,amount_cents,currency,status,created_by)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT(created_by,idempotency_key) DO NOTHING RETURNING id`, [value.id, value.idempotencyKey, value.projectId, value.partyId, value.planVersionId, value.kind, value.category, value.description, value.amountCents, value.currency, value.status, value.createdBy], "La previsión de coste no es válida");
+    if (row) {
+      if (value.planVersionId) await this.db.query("UPDATE project_cost_plan_versions SET revision=revision+1 WHERE id=$1 AND status='draft'", [value.planVersionId]);
+      return (await this.costPlanEntry(String(row.id)))!;
+    }
+    const existing = await this.costPlanEntryByIdempotencyKey(value.idempotencyKey, value.createdBy);
+    if (existing) return existing;
+    throw new ConflictError("La previsión de coste no se pudo registrar de forma idempotente");
+  }
+  async activateCostPlanVersion(versionId: string, expectedRevision: number, at: string) {
+    const target = await this.one("SELECT * FROM project_cost_plan_versions WHERE id=$1 AND revision=$2 FOR UPDATE", [versionId, expectedRevision]);
+    if (!target || target.status !== "draft") throw new ConflictError("La versión del presupuesto ha cambiado; actualiza los datos");
+    const entries = await this.one("SELECT COUNT(*)::int total FROM project_cost_plan_entries WHERE plan_version_id=$1 AND status='draft'", [versionId]);
+    if (Number(entries?.total ?? 0) < 1) throw new ConflictError("No se puede aprobar una versión del presupuesto sin partidas");
+    await this.db.query(`UPDATE project_cost_plan_versions SET status='superseded',superseded_at=$2,revision=revision+1,updated_at=$2
+      WHERE project_id=$1 AND status='approved'`, [target.project_id, at]);
+    await this.db.query("UPDATE project_cost_plan_versions SET status='approved',approved_at=$2,revision=revision+1,updated_at=$2 WHERE id=$1", [versionId, at]);
+    await this.db.query(`UPDATE project_cost_plan_entries SET status='approved',approved_at=$2,revision=revision+1,updated_at=$2
+      WHERE plan_version_id=$1 AND status='draft'`, [versionId, at]);
+    return (await this.costPlanVersion(versionId))!;
+  }
+  async cancelCostPlanVersion(versionId: string, expectedRevision: number, at: string, reason: string) {
+    const target = await this.one("SELECT * FROM project_cost_plan_versions WHERE id=$1 AND revision=$2 FOR UPDATE", [versionId, expectedRevision]);
+    if (!target || target.status !== "approved") throw new ConflictError("La versión del presupuesto ha cambiado; actualiza los datos");
+    await this.db.query(`UPDATE project_cost_plan_versions SET status='cancelled',cancelled_at=$2,cancellation_reason=$3,revision=revision+1,updated_at=$2 WHERE id=$1`, [versionId, at, reason]);
+    await this.db.query(`UPDATE project_cost_plan_entries SET status='cancelled',cancelled_at=$2,cancellation_reason=$3,revision=revision+1,updated_at=$2
+      WHERE plan_version_id=$1 AND status='approved'`, [versionId, at, reason]);
+    return (await this.costPlanVersion(versionId))!;
+  }
+  async transitionCostPlanEntry(id: string, revision: number, status: "approved" | "cancelled", at: string, reason?: string) {
+    const row = await this.writeOne(`UPDATE project_cost_plan_entries SET status=$3,
+      approved_at=CASE WHEN $3='approved' THEN $4 ELSE approved_at END,
+      cancelled_at=CASE WHEN $3='cancelled' THEN $4 ELSE NULL END,
+      cancellation_reason=CASE WHEN $3='cancelled' THEN $5 ELSE NULL END,revision=revision+1
+      WHERE id=$1 AND revision=$2 RETURNING *`, [id, revision, status, at, reason ?? null], "La previsión no puede cambiar en su estado actual");
+    if (!row) throw new ConflictError("La previsión ha cambiado; actualiza los datos");
+    return this.mapCostPlanEntry(row);
+  }
+  async deleteDraftCostPlanEntry(id: string, revision: number) {
+    const current = await this.one("SELECT plan_version_id FROM project_cost_plan_entries WHERE id=$1 AND revision=$2 AND status='draft'", [id, revision]);
+    if (current?.plan_version_id) {
+      const version = await this.one("SELECT id FROM project_cost_plan_versions WHERE id=$1 AND status='draft' FOR UPDATE", [current.plan_version_id]);
+      if (!version) throw new ConflictError("La versión del presupuesto ha cambiado; actualiza los datos");
+    }
+    const locked = await this.one("SELECT id FROM project_cost_plan_entries WHERE id=$1 AND revision=$2 AND status='draft' FOR UPDATE", [id, revision]);
+    if (!locked) throw new ConflictError("La previsión ha cambiado; actualiza los datos");
+    const row = await this.writeOne("DELETE FROM project_cost_plan_entries WHERE id=$1 AND revision=$2 AND status='draft' RETURNING id", [id, revision], "La previsión no puede eliminarse en su estado actual");
+    if (!row) throw new ConflictError("La previsión ha cambiado; actualiza los datos");
+    if (current?.plan_version_id) await this.db.query("UPDATE project_cost_plan_versions SET revision=revision+1 WHERE id=$1 AND status='draft'", [current.plan_version_id]);
+  }
+  async obligation(id: string) { const row = await this.one("SELECT * FROM financial_obligations WHERE id=$1", [id]); return row ? this.mapObligation(row) : null; }
+  async obligationBySource(partyId: string, sourceType: FinancialObligation["sourceType"], sourceId: string) { const row = await this.one("SELECT * FROM financial_obligations WHERE party_id=$1 AND source_type=$2 AND source_id=$3", [partyId, sourceType, sourceId]); return row ? this.mapObligation(row) : null; }
+  async listObligations(query: FinancialObligationPageQuery) {
+    const values: unknown[] = []; const where: string[] = [];
+    const add = (value: unknown) => { values.push(value); return `$${values.length}`; };
+    if (query.search) { const term = add(this.searchTerm(query.search)); where.push(`(o.source_id ILIKE ${term} ESCAPE '\\' OR p.name ILIKE ${term} ESCAPE '\\')`); }
+    if (query.projectId !== undefined) where.push(`o.project_id=${add(query.projectId)}`);
+    if (query.partyId) where.push(`o.party_id=${add(query.partyId)}`);
+    if (query.direction) where.push(`o.direction=${add(query.direction)}`);
+    if (query.status) where.push(`o.status=${add(query.status)}`);
+    const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    const count = await this.one(`SELECT COUNT(*)::int total FROM financial_obligations o JOIN financial_parties p ON p.id=o.party_id ${clause}`, values);
+    const offset = add((query.page - 1) * query.limit); const limit = add(query.limit);
+    const result = await this.db.query(`SELECT o.*,p.name party_name,COALESCE((SELECT SUM(CASE WHEN a.reversal_of IS NULL THEN a.amount_cents ELSE -a.amount_cents END) FROM cash_allocations a WHERE a.obligation_id=o.id),0) allocated_cents
+      FROM financial_obligations o JOIN financial_parties p ON p.id=o.party_id ${clause}
+      ORDER BY o.created_at DESC,o.id DESC OFFSET ${offset} LIMIT ${limit}`, values) as QueryResult<Row>;
+    const items: FinancialObligationListItem[] = result.rows.map(row => ({ ...this.mapObligation(row), partyName: String(row.party_name), allocatedCents: safeCents(row.allocated_cents) }));
+    return this.page(items, Number(count?.total ?? 0), query.page, query.limit);
+  }
+  async addObligation(value: NewFinancialObligation) {
+    const row = await this.writeOne(`INSERT INTO financial_obligations(id,project_id,party_id,direction,source_type,source_id,currency,base_cents,tax_cents,gross_cents,status,created_by)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+      ON CONFLICT(party_id,source_type,source_id) DO NOTHING RETURNING *`, [value.id, value.projectId, value.partyId, value.direction, value.sourceType, value.sourceId, value.currency, value.baseCents, value.taxCents, value.grossCents, value.status, value.createdBy], "La obligación contradice el estado financiero");
+    if (row) return this.mapObligation(row);
+    const existing = await this.obligationBySource(value.partyId, value.sourceType, value.sourceId);
+    if (existing && existing.projectId === value.projectId && existing.direction === value.direction && existing.baseCents === value.baseCents && existing.taxCents === value.taxCents) return existing;
+    throw new ConflictError("La fuente ya está registrada con otros importes");
+  }
+  async transitionObligation(id: string, revision: number, status: "posted" | "voided", at: string, reason?: string) {
+    const row = await this.writeOne(`UPDATE financial_obligations SET status=$3,posted_at=CASE WHEN $3='posted' THEN $4 ELSE posted_at END,
+      voided_at=CASE WHEN $3='voided' THEN $4 ELSE NULL END,void_reason=CASE WHEN $3='voided' THEN $5 ELSE NULL END,revision=revision+1
+      WHERE id=$1 AND revision=$2 RETURNING *`, [id, revision, status, at, reason ?? null], "La obligación no puede cambiar en su estado actual");
+    if (!row) throw new ConflictError("La obligación ha cambiado; actualiza los datos");
+    return this.mapObligation(row);
+  }
+  async deleteDraftObligation(id: string, revision: number) {
+    const row = await this.writeOne("DELETE FROM financial_obligations WHERE id=$1 AND revision=$2 AND status='draft' RETURNING id", [id, revision], "El documento no puede eliminarse en su estado actual");
+    if (!row) throw new ConflictError("El documento ha cambiado; actualiza los datos");
+  }
+  async movement(id: string) { const row = await this.one("SELECT * FROM cash_movements WHERE id=$1", [id]); return row ? this.mapMovement(row) : null; }
+  async movementByIdempotencyKey(key: string) { const row = await this.one("SELECT * FROM cash_movements WHERE idempotency_key=$1", [key]); return row ? this.mapMovement(row) : null; }
+  async listMovements(query: CashMovementPageQuery) {
+    const values: unknown[] = []; const where: string[] = [];
+    const add = (value: unknown) => { values.push(value); return `$${values.length}`; };
+    if (query.search) { const term = add(this.searchTerm(query.search)); where.push(`(COALESCE(m.reference,'') ILIKE ${term} ESCAPE '\\' OR m.idempotency_key ILIKE ${term} ESCAPE '\\' OR p.name ILIKE ${term} ESCAPE '\\')`); }
+    if (query.partyId) where.push(`m.party_id=${add(query.partyId)}`);
+    if (query.direction) where.push(`m.direction=${add(query.direction)}`);
+    if (query.status) where.push(`m.status=${add(query.status)}`);
+    if (query.unallocatedOnly) where.push("m.status='confirmed' AND COALESCE(a.allocated_cents,0)<m.amount_cents");
+    const joins = `JOIN financial_parties p ON p.id=m.party_id LEFT JOIN LATERAL (SELECT SUM(CASE WHEN reversal_of IS NULL THEN amount_cents ELSE -amount_cents END) allocated_cents FROM cash_allocations WHERE cash_movement_id=m.id) a ON TRUE`;
+    const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    const count = await this.one(`SELECT COUNT(*)::int total FROM cash_movements m ${joins} ${clause}`, values);
+    const offset = add((query.page - 1) * query.limit); const limit = add(query.limit);
+    const result = await this.db.query(`SELECT m.*,p.name party_name,COALESCE(a.allocated_cents,0) allocated_cents FROM cash_movements m ${joins} ${clause}
+      ORDER BY m.occurred_on DESC,m.created_at DESC,m.id DESC OFFSET ${offset} LIMIT ${limit}`, values) as QueryResult<Row>;
+    const items: CashMovementListItem[] = result.rows.map(row => ({ ...this.mapMovement(row), partyName: String(row.party_name), allocatedCents: safeCents(row.allocated_cents) }));
+    return this.page(items, Number(count?.total ?? 0), query.page, query.limit);
+  }
+  async addMovement(value: NewCashMovement) {
+    const row = await this.writeOne(`INSERT INTO cash_movements(id,party_id,direction,occurred_on,amount_cents,currency,method,reference,status,idempotency_key,created_by)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+      ON CONFLICT(idempotency_key) DO NOTHING RETURNING *`, [value.id, value.partyId, value.direction, value.occurredOn, value.amountCents, value.currency, value.method, value.reference, value.status, value.idempotencyKey, value.createdBy], "El movimiento no es válido");
+    if (row) return this.mapMovement(row);
+    const existing = await this.movementByIdempotencyKey(value.idempotencyKey);
+    if (existing && existing.partyId === value.partyId && existing.direction === value.direction && existing.occurredOn === value.occurredOn && existing.amountCents === value.amountCents && existing.method === value.method && existing.reference === value.reference && existing.createdBy === value.createdBy) return existing;
+    throw new ConflictError("La clave idempotente corresponde a otro movimiento");
+  }
+  async transitionMovement(id: string, revision: number, status: "confirmed" | "reversed", at: string, reason?: string) {
+    const row = await this.writeOne(`UPDATE cash_movements SET status=$3,confirmed_at=CASE WHEN $3='confirmed' THEN $4 ELSE confirmed_at END,
+      reversed_at=CASE WHEN $3='reversed' THEN $4 ELSE NULL END,reversal_reason=CASE WHEN $3='reversed' THEN $5 ELSE NULL END,revision=revision+1
+      WHERE id=$1 AND revision=$2 RETURNING *`, [id, revision, status, at, reason ?? null], "El movimiento no puede cambiar en su estado actual");
+    if (!row) throw new ConflictError("El movimiento ha cambiado; actualiza los datos");
+    return this.mapMovement(row);
+  }
+  async deleteDraftMovement(id: string, revision: number) {
+    const row = await this.writeOne("DELETE FROM cash_movements WHERE id=$1 AND revision=$2 AND status='draft' RETURNING id", [id, revision], "El movimiento no puede eliminarse en su estado actual");
+    if (!row) throw new ConflictError("El movimiento ha cambiado; actualiza los datos");
+  }
+  async allocation(id: string) { const row = await this.one("SELECT * FROM cash_allocations WHERE id=$1", [id]); return row ? this.mapAllocation(row) : null; }
+  async allocationByIdempotencyKey(key: string) { const row = await this.one("SELECT * FROM cash_allocations WHERE idempotency_key=$1", [key]); return row ? this.mapAllocation(row) : null; }
+  async reversalFor(id: string) { const row = await this.one("SELECT * FROM cash_allocations WHERE reversal_of=$1", [id]); return row ? this.mapAllocation(row) : null; }
+  async activeAllocation(movementId: string, obligationId: string) {
+    // Serializa reintentos concurrentes del mismo movimiento dentro de la transacción.
+    await this.db.query("SELECT id FROM cash_movements WHERE id=$1 FOR UPDATE", [movementId]);
+    const row = await this.one(`SELECT original.* FROM cash_allocations original
+      WHERE original.cash_movement_id=$1 AND original.obligation_id=$2 AND original.reversal_of IS NULL
+      AND NOT EXISTS (SELECT 1 FROM cash_allocations reversal WHERE reversal.reversal_of=original.id)
+      ORDER BY original.created_at DESC,original.id DESC LIMIT 1`, [movementId, obligationId]);
+    return row ? this.mapAllocation(row) : null;
+  }
+  async listAllocations(movementId: string, page: number, limit: number) {
+    const count = await this.one("SELECT COUNT(*)::int total FROM cash_allocations WHERE cash_movement_id=$1 AND reversal_of IS NULL", [movementId]);
+    const offset = (page - 1) * limit;
+    const result = await this.db.query(`SELECT original.*,obligation.project_id,obligation.source_id obligation_source_id,
+        (reversal.id IS NOT NULL) reversed,reversal.reason reversal_reason
+      FROM cash_allocations original
+      JOIN financial_obligations obligation ON obligation.id=original.obligation_id
+      LEFT JOIN cash_allocations reversal ON reversal.reversal_of=original.id
+      WHERE original.cash_movement_id=$1 AND original.reversal_of IS NULL
+      ORDER BY original.created_at DESC,original.id DESC OFFSET $2 LIMIT $3`, [movementId, offset, limit]) as QueryResult<Row>;
+    const items: CashAllocationListItem[] = result.rows.map(row => ({ ...this.mapAllocation(row), projectId: Number(row.project_id), obligationSourceId: String(row.obligation_source_id), reversed: Boolean(row.reversed), reversalReason: row.reversal_reason == null ? null : String(row.reversal_reason) }));
+    return this.page(items, Number(count?.total ?? 0), page, limit);
+  }
+  async addAllocation(value: NewCashAllocation) {
+    const row = await this.writeOne(`INSERT INTO cash_allocations(id,idempotency_key,cash_movement_id,obligation_id,amount_cents,reversal_of,reason,created_by)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(idempotency_key) DO NOTHING RETURNING *`, [value.id, value.idempotencyKey, value.cashMovementId, value.obligationId, value.amountCents, value.reversalOf, value.reason, value.createdBy], "La conciliación contradice el saldo o el estado actual");
+    const saved = row ? this.mapAllocation(row) : await this.allocationByIdempotencyKey(value.idempotencyKey);
+    if (!saved || saved.cashMovementId !== value.cashMovementId || saved.obligationId !== value.obligationId || saved.amountCents !== value.amountCents || saved.reversalOf !== value.reversalOf || saved.reason !== value.reason || saved.createdBy !== value.createdBy) throw new ConflictError("La clave idempotente corresponde a otra conciliación");
+    return saved;
+  }
+  private async allocated(column: "cash_movement_id" | "obligation_id", id: string) {
+    const row = await this.one(`SELECT COALESCE(SUM(CASE WHEN reversal_of IS NULL THEN amount_cents ELSE -amount_cents END),0) AS amount FROM cash_allocations WHERE ${column}=$1`, [id]);
+    return safeCents(row?.amount ?? 0);
+  }
+  allocatedToMovement(id: string) { return this.allocated("cash_movement_id", id); }
+  allocatedToObligation(id: string) { return this.allocated("obligation_id", id); }
+  async summaryInput(projectId: number): Promise<ProjectFinancialSummaryInput> {
+    const row = await this.one(`WITH effective AS (
+        SELECT obligation_id,SUM(CASE WHEN reversal_of IS NULL THEN amount_cents ELSE -amount_cents END) amount
+        FROM cash_allocations GROUP BY obligation_id
+      ) SELECT
+        COALESCE(SUM(o.base_cents) FILTER(WHERE o.direction='receivable' AND o.source_type='estimate'),0) initial_contract_net,
+        COALESCE(SUM(o.base_cents) FILTER(WHERE o.direction='receivable' AND o.source_type='change_order'),0) approved_changes_net,
+        COALESCE(SUM(o.gross_cents) FILTER(WHERE o.direction='receivable' AND p.kind='client'),0) customer_obligations_gross,
+        COALESCE(SUM(COALESCE(e.amount,0)) FILTER(WHERE o.direction='receivable' AND p.kind='client'),0) customer_receipts,
+        (SELECT SUM(entry.amount_cents) FROM project_cost_plan_entries entry
+          JOIN project_cost_plan_versions version ON version.id=entry.plan_version_id
+          WHERE entry.project_id=$1 AND entry.kind='budget' AND entry.status='approved' AND version.status='approved') approved_cost_budget_net,
+        COALESCE((SELECT SUM(amount_cents) FROM project_cost_plan_entries WHERE project_id=$1 AND kind='commitment' AND status='approved'),0) committed_cost_net,
+        COALESCE(SUM(o.base_cents) FILTER(WHERE o.direction='payable' AND p.kind<>'client'),0) incurred_cost_net,
+        COALESCE(SUM(o.gross_cents) FILTER(WHERE o.direction='payable' AND p.kind<>'client'),0) supplier_obligations_gross,
+        COALESCE(SUM(COALESCE(e.amount,0)) FILTER(WHERE o.direction='payable' AND p.kind<>'client'),0) supplier_payments
+      FROM financial_obligations o JOIN financial_parties p ON p.id=o.party_id LEFT JOIN effective e ON e.obligation_id=o.id
+      WHERE o.project_id=$1 AND o.status='posted'`, [projectId]);
+    return {
+      initialContractNetCents: safeCents(row?.initial_contract_net ?? 0), approvedChangeOrdersNetCents: safeCents(row?.approved_changes_net ?? 0),
+      customerObligationsGrossCents: safeCents(row?.customer_obligations_gross ?? 0), customerReceiptsCents: safeCents(row?.customer_receipts ?? 0),
+      approvedCostBudgetNetCents: row?.approved_cost_budget_net == null ? null : safeCents(row.approved_cost_budget_net),
+      committedCostNetCents: safeCents(row?.committed_cost_net ?? 0), incurredCostNetCents: safeCents(row?.incurred_cost_net ?? 0),
+      supplierObligationsGrossCents: safeCents(row?.supplier_obligations_gross ?? 0), supplierPaymentsCents: safeCents(row?.supplier_payments ?? 0),
+    };
+  }
+}
+
+export class PostgresProjectFinanceStore extends PgProjectFinanceRepository implements ProjectFinanceStore {
+  constructor(private readonly pool: Pool) { super(pool); }
+  async transaction<T>(operation: (repository: ProjectFinanceRepository) => Promise<T>): Promise<T> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const result = await operation(new PgProjectFinanceRepository(client));
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally { client.release(); }
+  }
+}
+
+export class MemoryProjectFinanceStore implements ProjectFinanceStore {
+  private parties = new Map<string, FinancialParty>();
+  private costPlanVersions = new Map<string, CostPlanVersion>();
+  private costPlanEntries = new Map<string, CostPlanEntry>();
+  private obligations = new Map<string, FinancialObligation>();
+  private movements = new Map<string, CashMovement>();
+  private allocations = new Map<string, CashAllocation>();
+
+  private now(): string { return new Date().toISOString(); }
+  private page<T>(items: T[], page: number, limit: number): FinancePage<T> {
+    const total = items.length; const start = (page - 1) * limit;
+    return { items: items.slice(start, start + limit), total, page, limit, pages: Math.max(1, Math.ceil(total / limit)) };
+  }
+  async party(id: string) { return this.parties.get(id) ?? null; }
+  async partyByUser(userId: number) { return [...this.parties.values()].find(item => item.userId === userId) ?? null; }
+  async listParties(query: FinancialPartyPageQuery) {
+    const search = query.search.toLocaleLowerCase("es");
+    const items = [...this.parties.values()].filter(item =>
+      (!search || item.name.toLocaleLowerCase("es").includes(search)) &&
+      (!query.kind || item.kind === query.kind) &&
+      (query.status === "all" || (query.status === "archived" ? item.archivedAt !== null : item.archivedAt === null)),
+    ).sort((a, b) => a.name.localeCompare(b.name, "es") || a.id.localeCompare(b.id));
+    return this.page(items, query.page, query.limit);
+  }
+  async addParty(value: NewFinancialParty) {
+    if (this.parties.has(value.id) || (value.userId != null && await this.partyByUser(value.userId))) throw new ConflictError("La contraparte ya existe");
+    const now = this.now();
+    const saved: FinancialParty = { ...value, revision: 1, archivedAt: null, createdAt: now, updatedAt: now };
+    this.parties.set(saved.id, saved);
+    return saved;
+  }
+  async draftCostPlanVersion(projectId: number) { return [...this.costPlanVersions.values()].find(item => item.projectId === projectId && item.status === "draft") ?? null; }
+  async costPlanVersion(id: string) { return this.costPlanVersions.get(id) ?? null; }
+  async addCostPlanVersion(value: NewCostPlanVersion) {
+    const existing = await this.draftCostPlanVersion(value.projectId);
+    if (existing) return existing;
+    const now = this.now();
+    const versionNumber = Math.max(0, ...[...this.costPlanVersions.values()].filter(item => item.projectId === value.projectId).map(item => item.versionNumber)) + 1;
+    const saved: CostPlanVersion = { ...value, versionNumber, status: "draft", approvedAt: null, supersededAt: null, cancelledAt: null, cancellationReason: null, revision: 1, createdAt: now, updatedAt: now };
+    this.costPlanVersions.set(saved.id, saved); return saved;
+  }
+  async costPlanEntry(id: string) { return this.costPlanEntries.get(id) ?? null; }
+  async costPlanEntryByIdempotencyKey(key: string, createdBy: number) { return [...this.costPlanEntries.values()].find(item => item.idempotencyKey === key && item.createdBy === createdBy) ?? null; }
+  async listCostPlanEntries(query: CostPlanEntryPageQuery) {
+    const search = query.search.toLocaleLowerCase("es");
+    const items: CostPlanEntryListItem[] = [...this.costPlanEntries.values()].filter(item => {
+      const party = item.partyId ? this.parties.get(item.partyId) : null;
+      return item.projectId === query.projectId && (!query.kind || item.kind === query.kind) && (!query.status || item.status === query.status) &&
+        (!query.versionStatus || item.planVersionStatus === query.versionStatus) &&
+        (!search || item.category.toLocaleLowerCase("es").includes(search) || item.description.toLocaleLowerCase("es").includes(search) || party?.name.toLocaleLowerCase("es").includes(search));
+    }).sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+      .map(item => ({ ...item, partyName: item.partyId ? this.parties.get(item.partyId)?.name ?? null : null }));
+    return this.page(items, query.page, query.limit);
+  }
+  async addCostPlanEntry(value: NewCostPlanEntry) {
+    const existing = await this.costPlanEntryByIdempotencyKey(value.idempotencyKey, value.createdBy);
+    if (existing) return existing;
+    if (this.costPlanEntries.has(value.id)) throw new ConflictError("La previsión ya existe");
+    const now = this.now();
+    const version = value.planVersionId ? this.costPlanVersions.get(value.planVersionId) : null;
+    if (value.planVersionId && version?.status !== "draft") throw new ConflictError("La versión del presupuesto ha cambiado; actualiza los datos");
+    const updatedVersion = version ? { ...version, revision: version.revision + 1, updatedAt: now } : null;
+    if (updatedVersion) this.costPlanVersions.set(updatedVersion.id, updatedVersion);
+    const saved: CostPlanEntry = { ...value, planVersionNumber: updatedVersion?.versionNumber ?? null, planVersionStatus: updatedVersion?.status ?? null, planVersionRevision: updatedVersion?.revision ?? null, revision: 1, approvedAt: null, cancelledAt: null, cancellationReason: null, createdAt: now, updatedAt: now };
+    this.costPlanEntries.set(saved.id, saved); return saved;
+  }
+  async activateCostPlanVersion(versionId: string, expectedRevision: number, at: string) {
+    const target = this.costPlanVersions.get(versionId);
+    if (!target || target.status !== "draft" || target.revision !== expectedRevision) throw new ConflictError("La versión del presupuesto ha cambiado; actualiza los datos");
+    if (![...this.costPlanEntries.values()].some(entry => entry.planVersionId === versionId && entry.status === "draft")) throw new ConflictError("No se puede aprobar una versión del presupuesto sin partidas");
+    for (const [id, version] of this.costPlanVersions) if (version.projectId === target.projectId && version.status === "approved") {
+      this.costPlanVersions.set(id, { ...version, status: "superseded", supersededAt: at, revision: version.revision + 1, updatedAt: at });
+      for (const [lineId, line] of this.costPlanEntries) if (line.planVersionId === id) this.costPlanEntries.set(lineId, { ...line, planVersionStatus: "superseded", planVersionRevision: version.revision + 1 });
+    }
+    this.costPlanVersions.set(versionId, { ...target, status: "approved", approvedAt: at, revision: target.revision + 1, updatedAt: at });
+    for (const [lineId, line] of this.costPlanEntries) if (line.planVersionId === versionId && line.status === "draft") this.costPlanEntries.set(lineId, { ...line, status: "approved", approvedAt: at, planVersionStatus: "approved", planVersionRevision: target.revision + 1, revision: line.revision + 1, updatedAt: at });
+    return this.costPlanVersions.get(versionId)!;
+  }
+  async cancelCostPlanVersion(versionId: string, expectedRevision: number, at: string, reason: string) {
+    const target = this.costPlanVersions.get(versionId);
+    if (!target || target.status !== "approved" || target.revision !== expectedRevision) throw new ConflictError("La versión del presupuesto ha cambiado; actualiza los datos");
+    this.costPlanVersions.set(versionId, { ...target, status: "cancelled", cancelledAt: at, cancellationReason: reason, revision: target.revision + 1, updatedAt: at });
+    for (const [lineId, line] of this.costPlanEntries) if (line.planVersionId === versionId && line.status === "approved") this.costPlanEntries.set(lineId, { ...line, status: "cancelled", cancelledAt: at, cancellationReason: reason, planVersionStatus: "cancelled", planVersionRevision: target.revision + 1, revision: line.revision + 1, updatedAt: at });
+    return this.costPlanVersions.get(versionId)!;
+  }
+  async transitionCostPlanEntry(id: string, revision: number, status: "approved" | "cancelled", at: string, reason?: string) {
+    const current = this.costPlanEntries.get(id);
+    if (!current || current.revision !== revision) throw new ConflictError("La previsión ha cambiado; actualiza los datos");
+    const saved: CostPlanEntry = { ...current, status, approvedAt: status === "approved" ? at : current.approvedAt, cancelledAt: status === "cancelled" ? at : null, cancellationReason: status === "cancelled" ? reason ?? null : null, revision: revision + 1, updatedAt: at };
+    this.costPlanEntries.set(id, saved); return saved;
+  }
+  async deleteDraftCostPlanEntry(id: string, revision: number) {
+    const current = this.costPlanEntries.get(id);
+    if (!current || current.revision !== revision || current.status !== "draft") throw new ConflictError("La previsión ha cambiado o ya no es un borrador");
+    this.costPlanEntries.delete(id);
+    if (current.planVersionId) {
+      const version = this.costPlanVersions.get(current.planVersionId);
+      if (!version || version.status !== "draft") throw new ConflictError("La versión del presupuesto ha cambiado; actualiza los datos");
+      this.costPlanVersions.set(version.id, { ...version, revision: version.revision + 1, updatedAt: this.now() });
+    }
+  }
+  async obligation(id: string) { return this.obligations.get(id) ?? null; }
+  async obligationBySource(partyId: string, sourceType: FinancialObligation["sourceType"], sourceId: string) {
+    return [...this.obligations.values()].find(item => item.partyId === partyId && item.sourceType === sourceType && item.sourceId === sourceId) ?? null;
+  }
+  async listObligations(query: FinancialObligationPageQuery) {
+    const search = query.search.toLocaleLowerCase("es");
+    const items: FinancialObligationListItem[] = [...this.obligations.values()].filter(item => {
+      const party = this.parties.get(item.partyId);
+      return (!search || item.sourceId.toLocaleLowerCase("es").includes(search) || party?.name.toLocaleLowerCase("es").includes(search)) &&
+        (query.projectId === undefined || item.projectId === query.projectId) && (!query.partyId || item.partyId === query.partyId) &&
+        (!query.direction || item.direction === query.direction) && (!query.status || item.status === query.status);
+    }).sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+      .map(item => ({ ...item, partyName: this.parties.get(item.partyId)?.name ?? "", allocatedCents: this.allocated("obligationId", item.id) }));
+    return this.page(items, query.page, query.limit);
+  }
+  async addObligation(value: NewFinancialObligation) {
+    if (this.obligations.has(value.id)) throw new ConflictError("La obligación ya existe");
+    const existing = await this.obligationBySource(value.partyId, value.sourceType, value.sourceId);
+    if (existing) {
+      if (existing.projectId === value.projectId && existing.direction === value.direction && existing.baseCents === value.baseCents && existing.taxCents === value.taxCents) return existing;
+      throw new ConflictError("La fuente ya está registrada con otros importes");
+    }
+    const now = this.now();
+    const saved: FinancialObligation = { ...value, revision: 1, postedAt: null, voidedAt: null, voidReason: null, createdAt: now, updatedAt: now };
+    this.obligations.set(saved.id, saved);
+    return saved;
+  }
+  async transitionObligation(id: string, revision: number, status: "posted" | "voided", at: string, reason?: string) {
+    const current = this.obligations.get(id);
+    if (!current || current.revision !== revision) throw new ConflictError("La obligación ha cambiado; actualiza los datos");
+    if (status === "voided" && await this.allocatedToObligation(id) !== 0) throw new ConflictError("La obligación mantiene conciliaciones activas");
+    const saved: FinancialObligation = { ...current, status, postedAt: status === "posted" ? at : current.postedAt, voidedAt: status === "voided" ? at : null, voidReason: status === "voided" ? reason ?? null : null, revision: revision + 1, updatedAt: at };
+    this.obligations.set(id, saved);
+    return saved;
+  }
+  async deleteDraftObligation(id: string, revision: number) {
+    const current = this.obligations.get(id);
+    if (!current || current.revision !== revision || current.status !== "draft") throw new ConflictError("El documento ha cambiado o ya no es un borrador");
+    this.obligations.delete(id);
+  }
+  async movement(id: string) { return this.movements.get(id) ?? null; }
+  async movementByIdempotencyKey(key: string) { return [...this.movements.values()].find(item => item.idempotencyKey === key) ?? null; }
+  async listMovements(query: CashMovementPageQuery) {
+    const search = query.search.toLocaleLowerCase("es");
+    const items: CashMovementListItem[] = [...this.movements.values()].filter(item => {
+      const party = this.parties.get(item.partyId); const allocatedCents = this.allocated("cashMovementId", item.id);
+      return (!search || item.reference?.toLocaleLowerCase("es").includes(search) || item.idempotencyKey.toLocaleLowerCase("es").includes(search) || party?.name.toLocaleLowerCase("es").includes(search)) &&
+        (!query.partyId || item.partyId === query.partyId) && (!query.direction || item.direction === query.direction) &&
+        (!query.status || item.status === query.status) && (!query.unallocatedOnly || (item.status === "confirmed" && allocatedCents < item.amountCents));
+    }).sort((a, b) => b.occurredOn.localeCompare(a.occurredOn) || b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+      .map(item => ({ ...item, partyName: this.parties.get(item.partyId)?.name ?? "", allocatedCents: this.allocated("cashMovementId", item.id) }));
+    return this.page(items, query.page, query.limit);
+  }
+  async addMovement(value: NewCashMovement) {
+    if (this.movements.has(value.id)) throw new ConflictError("El movimiento ya existe");
+    const existing = await this.movementByIdempotencyKey(value.idempotencyKey);
+    if (existing) {
+      if (existing.partyId === value.partyId && existing.direction === value.direction && existing.occurredOn === value.occurredOn &&
+        existing.amountCents === value.amountCents && existing.method === value.method && existing.reference === value.reference && existing.createdBy === value.createdBy) return existing;
+      throw new ConflictError("La clave de reintento ya pertenece a otro movimiento");
+    }
+    const now = this.now();
+    const saved: CashMovement = { ...value, revision: 1, confirmedAt: null, reversedAt: null, reversalReason: null, createdAt: now, updatedAt: now };
+    this.movements.set(saved.id, saved);
+    return saved;
+  }
+  async transitionMovement(id: string, revision: number, status: "confirmed" | "reversed", at: string, reason?: string) {
+    const current = this.movements.get(id);
+    if (!current || current.revision !== revision) throw new ConflictError("El movimiento ha cambiado; actualiza los datos");
+    if (status === "reversed" && await this.allocatedToMovement(id) !== 0) throw new ConflictError("El movimiento mantiene conciliaciones activas");
+    const saved: CashMovement = { ...current, status, confirmedAt: status === "confirmed" ? at : current.confirmedAt, reversedAt: status === "reversed" ? at : null, reversalReason: status === "reversed" ? reason ?? null : null, revision: revision + 1, updatedAt: at };
+    this.movements.set(id, saved);
+    return saved;
+  }
+  async deleteDraftMovement(id: string, revision: number) {
+    const current = this.movements.get(id);
+    if (!current || current.revision !== revision || current.status !== "draft") throw new ConflictError("El movimiento ha cambiado o ya no es un borrador");
+    this.movements.delete(id);
+  }
+  async allocation(id: string) { return this.allocations.get(id) ?? null; }
+  async allocationByIdempotencyKey(key: string) { return [...this.allocations.values()].find(item => item.idempotencyKey === key) ?? null; }
+  async reversalFor(id: string) { return [...this.allocations.values()].find(item => item.reversalOf === id) ?? null; }
+  async activeAllocation(movementId: string, obligationId: string) {
+    const reversals = new Set([...this.allocations.values()].flatMap(item => item.reversalOf ? [item.reversalOf] : []));
+    return [...this.allocations.values()].find(item => item.cashMovementId === movementId && item.obligationId === obligationId && item.reversalOf === null && !reversals.has(item.id)) ?? null;
+  }
+  async listAllocations(movementId: string, page: number, limit: number) {
+    const reversals = new Map([...this.allocations.values()].filter(item => item.reversalOf !== null).map(item => [item.reversalOf!, item]));
+    const items: CashAllocationListItem[] = [...this.allocations.values()].filter(item => item.cashMovementId === movementId && item.reversalOf === null)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+      .map(item => { const reversal = reversals.get(item.id); const obligation = this.obligations.get(item.obligationId)!; return { ...item, projectId: obligation.projectId, obligationSourceId: obligation.sourceId, reversed: Boolean(reversal), reversalReason: reversal?.reason ?? null }; });
+    return this.page(items, page, limit);
+  }
+  async addAllocation(value: NewCashAllocation) {
+    const duplicate = await this.allocationByIdempotencyKey(value.idempotencyKey);
+    if (duplicate) {
+      if (duplicate.cashMovementId === value.cashMovementId && duplicate.obligationId === value.obligationId && duplicate.amountCents === value.amountCents && duplicate.reversalOf === value.reversalOf && duplicate.reason === value.reason && duplicate.createdBy === value.createdBy) return duplicate;
+      throw new ConflictError("La clave idempotente corresponde a otra conciliación");
+    }
+    if (this.allocations.has(value.id) || (value.reversalOf && await this.reversalFor(value.reversalOf))) throw new ConflictError("La conciliación ya existe");
+    const saved: CashAllocation = { ...value, createdAt: this.now() };
+    this.allocations.set(saved.id, saved);
+    return saved;
+  }
+  private allocated(column: "cashMovementId" | "obligationId", id: string) {
+    return [...this.allocations.values()].filter(item => item[column] === id).reduce((sum, item) => sum + (item.reversalOf ? -item.amountCents : item.amountCents), 0);
+  }
+  async allocatedToMovement(id: string) { return this.allocated("cashMovementId", id); }
+  async allocatedToObligation(id: string) { return this.allocated("obligationId", id); }
+  async summaryInput(projectId: number): Promise<ProjectFinancialSummaryInput> {
+    const obligations = [...this.obligations.values()].filter(item => item.projectId === projectId && item.status === "posted");
+    const partyKind = (partyId: string) => this.parties.get(partyId)?.kind;
+    const allocated = (obligationId: string) => this.allocated("obligationId", obligationId);
+    const sum = (predicate: (item: FinancialObligation) => boolean, amount: (item: FinancialObligation) => number) => obligations.filter(predicate).reduce((total, item) => total + amount(item), 0);
+    const receivable = (item: FinancialObligation) => item.direction === "receivable";
+    const payable = (item: FinancialObligation) => item.direction === "payable" && partyKind(item.partyId) !== "client";
+    const approvedPlans = [...this.costPlanEntries.values()].filter(item => item.projectId === projectId && item.status === "approved" && (item.kind === "commitment" || item.planVersionStatus === "approved"));
+    const budget = approvedPlans.filter(item => item.kind === "budget");
+    return {
+      initialContractNetCents: sum(item => receivable(item) && item.sourceType === "estimate", item => item.baseCents),
+      approvedChangeOrdersNetCents: sum(item => receivable(item) && item.sourceType === "change_order", item => item.baseCents),
+      customerObligationsGrossCents: sum(item => receivable(item) && partyKind(item.partyId) === "client", item => item.grossCents),
+      customerReceiptsCents: sum(item => receivable(item) && partyKind(item.partyId) === "client", item => allocated(item.id)),
+      approvedCostBudgetNetCents: budget.length ? budget.reduce((total, item) => total + item.amountCents, 0) : null,
+      committedCostNetCents: approvedPlans.filter(item => item.kind === "commitment").reduce((total, item) => total + item.amountCents, 0),
+      incurredCostNetCents: sum(payable, item => item.baseCents), supplierObligationsGrossCents: sum(payable, item => item.grossCents),
+      supplierPaymentsCents: sum(payable, item => allocated(item.id)),
+    };
+  }
+  async transaction<T>(operation: (repository: ProjectFinanceRepository) => Promise<T>): Promise<T> {
+    const snapshot = [new Map(this.parties), new Map(this.costPlanVersions), new Map(this.costPlanEntries), new Map(this.obligations), new Map(this.movements), new Map(this.allocations)] as const;
+    try { return await operation(this); }
+    catch (error) {
+      [this.parties, this.costPlanVersions, this.costPlanEntries, this.obligations, this.movements, this.allocations] = snapshot;
+      throw error;
+    }
+  }
+}
