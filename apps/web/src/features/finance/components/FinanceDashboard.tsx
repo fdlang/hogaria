@@ -1,9 +1,12 @@
 import { useDeferredValue, useEffect, useState, type ReactNode } from "react";
+import { calculateProjectCashForecast } from "@reformapro/domain";
 import type { ProjectsApi, ProjectDTO } from "@/features/projects/api/projects.api";
+import type { SalesApi } from "@/features/sales/api/sales.api";
+import { EstimateDocuments } from "@/features/sales/components/EstimateContent";
 import type { UsersApi } from "@/features/users/api/users.api";
 import { useResource } from "@/shared/hooks/useResource";
 import { formatDate, formatMoney } from "@/shared/lib/formatters";
-import { Badge, Button, EmptyState, Input, Select, Spinner } from "@/shared/ui";
+import { Badge, Button, EmptyState, Input, Modal, Select, Spinner } from "@/shared/ui";
 import { DataTable, type ColumnDef } from "@/shared/ui/data-table";
 import { PageHeader } from "@/shared/ui/page-header";
 import { StatCard } from "@/shared/ui/stat-card";
@@ -14,7 +17,7 @@ import "../finance.css";
 import { AllocationFormModal, AllocationHistoryModal, CorrectionReasonModal, MovementFormModal, ObligationFormModal, PartyFormModal } from "./FinanceForms";
 import { CostPlanEntryFormModal } from "./CostPlanForms";
 
-type Tab = "summary" | "cost-plan" | "obligations" | "movements" | "parties";
+type Tab = "summary" | "forecast" | "cost-plan" | "obligations" | "movements" | "parties";
 const cents = (value: number) => formatMoney(value / 100);
 const obligationStatus: Record<ObligationStatus, { label: string; color: string }> = {
   draft: { label: "Borrador", color: "#71685e" }, posted: { label: "Contabilizada", color: "#47715c" }, voided: { label: "Anulada", color: "#a5463e" },
@@ -28,7 +31,7 @@ const costPlanStatus: Record<CostPlanStatus, { label: string; color: string }> =
 const partyKind: Record<PartyKind, string> = { client: "Cliente", supplier: "Proveedor", professional: "Profesional", other: "Otro" };
 const sourceLabel: Record<string, string> = { estimate: "Presupuesto", change_order: "Orden de cambio", supplier_invoice: "Factura de proveedor", expense_receipt: "Justificante de gasto", work_entry: "Parte de trabajo", opening_balance: "Saldo inicial" };
 
-export function FinanceDashboard({ api, projectsApi, usersApi }: { api: FinanceApi; projectsApi: ProjectsApi; usersApi: UsersApi }) {
+export function FinanceDashboard({ api, projectsApi, usersApi, salesApi }: { api: FinanceApi; projectsApi: ProjectsApi; usersApi: UsersApi; salesApi: SalesApi }) {
   const [projectSearch, setProjectSearch] = useState("");
   const [projectPage, setProjectPage] = useState(1);
   const deferredProjectSearch = useDeferredValue(projectSearch);
@@ -38,6 +41,7 @@ export function FinanceDashboard({ api, projectsApi, usersApi }: { api: FinanceA
   );
   const { push } = useNotifications();
   const [projectId, setProjectId] = useState<number | null>(null);
+  const [estimatePreviewId, setEstimatePreviewId] = useState<number | null>(null);
   const [tab, setTab] = useState<Tab>("summary");
   const [partyForm, setPartyForm] = useState(false); const [obligationForm, setObligationForm] = useState(false); const [movementForm, setMovementForm] = useState(false);
   const [costPlanForm, setCostPlanForm] = useState<CostPlanKind | null>(null);
@@ -64,15 +68,16 @@ export function FinanceDashboard({ api, projectsApi, usersApi }: { api: FinanceA
           <span>Página {projects.data.page} de {projects.data.pages}</span>
           <Button small variant="ghost" disabled={projectPage >= projects.data.pages || projects.loading} onClick={() => setProjectPage(value => value + 1)}>Siguiente</Button>
         </nav>}
-        {project && <p><strong>{project.nombre}</strong><span>{project.estado.replace("_", " ")} · {project.archivedAt ? "Archivada" : "Activa"}</span></p>}
+        {project && <div className="finance-project-picker__selection"><p><strong>{project.nombre}</strong><span>{project.estado.replace("_", " ")} · {project.archivedAt ? "Archivada" : "Activa"}</span></p><Button small variant="ghost" disabled={!project.estimateId} onClick={() => project.estimateId && setEstimatePreviewId(project.estimateId)}>{project.estimateId ? "Ver presupuesto contractual" : "Presupuesto no disponible"}</Button></div>}
       </div>
       {projects.error && <div role="alert" className="finance-error"><p>{projects.error}</p><Button small variant="ghost" onClick={() => void projects.refresh()}>Reintentar</Button></div>}
       <nav className="finance-tabs" aria-label="Secciones del control económico">
-        {([['summary', 'Resumen'], ['cost-plan', 'Plan de costes'], ['obligations', 'Documentos'], ['movements', 'Caja global'], ['parties', 'Contrapartes']] as const).map(([id, label]) =>
+        {([['summary', 'Resumen'], ['forecast', 'Previsión de caja'], ['cost-plan', 'Plan de costes'], ['obligations', 'Documentos'], ['movements', 'Caja real'], ['parties', 'Contrapartes']] as const).map(([id, label]) =>
           <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>)}
       </nav>
       <div className="finance-panel">
         {tab === "summary" && (project ? <SummaryPanel api={api} project={project} /> : projects.loading ? <Loading /> : <EmptyState title="Selecciona una obra" hint="El resumen económico se calcula a partir de sus documentos y movimientos confirmados." />)}
+        {tab === "forecast" && (project ? <CashForecastPanel api={api} project={project} refreshVersion={refreshVersion} onDocuments={() => setTab("obligations")} onCash={() => setTab("movements")} onNewMovement={() => setMovementForm(true)} /> : projects.loading ? <Loading /> : <EmptyState title="Selecciona una obra" hint="Elige una obra para consultar sus cobros y pagos previstos." />)}
         {tab === "cost-plan" && (project ? <CostPlanPanel api={api} project={project} refreshVersion={refreshVersion} onCreate={setCostPlanForm} /> : projects.loading ? <Loading /> : <EmptyState title="Selecciona una obra" />)}
         {tab === "obligations" && (project ? <ObligationsPanel api={api} projectId={project.id} refreshVersion={refreshVersion} onVoid={item => setCorrection({ kind: "obligation", item })} /> : projects.loading ? <Loading /> : <EmptyState title="Selecciona una obra" />)}
         {tab === "movements" && <MovementsPanel api={api} refreshVersion={refreshVersion} onReconcile={setAllocationMovement} onHistory={setHistoryMovement} onReverse={item => setCorrection({ kind: "movement", item })} />}
@@ -86,8 +91,18 @@ export function FinanceDashboard({ api, projectsApi, usersApi }: { api: FinanceA
       {historyMovement && <AllocationHistoryModal api={api} movement={historyMovement} projectName={id => projects.data?.items.find(item => item.id === id)?.nombre ?? `Obra #${id}`} onClose={() => setHistoryMovement(null)} onUpdated={() => { setHistoryMovement(null); setRefreshVersion(value => value + 1); push("Conciliación revertida; el importe vuelve a estar pendiente.", "success"); }} />}
       {correction?.kind === "obligation" && <CorrectionReasonModal title="Anular documento" description="El documento seguirá visible como anulado y no podrá recuperarse. Solo puede anularse si no mantiene conciliaciones activas." actionLabel="Anular documento" onClose={() => setCorrection(null)} onSubmit={async reason => { await api.voidObligation(correction.item.id, correction.item.revision, reason); setCorrection(null); setRefreshVersion(value => value + 1); push("Documento anulado con trazabilidad.", "success"); }} />}
       {correction?.kind === "movement" && <CorrectionReasonModal title="Revertir movimiento" description="El movimiento seguirá visible como revertido. Solo puede revertirse cuando todas sus conciliaciones hayan sido compensadas." actionLabel="Revertir movimiento" onClose={() => setCorrection(null)} onSubmit={async reason => { await api.reverseMovement(correction.item.id, correction.item.revision, reason); setCorrection(null); setRefreshVersion(value => value + 1); push("Movimiento revertido con trazabilidad.", "success"); }} />}
+      {estimatePreviewId && <ProjectEstimateModal api={salesApi} estimateId={estimatePreviewId} onClose={() => setEstimatePreviewId(null)} />}
     </section>
   );
+}
+
+function ProjectEstimateModal({ api, estimateId, onClose }: { api: SalesApi; estimateId: number; onClose: () => void }) {
+  const estimate = useResource(signal => api.estimate(estimateId, signal), [api, estimateId]);
+  return <Modal open onClose={onClose} title="Presupuesto contractual de la obra" width={940} className="finance-estimate-modal">
+    {estimate.loading && <Loading />}
+    {estimate.error && <ErrorState message={estimate.error} retry={estimate.refresh} />}
+    {estimate.data && <EstimateDocuments api={api} item={estimate.data} />}
+  </Modal>;
 }
 
 function SummaryPanel({ api, project }: { api: FinanceApi; project: ProjectDTO }) {
@@ -109,6 +124,54 @@ function SummaryPanel({ api, project }: { api: FinanceApi; project: ProjectDTO }
     </div>
     <p className="finance-disclaimer">Control interno sujeto a validación contable y fiscal. Los importes se calculan desde registros confirmados; no sustituyen la contabilidad oficial.</p>
   </>;
+}
+
+function CashForecastPanel({ api, project, refreshVersion, onDocuments, onCash, onNewMovement }: {
+  api: FinanceApi; project: ProjectDTO; refreshVersion: number;
+  onDocuments: () => void; onCash: () => void; onNewMovement: () => void;
+}) {
+  const summary = useResource(signal => api.projectSummary(project.id, signal), [api, project.id, refreshVersion]);
+  const receivables = useResource(signal => api.obligations({ page: 1, limit: 100, projectId: project.id, direction: "receivable", status: "posted" }, signal), [api, project.id, refreshVersion]);
+  const payables = useResource(signal => api.obligations({ page: 1, limit: 100, projectId: project.id, direction: "payable", status: "posted" }, signal), [api, project.id, refreshVersion]);
+  if (summary.loading) return <Loading />;
+  if (summary.error) return <ErrorState message={summary.error} retry={summary.refresh} />;
+  if (!summary.data) return <EmptyState title="Sin previsión disponible" />;
+
+  const forecast = calculateProjectCashForecast(summary.data);
+  const expectedContractBaseCents = Math.round((project.financialSummary?.baseAmount ?? project.presupuesto ?? 0) * 100);
+  const unregisteredContractCents = Math.max(0, expectedContractBaseCents - summary.data.contractedRevenueCents);
+  const pending = (items: FinancialObligationDTO[] | undefined) => (items ?? []).filter(item => item.grossCents > item.allocatedCents);
+  const expectedReceivables = pending(receivables.data?.items);
+  const expectedPayables = pending(payables.data?.items);
+  const columns: ColumnDef<FinancialObligationDTO>[] = [
+    { key: "document", header: "Documento", render: row => <><strong>{sourceLabel[row.sourceType] ?? row.sourceType}</strong><small className="finance-cell-note">{row.sourceId}</small></> },
+    { key: "party", header: "Contraparte", render: row => row.partyName },
+    { key: "outstanding", header: "Pendiente", align: "right", render: row => <strong>{cents(row.grossCents - row.allocatedCents)}</strong> },
+  ];
+
+  return <section>
+    <div className="finance-section-heading">
+      <div><h2 className="finance-section-title">Previsión de caja</h2><p className="finance-section-description">Separa el dinero ya cobrado o pagado de los importes que todavía se esperan. No altera la caja real.</p></div>
+      <div className="finance-row-actions"><Button small variant="ghost" onClick={onCash}>Ver caja real</Button><Button small onClick={onNewMovement}>Registrar cobro o pago</Button></div>
+    </div>
+    <div className="finance-stat-grid finance-forecast-stats">
+      <StatCard label="Caja real de la obra" value={cents(forecast.currentCashPositionCents)} hint="Cobros menos pagos conciliados" accent={forecast.currentCashPositionCents >= 0 ? "#47715c" : "#a5463e"} />
+      <StatCard label="Cobros previstos" value={cents(forecast.expectedInflowsCents)} hint="Documentos pendientes de clientes" accent="#a36a42" />
+      <StatCard label="Pagos previstos" value={cents(forecast.expectedOutflowsCents)} hint="Documentos pendientes de proveedores" accent="#8b674f" />
+      <StatCard label="Caja proyectada" value={cents(forecast.projectedCashPositionCents)} hint="Caja real + cobros previstos − pagos previstos" accent={forecast.projectedCashPositionCents >= 0 ? "#47715c" : "#a5463e"} />
+    </div>
+    {unregisteredContractCents > 1 && <div className="finance-integrity-warning" role="alert"><div><strong>Contrato histórico pendiente de regularizar</strong><p>La obra contiene {cents(unregisteredContractCents)} sin IVA que todavía no figuran como derecho de cobro. No se incluyen en la previsión para evitar duplicidades.</p></div><Button small variant="ghost" onClick={onDocuments}>Revisar documentos</Button></div>}
+    <div className="finance-forecast-grid">
+      <article><div className="finance-forecast-heading"><div><h3>Cobros pendientes</h3><p>Presupuestos y ampliaciones ya aceptados.</p></div><strong>{cents(forecast.expectedInflowsCents)}</strong></div>
+        <DataTable data={expectedReceivables} columns={columns} rowKey={row => row.id} loading={receivables.loading} error={receivables.error} emptyMessage="No hay cobros pendientes para esta obra" />
+      </article>
+      <article><div className="finance-forecast-heading"><div><h3>Pagos pendientes</h3><p>Facturas y gastos contabilizados aún no pagados.</p></div><strong>{cents(forecast.expectedOutflowsCents)}</strong></div>
+        <DataTable data={expectedPayables} columns={columns} rowKey={row => row.id} loading={payables.loading} error={payables.error} emptyMessage="No hay pagos pendientes para esta obra" />
+      </article>
+    </div>
+    {((receivables.data?.pages ?? 0) > 1 || (payables.data?.pages ?? 0) > 1) && <p className="finance-form__notice">Hay más de 100 documentos. Consulta la pestaña Documentos para revisar el histórico completo; los totales de previsión sí incluyen todos los registros.</p>}
+    <p className="finance-disclaimer">Previsión interna sin calendario de vencimientos. Las fechas previstas se incorporarán cuando cada documento disponga de fecha de vencimiento validada.</p>
+  </section>;
 }
 
 function CostPlanPanel({ api, project, refreshVersion, onCreate }: { api: FinanceApi; project: ProjectDTO; refreshVersion: number; onCreate: (kind: CostPlanKind) => void }) {
@@ -193,7 +256,7 @@ function MovementsPanel({ api, refreshVersion, onReconcile, onHistory, onReverse
     { key: "allocated", header: "Conciliado", align: "right", render: row => <>{cents(row.allocatedCents)}<small className="finance-cell-note">Sin asignar {cents(Math.max(0, row.amountCents - row.allocatedCents))}</small></> },
     { key: "status", header: "Estado", render: row => <Badge color={movementStatus[row.status].color}>{movementStatus[row.status].label}</Badge> },
   ];
-  return <ListPanel title="Caja global" description="Cobros y pagos de toda la empresa. Su conciliación con documentos determina a qué obra afectan." search={search} setSearch={value => { setSearch(value); setPage(1); }} filter={<><Select aria-label="Estado del movimiento" value={status} onChange={event => { setStatus(event.target.value as typeof status); setPage(1); }}><option value="">Todos los estados</option><option value="draft">Borrador</option><option value="confirmed">Confirmado</option><option value="reversed">Revertido</option></Select><label className="finance-check"><input type="checkbox" checked={pending} onChange={event => { setPending(event.target.checked); setPage(1); }} /> Solo pendientes de conciliar</label></>}>
+  return <ListPanel title="Caja real de la empresa" description="Cobros y pagos realmente registrados. Su conciliación con documentos determina a qué obra afectan." search={search} setSearch={value => { setSearch(value); setPage(1); }} filter={<><Select aria-label="Estado del movimiento" value={status} onChange={event => { setStatus(event.target.value as typeof status); setPage(1); }}><option value="">Todos los estados</option><option value="draft">Borrador</option><option value="confirmed">Confirmado</option><option value="reversed">Revertido</option></Select><label className="finance-check"><input type="checkbox" checked={pending} onChange={event => { setPending(event.target.checked); setPage(1); }} /> Solo pendientes de conciliar</label></>}>
     <DataTable data={resource.data?.items ?? []} columns={columns} rowKey={row => row.id} loading={resource.loading} error={resource.error} emptyMessage="No hay movimientos que coincidan con los filtros" actions={row => row.status === "draft" ? <div className="finance-row-actions"><Button small variant="ghost" loading={discardingId === row.id} disabled={confirmingId !== null || discardingId !== null} onClick={async () => { const accepted = await confirm({ title: "Eliminar borrador", message: <>Se eliminará el borrador de <strong>{row.partyName}</strong> por <strong>{cents(row.amountCents)}</strong>. No afectará a la caja porque todavía no está confirmado.</>, confirmLabel: "Eliminar", variant: "danger" }); if (!accepted) return; setDiscardingId(row.id); try { await api.discardMovement(row.id, row.revision); push("Borrador eliminado.", "success"); await resource.refresh(); } catch (cause) { push((cause as { message?: string }).message ?? "No se pudo eliminar.", "error"); } finally { setDiscardingId(null); } }}>Eliminar</Button><Button small loading={confirmingId === row.id} disabled={confirmingId !== null || discardingId !== null} onClick={async () => { const accepted = await confirm({ title: "Confirmar movimiento", message: <>El {row.direction === "inflow" ? "cobro" : "pago"} de <strong>{row.partyName}</strong> por <strong>{cents(row.amountCents)}</strong> quedará inmutable. Después podrás conciliarlo con sus documentos.</>, confirmLabel: "Confirmar" }); if (!accepted) return; setConfirmingId(row.id); try { await api.confirmMovement(row.id, row.revision); push("Movimiento confirmado.", "success"); await resource.refresh(); } catch (cause) { push((cause as { message?: string }).message ?? "No se pudo confirmar.", "error"); } finally { setConfirmingId(null); } }}>Confirmar</Button></div> : row.status === "confirmed" ? <div className="finance-row-actions"><Button small variant="ghost" onClick={() => onHistory(row)}>Histórico</Button>{row.allocatedCents < row.amountCents && <Button small onClick={() => onReconcile(row)}>Conciliar</Button>}{row.allocatedCents === 0 && <Button small variant="ghost" onClick={() => onReverse(row)}>Revertir</Button>}</div> : row.status === "reversed" ? <Button small variant="ghost" onClick={() => onHistory(row)}>Histórico</Button> : undefined} />
     <Pagination value={resource.data} page={page} setPage={setPage} loading={resource.loading} />
   </ListPanel>;

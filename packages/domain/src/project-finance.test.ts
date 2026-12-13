@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   calculateCashAllocation,
+  calculateProjectCashForecast,
   calculateProjectFinancialSummary,
   canTransitionCashMovement,
   canDiscardCashMovement,
@@ -115,6 +116,19 @@ describe("project financial governance", () => {
       supplierPrepaymentCents: 0,
       projectedMarginCents: 400_000,
       currentCashPositionCents: 520_000,
+    });
+  });
+
+  it("keeps expected flows outside current cash and calculates the projected position", () => {
+    expect(calculateProjectCashForecast({
+      currentCashPositionCents: 520_000,
+      receivableCents: 131_000,
+      payableCents: 106_500,
+    })).toEqual({
+      currentCashPositionCents: 520_000,
+      expectedInflowsCents: 131_000,
+      expectedOutflowsCents: 106_500,
+      projectedCashPositionCents: 544_500,
     });
   });
 

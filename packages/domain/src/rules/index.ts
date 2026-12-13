@@ -436,6 +436,13 @@ const RULE_DEFINITIONS = [
     implementation: ["packages/domain/src/project-finance.ts", "apps/api/database/project-finance.sql", "apps/api/src/application/use-cases/project-finance.use-cases.ts", "apps/api/src/infrastructure/database/postgresProjectFinanceStore.ts", "apps/api/src/interfaces/http/projectFinanceController.ts", "apps/web/src/features/finance/components/FinanceDashboard.tsx"], tests: ["packages/domain/src/project-finance.test.ts", "apps/api/src/application/use-cases/project-finance.use-cases.test.ts", "apps/api/src/infrastructure/database/project-finance.migration.test.ts", "apps/api/src/interfaces/http/projectFinanceController.test.ts"],
   },
   {
+    id: "HOG-FIN-008", description: "La caja real solo incorpora cobros y pagos conciliados; la previsión suma derechos de cobro pendientes y resta obligaciones de pago pendientes sin alterar el saldo real.", origin: "legal_fiscal", owner: "administracion", status: "draft",
+    blockedReason: "La presentación es control interno y el calendario de vencimientos queda pendiente de definir y validar con el gestor.",
+    assumption: "Un presupuesto aceptado genera una expectativa de cobro, pero no dinero disponible hasta que exista un movimiento confirmado y conciliado.", validScale: "Una entidad en euros, sin financiación, devoluciones ni fechas de vencimiento; revisar al incorporar esos flujos.", validFrom: "2026-12-13", validUntil: null, nextReview: "2027-03-13", reviewedAt: "2026-12-13", externalValidation: "gestor",
+    metrics: [metric("cash_forecast_contract_gap", "Contrato aceptado sin derecho de cobro asociado", "database"), metric("cash_forecast_variance", "Diferencia entre caja proyectada y caja realizada")],
+    implementation: ["packages/domain/src/project-finance.ts", "apps/web/src/features/finance/components/FinanceDashboard.tsx"], tests: ["packages/domain/src/project-finance.test.ts"],
+  },
+  {
     id: "HOG-BIL-001", description: "Facturas y cobros usarán estados explícitos y solo transiciones autorizadas cuando se active el módulo.", origin: "legal_fiscal", owner: "administracion", status: "draft",
     blockedReason: "El control económico interno ya persiste obligaciones, movimientos y conciliaciones, pero la emisión de facturas fiscales sigue fuera de alcance hasta la validación del gestor.",
     assumption: "La tesorería interna se mantiene separada de la emisión fiscal de facturas.", validScale: "Una entidad fiscal y pagos en euros; pendiente de validar por gestor antes de activar la facturación fiscal.", validFrom: "2026-09-26", validUntil: null, nextReview: "2027-03-12", externalValidation: "gestor",

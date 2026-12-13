@@ -4,6 +4,8 @@ import { parseProject, parseProjectPage } from "./projects.api";
 
 const project = {
   id: 7,
+  estimateId: 91,
+  clienteId: 12,
   revision: 2,
   nombre: "Reforma",
   descripcion: "Baño",
@@ -20,11 +22,12 @@ const project = {
 
 describe("contrato HTTP de obras", () => {
   it("acepta la vista de cliente sin asignaciones profesionales", () => {
-    expect(parseProject(project)).toMatchObject({ id: 7, estado: "en_curso" });
+    expect(parseProject(project)).toMatchObject({ id: 7, estimateId: 91, estado: "en_curso" });
   });
 
   it("rechaza estados y estructuras inesperadas", () => {
     expect(() => parseProject({ ...project, estado: "desconocido" })).toThrow(ApiContractError);
+    expect(() => parseProject({ ...project, estimateId: "91" })).toThrow(ApiContractError);
     expect(() => parseProjectPage({ items: [{ ...project, progreso: "35" }], total: 1, page: 1, limit: 20, pages: 1 })).toThrow(ApiContractError);
   });
 

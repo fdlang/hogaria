@@ -263,6 +263,39 @@ export interface ProjectFinancialSummary {
   currentCashPositionCents: number;
 }
 
+export interface ProjectCashForecastInput {
+  currentCashPositionCents: number;
+  receivableCents: number;
+  payableCents: number;
+}
+
+export interface ProjectCashForecast {
+  currentCashPositionCents: number;
+  expectedInflowsCents: number;
+  expectedOutflowsCents: number;
+  projectedCashPositionCents: number;
+}
+
+/**
+ * Business rule: cash already reconciled remains separate from outstanding
+ * receivables and payables. Origin: business/accounting control. Assumption:
+ * posted documents are expected future flows, never current cash. Valid from
+ * 2026-12-13. Next review: 2027-03-13 (accounting adviser validation pending).
+ */
+export function calculateProjectCashForecast(input: ProjectCashForecastInput): ProjectCashForecast {
+  assertSafeCalculation(input.currentCashPositionCents, "currentCashPositionCents");
+  assertCents(input.receivableCents, "receivableCents");
+  assertCents(input.payableCents, "payableCents");
+  const projectedCashPositionCents = input.currentCashPositionCents + input.receivableCents - input.payableCents;
+  assertSafeCalculation(projectedCashPositionCents, "projectedCashPositionCents");
+  return {
+    currentCashPositionCents: input.currentCashPositionCents,
+    expectedInflowsCents: input.receivableCents,
+    expectedOutflowsCents: input.payableCents,
+    projectedCashPositionCents,
+  };
+}
+
 export function calculateProjectFinancialSummary(
   input: ProjectFinancialSummaryInput,
 ): ProjectFinancialSummary {

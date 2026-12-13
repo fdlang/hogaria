@@ -43,6 +43,12 @@ export const parseEstimateList = (value: unknown): EstimateDTO[] => {
   return value.map(item => ({ ...item, motivoAnulacion: item.motivoAnulacion ?? null })) as EstimateDTO[];
 };
 
+const parseEstimate = (value: unknown): EstimateDTO => {
+  const parsed = parseEstimateList([value]);
+  if (!parsed[0]) throw new ApiContractError("el presupuesto");
+  return parsed[0];
+};
+
 const isCatalogItem = (item: unknown): item is CatalogItemDTO => isRecord(item) &&
   Number.isSafeInteger(item.id) && typeof item.reference === "string" && typeof item.category === "string" &&
   typeof item.description === "string" && ["m²", "ml", "ud", "h", "global"].includes(String(item.unit)) &&
@@ -109,6 +115,7 @@ export class SalesApi {
     archiveCatalogItem(id: number, expectedUpdatedAt: string) { return this.http.delete<CatalogItemDTO>(`/catalog/${id}?expectedUpdatedAt=${encodeURIComponent(expectedUpdatedAt)}`); }
   createOpportunity(input: Omit<OpportunityDTO, "id" | "createdAt" | "updatedAt">) { return this.http.post<OpportunityDTO>("/opportunities", input); }
   async estimates(page = 0, search = "", status = "") { return parseEstimateList(await this.http.get<unknown>(`/estimates?page=${page}&search=${encodeURIComponent(search)}&status=${encodeURIComponent(status)}`)); }
+  async estimate(id: number, signal?: AbortSignal) { return parseEstimate(await this.http.get<unknown>(`/estimates/${id}`, signal)); }
   async estimatesPage(page = 0, search = "", status = "") {
     const result = parseEstimateList(await this.http.get<unknown>(`/estimates?page=${page}&limit=21&search=${encodeURIComponent(search)}&status=${encodeURIComponent(status)}`));
     return { items: result.slice(0, 20), hasNext: result.length > 20 };

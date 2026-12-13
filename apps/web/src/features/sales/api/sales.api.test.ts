@@ -23,6 +23,19 @@ const draft: EstimateDraftDTO = {
 };
 
 describe("SalesApi", () => {
+  it("loads one contractual estimate for contextual PDF previews", async () => {
+    const http = createHttp();
+    vi.mocked(http.get).mockResolvedValue({
+      id: 7, numero: "HOG-2026-7", clienteNombre: "Cliente", titulo: "Reforma", estado: "aceptado",
+      versionActual: 2, motivoRechazo: null, motivoAnulacion: null, propuesta: null,
+      createdAt: "2026-12-01T10:00:00.000Z", updatedAt: "2026-12-12T10:00:00.000Z",
+    });
+    const api = new SalesApi(http);
+
+    await expect(api.estimate(7)).resolves.toMatchObject({ id: 7, versionActual: 2 });
+    expect(http.get).toHaveBeenCalledWith("/estimates/7", undefined);
+  });
+
   it("uses the public catalogue endpoint for the estimate wizard", async () => {
     const http = createHttp();
     vi.mocked(http.get).mockResolvedValue({ items: [], total: 0, page: 0, limit: 20, pages: 1 });
