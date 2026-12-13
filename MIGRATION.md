@@ -29,6 +29,7 @@ api/             Entrypoints serverless de Vercel
 | Presupuestos y versiones | `sales.use-cases.ts`, `estimate-document.use-cases.ts` y `features/sales/` |
 | Obras y asignaciones | `project.use-cases.ts`, `project-professionals.use-cases.test.ts` y `features/projects/` |
 | Jornadas, tarifas y costes | `work-tracking.use-cases.ts`, `postgresWorkStore.ts` y `features/work/` |
+| Control económico por obra | `project-finance.use-cases.ts`, `postgresProjectFinanceStore.ts` y `features/finance/` |
 | Documentos privados | `file.use-cases.ts`, `professional-document.use-cases.ts`, `blobCleanupQueue.ts` y Vercel Blob |
 | Solicitudes comerciales | `solicitud.use-cases.ts` y `features/solicitudes/` |
 | Auditoría | `infrastructure/audit/`, repositorios PostgreSQL y `features/audit/` |
@@ -47,10 +48,12 @@ npm run db:migrate --workspace @reformapro/api
 ```
 
 Las migraciones incrementales actuales preservan el histórico de obras y
-jornadas, añaden revisión optimista a las órdenes de cambio y mantienen una
-cola durable para reconciliar objetos Blob sin metadatos. Son compatibles con
-la versión anterior durante el despliegue y deben aplicarse antes de activar el
-nuevo artefacto.
+jornadas, añaden revisión optimista a las órdenes de cambio, mantienen una cola
+durable para reconciliar objetos Blob sin metadatos y crean el libro interno de
+documentos, caja, conciliaciones y planes de costes. Son compatibles con la
+versión anterior durante el despliegue y deben aplicarse antes de activar el
+nuevo artefacto. La regularización de contratos e hitos históricos se ejecuta
+desde la aplicación y no requiere una migración adicional de esquema.
 
 No se deben ejecutar migraciones de producción desde una sesión de desarrollo
 sin copia verificada, ventana de cambio y autorización explícita.
@@ -62,6 +65,8 @@ sin copia verificada, ventana de cambio y autorización explícita.
 - La sesión respeta la expiración emitida por la API.
 - Autenticación y listados de presupuestos validan contratos en runtime.
 - Los proyectos paginados se autorizan y filtran por propiedad o asignación en la API.
+- Control económico muestra el resumen aunque una comprobación contractual
+  histórica requiera revisión, sin convertir esa incidencia en un error global.
 - Las imágenes del portfolio tienen derivados responsivos; el vídeo destacado
   usa autoplay silencioso al entrar en pantalla y se pausa al salir.
 - Los flujos críticos disponen de pruebas Playwright en Chromium y WebKit.

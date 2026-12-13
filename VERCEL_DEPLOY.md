@@ -95,6 +95,11 @@ navegador del frontend. Aplica primero las migraciones y ejecuta
 push, comprueba que el despliegue esté `Ready`,
 que los alias `hogaria.design` y `www.hogaria.design` apunten a esa versión y
 realiza una comprobación funcional de landing, acceso y una ruta `/api`.
+Si el despliegue modifica Control económico, verifica además una obra nueva y
+otra histórica: el resumen debe cargar, el contrato pendiente debe ofrecer una
+vista previa antes de incorporarse y **Sincronizar presupuesto** debe recuperar
+los importes de las partidas sin cambiar los hitos ya completados. Estas
+regularizaciones de datos JSON no añaden una migración de esquema.
 
 ## Modo de mantenimiento
 

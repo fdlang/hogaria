@@ -176,6 +176,22 @@ Antes de habilitarlo, ejecuta la migración principal y configura las tarifas
 históricas de cada profesional. Los clientes no acceden a jornadas, tarifas ni
 costes internos.
 
+## Control económico por obra
+
+Administración dispone de un control interno separado de la contabilidad
+oficial: contrato y modificaciones aprobadas, presupuesto de costes,
+compromisos, documentos, cobros, pagos y conciliaciones se registran en
+céntimos y conservan trazabilidad. Aceptar un presupuesto crea un derecho de
+cobro, no un movimiento de caja; la caja solo cambia al confirmar y conciliar
+un cobro o pago.
+
+Las obras anteriores al módulo se incorporan mediante una acción administrativa
+explícita. La API reconstruye los importes desde la versión firmada y las
+modificaciones aprobadas, conserva sus fechas originales, evita duplicados y
+bloquea firmas, importes, saldos iniciales o históricos fiscales incompatibles.
+La sincronización de presupuesto completa importes e IVA de hitos antiguos sin
+cambiar su estado operativo y recalcula el progreso desde las partidas vigentes.
+
 ## Presupuestos: búsqueda y PDF
 
 El listado permite buscar, filtrar por estado y recorrer páginas de 20
