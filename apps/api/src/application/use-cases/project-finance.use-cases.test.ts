@@ -33,6 +33,21 @@ function setup(actor: User = admin) {
 }
 
 describe("ProjectFinanceUseCases", () => {
+  it("keeps the summary available while a historical initial contract is still missing", async () => {
+    const { service, store } = setup();
+    store.summaryInput = vi.fn(async () => ({
+      initialContractNetCents: 0, approvedChangeOrdersNetCents: 0, approvedChangeOrderReductionsNetCents: 5_000,
+      customerObligationsGrossCents: 0, customerReceiptsCents: 0, customerCreditsGrossCents: 6_050, customerRefundsCents: 0,
+      approvedCostBudgetNetCents: null, committedCostNetCents: 0, incurredCostNetCents: 0,
+      supplierObligationsGrossCents: 0, supplierPaymentsCents: 0,
+    }));
+    await expect(service.summary(admin.id, project.id)).resolves.toMatchObject({
+      contractedRevenueCents: 0,
+      customerCreditCents: 6_050,
+      currentCashPositionCents: 0,
+    });
+  });
+
   it("previews and idempotently reconstructs a historical signed contract without creating cash", async () => {
     const signedAt = new Date("2026-10-02T10:00:00.000Z");
     const contractProject = { ...project, revision: 3, estimateId: 9, nombre: "Obra histórica", presupuesto: Money.of(100), progreso: Percentage.zero(),

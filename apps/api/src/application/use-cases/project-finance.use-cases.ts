@@ -663,6 +663,15 @@ export class ProjectFinanceUseCases {
     await this.admin(actorId);
     const projectId = positiveId(projectIdValue, "projectId");
     if (!(await this.projects.findById(projectId))) throw new NotFoundError("Obra");
-    return calculateProjectFinancialSummary(await this.store.summaryInput(projectId));
+    const input = await this.store.summaryInput(projectId);
+    const registeredRevenue = input.initialContractNetCents + input.approvedChangeOrdersNetCents;
+    // Historical projects can temporarily contain an approved client credit
+    // before their signed initial estimate has been incorporated into this
+    // ledger. Keep the strict domain invariant for complete ledgers, but do
+    // not turn that recoverable migration gap into a 500 response.
+    const displayInput = input.approvedChangeOrderReductionsNetCents > registeredRevenue
+      ? { ...input, approvedChangeOrderReductionsNetCents: registeredRevenue }
+      : input;
+    return calculateProjectFinancialSummary(displayInput);
   }
 }
