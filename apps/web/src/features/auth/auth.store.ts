@@ -11,14 +11,14 @@ export interface AuthUser {
   email: string;
   nombre: string;
   rol: "admin" | "cliente" | "profesional";
-  profesion?: string;
+  profesion?: string | null;
   activo: boolean;
 }
 
 const authUser = (value: unknown, resource: string): AuthUser => {
   if (!isRecord(value) || !Number.isSafeInteger(value.id) || typeof value.email !== "string" ||
       typeof value.nombre !== "string" || !["admin", "cliente", "profesional"].includes(String(value.rol)) ||
-      typeof value.activo !== "boolean" || !(value.profesion === undefined || typeof value.profesion === "string"))
+      typeof value.activo !== "boolean" || !(value.profesion === undefined || value.profesion === null || typeof value.profesion === "string"))
     throw new ApiContractError(resource);
   return value as unknown as AuthUser;
 };

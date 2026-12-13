@@ -8,6 +8,7 @@ const user: AuthUser = {
   nombre: "Cliente Hogaria",
   rol: "cliente",
   activo: true,
+  profesion: null,
 };
 
 function createStorage(initialToken: string | null = null, initialExpiry: number | null = null, salesDraft = false) {
@@ -43,6 +44,13 @@ describe("AuthStore", () => {
     expect(storage.setItem).toHaveBeenCalledWith("rp_expires_at", expect.any(String));
     expect(store.getState()).toMatchObject({ status: "authenticated", user, error: null });
     expect(store.getState()).not.toHaveProperty("token");
+  });
+
+  it("accepts the nullable profession returned for clients and administrators", async () => {
+    const api = createApi(); const storage = createStorage(); const store = new AuthStore(api, storage);
+    vi.mocked(api.post).mockResolvedValue({ user: { ...user, profesion: null }, token: "signed-token", expiresAt: Date.now() + 60_000 });
+    await expect(store.signIn(user.email, "contraseña-segura")).resolves.toMatchObject({ profesion: null });
+    expect(store.getState()).toMatchObject({ status: "authenticated", error: null });
   });
 
   it("does not persist a failed login and returns a safe error message", async () => {

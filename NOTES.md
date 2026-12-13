@@ -1,5 +1,5 @@
-- Estado: módulo financiero interno y plan de costes cerrados y auditados el 12/12/2026; release de producción preparada.
-- Validación: typecheck y build raíz correctos; 331 pruebas API, 106 web y 45 dominio superadas.
+- Estado: módulo financiero interno y plan de costes desplegados; hotfix de contrato de sesión preparado el 13/12/2026.
+- Validación: typecheck y build raíz correctos; 331 pruebas API, 107 web y 45 dominio superadas.
 - Frontend: control económico por obra con resumen, plan de costes, documentos, caja, conciliaciones y contrapartes.
 - Frontend: cargas cancelables, timeout durante cuerpo HTTP, contratos runtime y búsqueda remota conservan selecciones válidas.
 - Plan de costes: presupuesto objetivo versionado; aprobación explícita de versión completa y compromisos aprobados por línea.
