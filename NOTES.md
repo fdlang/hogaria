@@ -1,15 +1,15 @@
-- Estado: regularización financiera, hitos históricos y resumen/previsión ante desfases históricos gobernados por `HOG-FIN-010`; detalle de previsión paginado a 50; pendiente de despliegue.
-- Validación: typecheck y build raíz correctos; 337 pruebas API, 109 web y 58 dominio superadas.
-- Plan de costes: presupuesto objetivo versionado; aprobación explícita de versión completa y compromisos aprobados por línea.
-- Plan de costes: estados de carga/error, revisión previa, confirmaciones, filtros, paginación, móvil y obras archivadas tratados explícitamente.
-- Integridad: revisiones optimistas, histórico inmutable e idempotencia por actor para previsiones, caja y conciliaciones.
-- Archivo: impide crear o aprobar costes nuevos; permite cancelaciones correctivas aprobada→cancelada con trazabilidad.
-- Ventas: contratos nuevos generan derechos de cobro transaccionales; los históricos se reconstruyen solo desde firma y cambios verificados, de forma explícita e idempotente.
-- Regularización: conserva fechas originales, no crea caja y bloquea importes, firmas, históricos fiscales o saldos iniciales conflictivos.
-- Producción: `project-finance.sql` y cuatro incrementales `project-finance-*` aplicadas el 12/12/2026; preflight remoto protegido por Vercel.
-- Seguridad: seed admin prohibido en producción; endpoints financieros exclusivos de administración activa y auditoría durable.
-- Fiscalidad: vigencia por día civil de Madrid; reglas fiscales y contables pendientes de validación por gestor.
-- Pendiente: desplegar y regularizar cada obra histórica desde su aviso; no requiere migración de base de datos.
-- Pendiente: definir segregación maker-checker antes de delegar finanzas entre varios administradores.
-- Pendiente: E2E financiero de navegador para 409, timeout, teclado y móvil; ampliar paginación de selectores remotos.
-- Pendiente transversal: valorar cookie `HttpOnly`; privacidad, retención y jornadas requieren validación profesional.
+- Estado: control económico interno operativo; resumen, previsión, caja, documentos, contrapartes y plan de costes integrados.
+- Validación base: typecheck/build correctos; 337 pruebas API, 109 web y 58 dominio superadas el 13/12/2026.
+- Plan de costes actual: presupuesto objetivo versionado, aprobación conjunta, compromisos por contraparte, correcciones trazables y archivo protegido.
+- Decisión: no es contabilidad oficial; criterios fiscales, IVA, facturación y margen deben validarse con el gestor.
+- Paso 1: desplegar `c448426`, probar Resumen/Previsión/Plan de costes y regularizar cada obra histórica desde su aviso.
+- Paso 2: diseñar y migrar localmente partidas de coste con cantidad, unidad, precio unitario y total derivado; conservar históricos.
+- Paso 3: añadir IVA parametrizado, fecha prevista de contratación, entrega y pago, con vigencia y zona horaria Madrid.
+- Paso 4: vincular ofertas, pedidos, facturas y justificantes privados a compromisos sin duplicar documentos ni permisos.
+- Paso 5: construir comparativa por obra y categoría: presupuesto aprobado, comprometido, registrado, desviación y margen.
+- Paso 6: incorporar alertas configurables de sobrecoste, vencimiento y desviación, con campana/email idempotentes.
+- Paso 7: importar Excel/CSV mediante previsualización, validación, deduplicación, confirmación y reversión trazable.
+- Paso 8: definir segregación maker-checker antes de delegar aprobaciones financieras entre varios administradores.
+- Paso 9: completar E2E financiero para 409, timeout, teclado, móvil, paginación remota y flujos archivados/correctivos.
+- Paso 10: cerrar pendientes transversales: cookie `HttpOnly`, privacidad/retención, jornadas y validación contable-fiscal profesional.
+- Control por módulo: regla de dominio y tests primero; migración solo local; luego auditoría paralela frontend/backend/ciberseguridad, correcciones, typecheck, tests y build antes de continuar.
