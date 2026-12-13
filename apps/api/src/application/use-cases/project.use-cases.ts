@@ -14,7 +14,7 @@ import { PermissionPolicy } from "@reformapro/domain/services";
 import { ClientContext } from "./auth.use-cases.js";
 import { projectChanges } from "./project-validation.js";
 import { canArchiveProject, canStartProject, projectStateViolation } from "@reformapro/domain";
-import { calculateContractProgress, createContractMilestones, hasContractMilestones, mergeContractMilestones } from "@reformapro/domain";
+import { applyApprovedScopeDeduction, calculateContractProgress, createContractMilestones, hasContractMilestones, mergeContractMilestones, reconcileContractMilestones } from "@reformapro/domain";
 
 // Direct creation is intentionally absent: projects originate from signed estimates.
 
@@ -77,6 +77,7 @@ export class UpdateProjectUseCase {
     }
 
     const allowedChanges = built as Partial<Project>;
+    let contractualCompletionChanged = false;
     if (allowedChanges.hitos) {
       const currentById = new Map(project.hitos.map(item => [item.id, item]));
       const submittedIds = new Set(allowedChanges.hitos.map(item => item.id));
@@ -88,6 +89,7 @@ export class UpdateProjectUseCase {
         if (current?.kind === "contractual") {
           if (item.nombre !== current.nombre) throw new ForbiddenError("Las partidas contractuales no se pueden renombrar");
           if (current.excludedAt && item.completado !== current.completado) throw new ForbiddenError("Una partida retirada no se puede completar");
+          if (item.completado !== current.completado) contractualCompletionChanged = true;
           return { ...current, completado: item.completado };
         }
         return { ...item, kind: current?.kind ?? "manual" };
@@ -100,7 +102,9 @@ export class UpdateProjectUseCase {
         : item);
     }
     const effectiveMilestones = allowedChanges.hitos ?? project.hitos;
-    const contractualProgress = calculateContractProgress(effectiveMilestones, project.legacyProgressFloor ?? 0);
+    const progressFloor = contractualCompletionChanged ? 0 : project.legacyProgressFloor ?? 0;
+    if (contractualCompletionChanged && project.legacyProgressFloor != null) allowedChanges.legacyProgressFloor = null;
+    const contractualProgress = calculateContractProgress(effectiveMilestones, progressFloor);
     if (contractualProgress !== null) allowedChanges.progreso = Percentage.of(contractualProgress);
     if (allowedChanges.estado && allowedChanges.estado !== project.estado) {
       const transitions: Record<Project["estado"], Project["estado"][]> = {
@@ -192,24 +196,31 @@ export class SynchronizeProjectMilestonesUseCase {
     const version = (await this.estimates.findVersions(estimate.id)).find(item => item.version === versionNumber);
     if (!version) throw new NotFoundError("Versión aceptada del presupuesto");
 
-    let milestones = mergeContractMilestones(project.hitos, createContractMilestones(
+    let expectedMilestones = createContractMilestones(
       version.snapshot.partidas,
       { type: "estimate", id: estimate.id, version: version.version },
       project.fechaFinPrevista,
-    ));
+    );
     const approvedOrders = (await this.changes.findByProject(project.id)).filter(item => item.estado === "aprobado");
     for (const order of approvedOrders) {
-      milestones = mergeContractMilestones(milestones, createContractMilestones(
-        order.payload.partidas,
-        { type: "change_order", id: order.id },
-        project.fechaFinPrevista,
-      ));
+      expectedMilestones = order.payload.scopeAdjustment?.type === "deduction"
+        ? applyApprovedScopeDeduction(expectedMilestones, order.payload, order.id, order.aprobadoAt ?? order.createdAt)
+        : mergeContractMilestones(expectedMilestones, createContractMilestones(
+            order.payload.partidas,
+            { type: "change_order", id: order.id },
+            project.fechaFinPrevista,
+          ));
     }
-    const legacyProgressFloor = hasContractMilestones(project.hitos)
+    const milestones = reconcileContractMilestones(project.hitos, expectedMilestones);
+    const inheritedLegacyProgressFloor = hasContractMilestones(project.hitos)
       ? project.legacyProgressFloor
       : project.progreso.value;
+    const legacyProgressFloor = inheritedLegacyProgressFloor === 100 && milestones.some(item => item.kind === "contractual" && !item.excludedAt && !item.completado)
+      ? null
+      : inheritedLegacyProgressFloor;
     const progress = calculateContractProgress(milestones, legacyProgressFloor ?? 0) ?? project.progreso.value;
-    if (milestones.length === project.hitos.length && progress === project.progreso.value) return project;
+    const milestonesChanged = milestones.length !== project.hitos.length || milestones.some((item, index) => item !== project.hitos[index]);
+    if (!milestonesChanged && progress === project.progreso.value) return project;
     const updated = await this.projects.update(project.id, {
       hitos: milestones,
       progreso: Percentage.of(progress),

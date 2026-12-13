@@ -27,8 +27,43 @@ export function mergeContractMilestones(
   current: readonly ProjectMilestone[],
   incoming: readonly ProjectMilestone[],
 ): ProjectMilestone[] {
+  const byId = new Map(incoming.map((item) => [item.id, item]));
+  const hydrated = current.map((item) => {
+    const source = byId.get(item.id);
+    if (!source || item.kind === "manual") return item;
+    const next: ProjectMilestone = {
+      ...item,
+      ...(item.kind === undefined && source.kind !== undefined ? { kind: source.kind } : {}),
+      ...(item.source === undefined && source.source !== undefined ? { source: source.source } : {}),
+      ...(item.weightCents === undefined && source.weightCents !== undefined ? { weightCents: source.weightCents } : {}),
+      ...(item.vatRate === undefined && source.vatRate !== undefined ? { vatRate: source.vatRate } : {}),
+    };
+    return next.kind === item.kind && next.source === item.source && next.weightCents === item.weightCents && next.vatRate === item.vatRate
+      ? item
+      : next;
+  });
   const known = new Set(current.map((item) => item.id));
-  return [...current, ...incoming.filter((item) => !known.has(item.id))];
+  return [...hydrated, ...incoming.filter((item) => !known.has(item.id))];
+}
+
+/** Rebuilds contractual amounts from their documents while preserving operational completion and manual milestones. */
+export function reconcileContractMilestones(
+  current: readonly ProjectMilestone[],
+  expected: readonly ProjectMilestone[],
+): ProjectMilestone[] {
+  const expectedById = new Map(expected.map(item => [item.id, item]));
+  const currentIds = new Set(current.map(item => item.id));
+  const reconciled = current.map(item => {
+    const source = expectedById.get(item.id);
+    if (!source || item.kind === "manual") return item;
+    const next = { ...source, completado: item.completado };
+    return item.nombre === next.nombre && item.kind === next.kind && item.source?.type === next.source?.type && item.source?.id === next.source?.id &&
+      item.source?.version === next.source?.version && item.source?.lineId === next.source?.lineId && item.weightCents === next.weightCents &&
+      item.vatRate === next.vatRate && item.excludedAt?.getTime() === next.excludedAt?.getTime() && item.excludedByChangeOrderId === next.excludedByChangeOrderId
+      ? item
+      : next;
+  });
+  return [...reconciled, ...expected.filter(item => !currentIds.has(item.id))];
 }
 
 export function hasContractMilestones(milestones: readonly ProjectMilestone[]): boolean {

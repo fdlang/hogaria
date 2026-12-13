@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyApprovedScopeDeduction, calculateContractProgress, createContractMilestones, mergeContractMilestones, scopeDeductionViolation } from "./project-progress.js";
+import { applyApprovedScopeDeduction, calculateContractProgress, createContractMilestones, mergeContractMilestones, reconcileContractMilestones, scopeDeductionViolation } from "./project-progress.js";
 
 const line = (id: string, descripcion: string, precioVentaUnitario: number) => ({
   id, categoria: "Obra", descripcion, cantidad: 1, unidad: "ud",
@@ -26,6 +26,24 @@ describe("contractual project progress", () => {
     expect(calculateContractProgress(once)).toBe(0);
     once[1]!.completado = true;
     expect(calculateContractProgress(once)).toBe(100);
+  });
+
+  it("hydrates amounts and tax on legacy contractual milestones without changing their completion", () => {
+    const generated = createContractMilestones([line("a", "Pintura", 125)], { type: "estimate", id: 8, version: 1 }, new Date());
+    const legacy = { id: generated[0]!.id, nombre: "Pintura", completado: false, fecha: new Date(), kind: "contractual" as const };
+    const merged = mergeContractMilestones([legacy], generated);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]).toMatchObject({ completado: false, weightCents: 12_500, vatRate: 21, source: generated[0]!.source });
+    expect(mergeContractMilestones(merged, generated)[0]).toBe(merged[0]);
+  });
+
+  it("reconstructs scope amounts without applying approved deductions twice", () => {
+    const original = createContractMilestones([line("a", "Pintura", 200)], { type: "estimate", id: 8, version: 1 }, new Date("2026-12-20"));
+    const deduction = { titulo: "Una pared menos", validezDias: 30, condicionesPago: "Cliente", garantia: "", notasCliente: "", notasInternas: "", partidas: [line("d", "Reducción", 50)], scopeAdjustment: { type: "deduction" as const, targetMilestoneId: original[0]!.id } };
+    const expected = applyApprovedScopeDeduction(original, deduction, 4, new Date("2026-12-13"));
+    const once = reconcileContractMilestones([{ ...expected[0]!, completado: false }], expected);
+    const twice = reconcileContractMilestones(once, expected);
+    expect(twice[0]).toMatchObject({ weightCents: 15_000, completado: false });
   });
 
   it("preserves the audited progress floor when a legacy project is regularized", () => {

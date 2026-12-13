@@ -72,12 +72,13 @@ describe("project professional assignments", () => {
       { id: "estimate:1:1:a", nombre: "Demolición", completado: false, fecha: date, kind: "contractual" as const, source: { type: "estimate" as const, id: 1, version: 1, lineId: "a" }, weightCents: 10_000 },
       { id: "estimate:1:1:b", nombre: "Instalación", completado: false, fecha: date, kind: "contractual" as const, source: { type: "estimate" as const, id: 1, version: 1, lineId: "b" }, weightCents: 30_000 },
     ];
-    const project = await projects.save({ id: 0, estimateId: 1, nombre: "Obra", descripcion: "", clienteId: 20, direccion: "Calle", tipo: "Reforma", estado: "en_curso", progreso: Percentage.zero(), presupuesto: Money.of(400), fechaInicio: new Date("2026-09-01"), fechaFinPrevista: new Date("2026-11-01"), profesionalesAsignados: [{ userId: professional.id, profesion: "reformista" }], hitos, createdAt: new Date() });
+    const project = await projects.save({ id: 0, estimateId: 1, nombre: "Obra", descripcion: "", clienteId: 20, direccion: "Calle", tipo: "Reforma", estado: "en_curso", progreso: Percentage.of(100), legacyProgressFloor: 100, presupuesto: Money.of(400), fechaInicio: new Date("2026-09-01"), fechaFinPrevista: new Date("2026-11-01"), profesionalesAsignados: [{ userId: professional.id, profesion: "reformista" }], hitos, createdAt: new Date() });
     const update = new UpdateProjectUseCase(users, projects, new InMemoryEventEmitter());
     const changed = hitos.map((item, index) => ({ ...item, completado: index === 0, fecha: item.fecha.toISOString() }));
 
     const updated = await update.execute({ actorId: professional.id, projectId: project.id, changes: { hitos: changed, revision: 0 }, ctx: { ip: "test", userAgent: "test" } });
     expect(updated.progreso.value).toBe(25);
+    expect(updated.legacyProgressFloor).toBeNull();
     await expect(update.execute({ actorId: admin.id, projectId: project.id, changes: { progreso: 80, revision: updated.revision }, ctx: { ip: "test", userAgent: "test" } }))
       .rejects.toThrow("automáticamente");
   });
