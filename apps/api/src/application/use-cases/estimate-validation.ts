@@ -21,6 +21,12 @@ export function validateDraft(value: unknown, options: { allowEmpty?: boolean } 
       fail(field);
   };
   const draft = object(value);
+  if (draft.scopeAdjustment !== undefined) {
+    const adjustment = object(draft.scopeAdjustment, "scopeAdjustment");
+    if (adjustment.type !== "addition" && adjustment.type !== "deduction") fail("scopeAdjustment.type");
+    if (adjustment.type === "deduction") text(adjustment.targetMilestoneId, 200, true, "scopeAdjustment.targetMilestoneId");
+    else if (adjustment.targetMilestoneId !== undefined) fail("scopeAdjustment.targetMilestoneId");
+  }
   text(draft.titulo, 300, true, "titulo");
   for (const key of ["condicionesPago", "garantia", "notasCliente"])
     text(draft[key], 10000, false, key);

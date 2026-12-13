@@ -199,6 +199,7 @@ export function ProjectDetail({ apis, projectId, onBack }: Props) {
   const canManageProject  = !p.archivedAt && can("project.update");
   const canUploadFiles    = !p.archivedAt && can("project.read", { project: p as never });
   const hasContractualMilestones = p.hitos.some(item => item.kind === "contractual");
+  const activeMilestones = p.hitos.filter(item => !item.excluded);
   const projectAssignments = p.profesionalesAsignados ?? [];
   const assignableProfessionals = (professionals.data ?? []).filter(item => item.activo && item.profesion && !projectAssignments.some(assignment => assignment.userId === item.id));
   const nextStates: Record<ProjectDTO["estado"], ProjectDTO["estado"][]> = { planificacion: ["en_curso"], en_curso: ["pausado", "finalizado"], pausado: ["en_curso", "finalizado"], finalizado: [] };
@@ -282,7 +283,7 @@ export function ProjectDetail({ apis, projectId, onBack }: Props) {
           {/* Milestones */}
           <section className="project-detail__section" style={{ marginBottom: 30 }}>
             <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center", marginBottom: 10 }}>
-              <h2 style={{ ...sectionTitle, marginBottom: 0 }}>Hitos y partidas ({p.hitos.filter(h => h.completado).length}/{p.hitos.length})</h2>
+              <h2 style={{ ...sectionTitle, marginBottom: 0 }}>Hitos y partidas ({activeMilestones.filter(h => h.completado).length}/{activeMilestones.length})</h2>
               {isAdmin && !p.archivedAt && <Button small variant="ghost" loading={synchronizingMilestones} disabled={projectSaving} onClick={() => void handleMilestoneSynchronization()}>Sincronizar presupuesto</Button>}
             </div>
             {p.hitos.length === 0
@@ -291,12 +292,12 @@ export function ProjectDetail({ apis, projectId, onBack }: Props) {
                   {p.hitos.map(h => (
                     <li className="project-milestone-item" key={h.id}
                       style={{ display: "flex", alignItems: "center", gap: 10, padding: 12, background: h.completado ? "#34d39908" : "#fffaf4", border: `1px solid ${h.completado ? "#34d399" : "#d8c4ad"}`, borderRadius: 8 }}>
-                      <input type="checkbox" aria-label={`${h.completado ? "Marcar pendiente" : "Marcar completado"}: ${h.nombre}`} checked={h.completado} disabled={!canEditMilestones || projectSaving}
+                      <input type="checkbox" aria-label={`${h.completado ? "Marcar pendiente" : "Marcar completado"}: ${h.nombre}`} checked={h.completado} disabled={h.excluded || !canEditMilestones || projectSaving}
                         onChange={() => handleMilestoneToggle(h.id)}
                         style={{ cursor: canEditMilestones ? "pointer" : "not-allowed" }} />
                       <div style={{ flex: 1 }}>
-                        <p style={{ fontSize: 13, color: h.completado ? "#34d399" : "#302d29", textDecoration: h.completado ? "line-through" : "none" }}>{h.nombre}</p>
-                        <p style={{ fontSize: 12, color: "#71685e" }}>{h.kind === "contractual" ? "Partida del presupuesto" : "Hito de planificación"} · {formatDate(h.fecha)}</p>
+                        <p style={{ fontSize: 13, color: h.excluded ? "#71685e" : h.completado ? "#34d399" : "#302d29", textDecoration: h.excluded || h.completado ? "line-through" : "none" }}>{h.nombre}</p>
+                        <p style={{ fontSize: 12, color: "#71685e" }}>{h.excluded ? "Retirada del alcance por modificación aprobada" : h.kind === "contractual" ? "Partida del presupuesto" : "Hito de planificación"} · {formatDate(h.fecha)}</p>
                       </div>
                     </li>
                   ))}
@@ -377,7 +378,7 @@ export function ProjectDetail({ apis, projectId, onBack }: Props) {
           )}
         </aside>
       </div>
-      {(isAdmin || isCliente) && <ChangeOrders api={apis.projects} projectId={projectId} admin={isAdmin} readOnly={Boolean(p.archivedAt)} onChanged={project.refresh} />}
+      {(isAdmin || isCliente) && <ChangeOrders api={apis.projects} projectId={projectId} milestones={p.hitos} admin={isAdmin} readOnly={Boolean(p.archivedAt)} onChanged={project.refresh} />}
       <Modal open={showArchive} onClose={() => { if (!archiving) { setShowArchive(false); setArchiveReason(""); } }} title={p.estado === "finalizado" ? "Archivar obra" : "Cancelar y archivar obra"} width={560}>
         <p>La obra desaparecerá de las áreas operativas del cliente y los profesionales. Se conservarán presupuesto, firma, documentos, órdenes y jornadas.</p>
         <label>Motivo *<textarea rows={4} minLength={10} maxLength={1000} value={archiveReason} onChange={event => setArchiveReason(event.target.value)} placeholder="Explica el motivo del cierre administrativo" /></label>

@@ -341,8 +341,11 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
       ) SELECT
         COALESCE(SUM(o.base_cents) FILTER(WHERE o.direction='receivable' AND o.source_type='estimate'),0) initial_contract_net,
         COALESCE(SUM(o.base_cents) FILTER(WHERE o.direction='receivable' AND o.source_type='change_order'),0) approved_changes_net,
+        COALESCE(SUM(o.base_cents) FILTER(WHERE o.direction='payable' AND o.source_type='change_order' AND p.kind='client'),0) approved_reductions_net,
         COALESCE(SUM(o.gross_cents) FILTER(WHERE o.direction='receivable' AND p.kind='client'),0) customer_obligations_gross,
         COALESCE(SUM(COALESCE(e.amount,0)) FILTER(WHERE o.direction='receivable' AND p.kind='client'),0) customer_receipts,
+        COALESCE(SUM(o.gross_cents) FILTER(WHERE o.direction='payable' AND p.kind='client'),0) customer_credits_gross,
+        COALESCE(SUM(COALESCE(e.amount,0)) FILTER(WHERE o.direction='payable' AND p.kind='client'),0) customer_refunds,
         (SELECT SUM(entry.amount_cents) FROM project_cost_plan_entries entry
           JOIN project_cost_plan_versions version ON version.id=entry.plan_version_id
           WHERE entry.project_id=$1 AND entry.kind='budget' AND entry.status='approved' AND version.status='approved') approved_cost_budget_net,
@@ -354,7 +357,9 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
       WHERE o.project_id=$1 AND o.status='posted'`, [projectId]);
     return {
       initialContractNetCents: safeCents(row?.initial_contract_net ?? 0), approvedChangeOrdersNetCents: safeCents(row?.approved_changes_net ?? 0),
+      approvedChangeOrderReductionsNetCents: safeCents(row?.approved_reductions_net ?? 0),
       customerObligationsGrossCents: safeCents(row?.customer_obligations_gross ?? 0), customerReceiptsCents: safeCents(row?.customer_receipts ?? 0),
+      customerCreditsGrossCents: safeCents(row?.customer_credits_gross ?? 0), customerRefundsCents: safeCents(row?.customer_refunds ?? 0),
       approvedCostBudgetNetCents: row?.approved_cost_budget_net == null ? null : safeCents(row.approved_cost_budget_net),
       committedCostNetCents: safeCents(row?.committed_cost_net ?? 0), incurredCostNetCents: safeCents(row?.incurred_cost_net ?? 0),
       supplierObligationsGrossCents: safeCents(row?.supplier_obligations_gross ?? 0), supplierPaymentsCents: safeCents(row?.supplier_payments ?? 0),
@@ -594,14 +599,18 @@ export class MemoryProjectFinanceStore implements ProjectFinanceStore {
     const allocated = (obligationId: string) => this.allocated("obligationId", obligationId);
     const sum = (predicate: (item: FinancialObligation) => boolean, amount: (item: FinancialObligation) => number) => obligations.filter(predicate).reduce((total, item) => total + amount(item), 0);
     const receivable = (item: FinancialObligation) => item.direction === "receivable";
+    const clientCredit = (item: FinancialObligation) => item.direction === "payable" && partyKind(item.partyId) === "client";
     const payable = (item: FinancialObligation) => item.direction === "payable" && partyKind(item.partyId) !== "client";
     const approvedPlans = [...this.costPlanEntries.values()].filter(item => item.projectId === projectId && item.status === "approved" && (item.kind === "commitment" || item.planVersionStatus === "approved"));
     const budget = approvedPlans.filter(item => item.kind === "budget");
     return {
       initialContractNetCents: sum(item => receivable(item) && item.sourceType === "estimate", item => item.baseCents),
       approvedChangeOrdersNetCents: sum(item => receivable(item) && item.sourceType === "change_order", item => item.baseCents),
+      approvedChangeOrderReductionsNetCents: sum(item => clientCredit(item) && item.sourceType === "change_order", item => item.baseCents),
       customerObligationsGrossCents: sum(item => receivable(item) && partyKind(item.partyId) === "client", item => item.grossCents),
       customerReceiptsCents: sum(item => receivable(item) && partyKind(item.partyId) === "client", item => allocated(item.id)),
+      customerCreditsGrossCents: sum(clientCredit, item => item.grossCents),
+      customerRefundsCents: sum(clientCredit, item => allocated(item.id)),
       approvedCostBudgetNetCents: budget.length ? budget.reduce((total, item) => total + item.amountCents, 0) : null,
       committedCostNetCents: approvedPlans.filter(item => item.kind === "commitment").reduce((total, item) => total + item.amountCents, 0),
       incurredCostNetCents: sum(payable, item => item.baseCents), supplierObligationsGrossCents: sum(payable, item => item.grossCents),

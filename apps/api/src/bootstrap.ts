@@ -68,7 +68,7 @@ import { PostgresCommercialTransaction } from "./infrastructure/database/postgre
 import { InMemoryBlobCleanupQueue, PostgresBlobCleanupQueue } from "./infrastructure/database/blobCleanupQueue.js";
 import { ProjectFinanceUseCases } from "./application/use-cases/project-finance.use-cases.js";
 import { MemoryProjectFinanceStore, PgProjectFinanceRepository, PostgresProjectFinanceStore } from "./infrastructure/database/postgresProjectFinanceStore.js";
-import { postClientReceivable } from "./application/use-cases/project-finance.use-cases.js";
+import { postClientCredit, postClientReceivable } from "./application/use-cases/project-finance.use-cases.js";
 import { randomUUID } from "node:crypto";
 
 // ─────────────────────────────────────────────────────────────
@@ -241,7 +241,8 @@ export async function buildApp(): Promise<AppDependencies> {
   const changes: IChangeOrderRepository = pool ? new PostgresChangeOrderRepository(pool, async (client, input) => {
     const customer = await new PostgresUserRepository(client, hasher).findById(input.project.clienteId);
     if (!customer || customer.rol !== "cliente") throw new Error("CHANGE_ORDER_CLIENT_NOT_AVAILABLE");
-    await postClientReceivable(new PgProjectFinanceRepository(client), {
+    const post = input.order.payload.scopeAdjustment?.type === "deduction" ? postClientCredit : postClientReceivable;
+    await post(new PgProjectFinanceRepository(client), {
       projectId: input.project.id, clientId: customer.id, clientName: customer.nombre,
       sourceType: "change_order", sourceId: String(input.order.id),
       baseCents: Math.round(input.fiscalSnapshot.baseAmount * 100),

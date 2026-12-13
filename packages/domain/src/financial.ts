@@ -23,6 +23,7 @@ export interface FiscalSnapshot {
   vatBreakdown: FiscalAmountBreakdown[];
   source: FiscalSnapshotSource;
   capturedAt: Date;
+  effect?: "increase" | "decrease";
 }
 
 const cents = (amount: number): number => Math.round((amount + Number.EPSILON) * 100);
@@ -81,6 +82,7 @@ export function createFiscalSnapshot(
   lines: readonly EstimateFinancialLine[],
   source: FiscalSnapshotSource,
   capturedAt: Date,
+  effect: "increase" | "decrease" = "increase",
 ): FiscalSnapshot {
   const totals = calculateEstimateTotals(lines);
   return {
@@ -90,16 +92,18 @@ export function createFiscalSnapshot(
     vatBreakdown: aggregateByVatRate(lines),
     source,
     capturedAt: new Date(capturedAt),
+    ...(effect === "decrease" ? { effect } : {}),
   };
 }
 
 export function aggregateFiscalSnapshots(snapshots: readonly FiscalSnapshot[]) {
   const grouped = new Map<number, { baseCents: number; vatCents: number }>();
   for (const snapshot of snapshots) {
+    const sign = snapshot.effect === "decrease" ? -1 : 1;
     for (const item of snapshot.vatBreakdown) {
       const current = grouped.get(item.rate) ?? { baseCents: 0, vatCents: 0 };
-      current.baseCents += cents(item.baseAmount);
-      current.vatCents += cents(item.vatAmount);
+      current.baseCents += sign * cents(item.baseAmount);
+      current.vatCents += sign * cents(item.vatAmount);
       grouped.set(item.rate, current);
     }
   }

@@ -115,6 +115,7 @@ function SummaryPanel({ api, project }: { api: FinanceApi; project: ProjectDTO }
     <div className="finance-stat-grid">
       <StatCard label="Ingresos contratados sin IVA" value={cents(value.contractedRevenueCents)} hint="Contrato y cambios aprobados" />
       <StatCard label="Pendiente de cobro con IVA" value={cents(value.receivableCents)} hint={value.customerCreditCents ? `Anticipo a favor: ${cents(value.customerCreditCents)}` : "Sin anticipos a favor"} accent="#a36a42" />
+      {value.customerCreditCents > 0 && <StatCard label="Saldo a favor del cliente" value={cents(value.customerCreditCents)} hint="Reducciones aprobadas o cobros en exceso pendientes de compensar o devolver" accent="#a5463e" />}
       <StatCard label="Presupuesto de costes sin IVA" value={value.costBudgetCents === null ? "Sin aprobar" : cents(value.costBudgetCents)} hint="Base para la proyección" accent="#75685a" />
       <StatCard label="Coste comprometido sin IVA" value={cents(value.committedCostCents)} hint="Ofertas y pedidos aprobados" accent="#75685a" />
       <StatCard label="Coste registrado sin IVA" value={cents(value.incurredCostCents)} hint="Documentos de coste contabilizados" accent="#75685a" />
@@ -137,7 +138,10 @@ function CashForecastPanel({ api, project, refreshVersion, onDocuments, onCash, 
   if (summary.error) return <ErrorState message={summary.error} retry={summary.refresh} />;
   if (!summary.data) return <EmptyState title="Sin previsión disponible" />;
 
-  const forecast = calculateProjectCashForecast(summary.data);
+  const forecast = calculateProjectCashForecast({
+    ...summary.data,
+    payableCents: summary.data.payableCents + summary.data.customerCreditCents,
+  });
   const expectedContractBaseCents = Math.round((project.financialSummary?.baseAmount ?? project.presupuesto ?? 0) * 100);
   const unregisteredContractCents = Math.max(0, expectedContractBaseCents - summary.data.contractedRevenueCents);
   const pending = (items: FinancialObligationDTO[] | undefined) => (items ?? []).filter(item => item.grossCents > item.allocatedCents);
@@ -157,7 +161,7 @@ function CashForecastPanel({ api, project, refreshVersion, onDocuments, onCash, 
     <div className="finance-stat-grid finance-forecast-stats">
       <StatCard label="Caja real de la obra" value={cents(forecast.currentCashPositionCents)} hint="Cobros menos pagos conciliados" accent={forecast.currentCashPositionCents >= 0 ? "#47715c" : "#a5463e"} />
       <StatCard label="Cobros previstos" value={cents(forecast.expectedInflowsCents)} hint="Documentos pendientes de clientes" accent="#a36a42" />
-      <StatCard label="Pagos previstos" value={cents(forecast.expectedOutflowsCents)} hint="Documentos pendientes de proveedores" accent="#8b674f" />
+      <StatCard label="Pagos previstos" value={cents(forecast.expectedOutflowsCents)} hint="Proveedores y saldos a favor de clientes" accent="#8b674f" />
       <StatCard label="Caja proyectada" value={cents(forecast.projectedCashPositionCents)} hint="Caja real + cobros previstos − pagos previstos" accent={forecast.projectedCashPositionCents >= 0 ? "#47715c" : "#a5463e"} />
     </div>
     {unregisteredContractCents > 1 && <div className="finance-integrity-warning" role="alert"><div><strong>Contrato histórico pendiente de regularizar</strong><p>La obra contiene {cents(unregisteredContractCents)} sin IVA que todavía no figuran como derecho de cobro. No se incluyen en la previsión para evitar duplicidades.</p></div><Button small variant="ghost" onClick={onDocuments}>Revisar documentos</Button></div>}
@@ -165,7 +169,7 @@ function CashForecastPanel({ api, project, refreshVersion, onDocuments, onCash, 
       <article><div className="finance-forecast-heading"><div><h3>Cobros pendientes</h3><p>Presupuestos y ampliaciones ya aceptados.</p></div><strong>{cents(forecast.expectedInflowsCents)}</strong></div>
         <DataTable data={expectedReceivables} columns={columns} rowKey={row => row.id} loading={receivables.loading} error={receivables.error} emptyMessage="No hay cobros pendientes para esta obra" />
       </article>
-      <article><div className="finance-forecast-heading"><div><h3>Pagos pendientes</h3><p>Facturas y gastos contabilizados aún no pagados.</p></div><strong>{cents(forecast.expectedOutflowsCents)}</strong></div>
+      <article><div className="finance-forecast-heading"><div><h3>Pagos pendientes</h3><p>Facturas, gastos y créditos de clientes aún no liquidados.</p></div><strong>{cents(forecast.expectedOutflowsCents)}</strong></div>
         <DataTable data={expectedPayables} columns={columns} rowKey={row => row.id} loading={payables.loading} error={payables.error} emptyMessage="No hay pagos pendientes para esta obra" />
       </article>
     </div>

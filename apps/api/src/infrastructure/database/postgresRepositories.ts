@@ -2,12 +2,12 @@ import pg from "pg";
 import { AuditEntry, CatalogItem, ChangeOrder, Estimate, EstimateDraft, EstimateVersion, Opportunity, OpportunityStatus, Project, User, UserRole } from "@reformapro/domain/entities";
 import { Email, Money, Percentage } from "@reformapro/domain/value-objects";
 import { IAuditRepository, ICatalogRepository, IChangeOrderRepository, IEstimateRepository, IOpportunityRepository, IProjectRepository, IUserRepository } from "@reformapro/domain/repositories";
-import { NotFoundError, ConflictError } from "@reformapro/domain/errors";
+import { NotFoundError, ConflictError, ValidationError } from "@reformapro/domain/errors";
 import type { PasswordHasher } from "./inMemoryRepositories.js";
 import type { ProjectFile, IFileRepository } from "../../application/use-cases/file.use-cases.js";
 import type { IProfessionalDocumentRepository, ProfessionalDocument } from "../../application/use-cases/professional-document.use-cases.js";
 import type { ISolicitudRepository } from "../../application/use-cases/solicitud.use-cases.js";
-import { calculateContractProgress, createContractMilestones, createFiscalSnapshot, mergeContractMilestones } from "@reformapro/domain";
+import { applyApprovedScopeDeduction, calculateContractProgress, createContractMilestones, createFiscalSnapshot, mergeContractMilestones, scopeDeductionViolation } from "@reformapro/domain";
 
 type Row = Record<string, any>;
 const LOGIN_DUMMY_HASH = "$2a$12$86OJUCQ24qCL8ZbIgPWwc.qmeldCwtoTkqEWKfbbxEIc0sX7XvWhu";
@@ -278,24 +278,34 @@ export class PostgresChangeOrderRepository implements IChangeOrderRepository {
       await client.query("BEGIN");
       const project = await client.query("SELECT id,payload FROM projects WHERE id=$1 FOR UPDATE", [projectId]);
       if (!project.rows.length) throw new NotFoundError("Proyecto");
-      if (restoreProject(Number(project.rows[0].id), project.rows[0].payload).archivedAt) throw new ConflictError("La obra está archivada y es de solo lectura");
+      const current = restoreProject(Number(project.rows[0].id), project.rows[0].payload);
+      if (current.archivedAt) throw new ConflictError("La obra está archivada y es de solo lectura");
+      const lockedOrder = await client.query("SELECT * FROM change_orders WHERE id=$1 AND project_id=$2 AND estado=$3 AND revision=$4 FOR UPDATE", [id,projectId,expected,expectedRevision]);
+      if (!lockedOrder.rows[0]) throw new ConflictError("La orden ha cambiado o ya fue resuelta. Actualiza los datos.");
+      const pendingOrder = this.map(lockedOrder.rows[0]);
+      const deductionViolation = next === "aprobado" ? scopeDeductionViolation(current.hitos, pendingOrder.payload) : null;
+      if (deductionViolation) throw new ValidationError(deductionViolation, "scopeAdjustment");
       const result = await client.query("UPDATE change_orders SET estado=$4,revision=revision+1,aprobado_at=CASE WHEN $4='aprobado' THEN now() ELSE NULL END,decision=jsonb_build_object('actorId',$5::bigint,'at',now(),'state',$4::text) WHERE id=$1 AND project_id=$2 AND estado=$3 AND revision=$6 RETURNING *", [id,projectId,expected,next,actorId,expectedRevision]);
       if (!result.rows[0]) throw new ConflictError("La orden ha cambiado o ya fue resuelta. Actualiza los datos.");
       if (next === "aprobado") {
         const order = this.map(result.rows[0]);
-        const current = restoreProject(Number(project.rows[0].id), project.rows[0].payload);
-        const fiscalSnapshot = createFiscalSnapshot(order.payload.partidas, { type: "change_order", id: order.id }, order.aprobadoAt!);
+        const isDeduction = order.payload.scopeAdjustment?.type === "deduction";
+        const fiscalSnapshot = createFiscalSnapshot(order.payload.partidas, { type: "change_order", id: order.id }, order.aprobadoAt!, isDeduction ? "decrease" : "increase");
         const hadContractMilestones = current.hitos.some(item => item.kind === "contractual");
         const legacyProgressFloor = current.legacyProgressFloor ?? (hadContractMilestones ? undefined : current.progreso.value);
-        const contractualMilestones = createContractMilestones(
+        const contractualMilestones = isDeduction ? [] : createContractMilestones(
           order.payload.partidas,
           { type: "change_order", id: order.id },
           current.fechaFinPrevista,
         );
-        const updatedMilestones = mergeContractMilestones(current.hitos, contractualMilestones);
+        const updatedMilestones = isDeduction
+          ? applyApprovedScopeDeduction(current.hitos, order.payload, order.id, order.aprobadoAt!)
+          : mergeContractMilestones(current.hitos, contractualMilestones);
         const updated: Project = {
           ...current,
-          presupuesto: current.presupuesto.plus(Money.of(fiscalSnapshot.baseAmount)),
+          presupuesto: isDeduction
+            ? current.presupuesto.minus(Money.of(fiscalSnapshot.baseAmount))
+            : current.presupuesto.plus(Money.of(fiscalSnapshot.baseAmount)),
           revision: (current.revision ?? 0) + 1,
           fiscalSnapshots: [...(current.fiscalSnapshots ?? []), fiscalSnapshot],
           hitos: updatedMilestones,

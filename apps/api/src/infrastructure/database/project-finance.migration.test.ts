@@ -128,8 +128,8 @@ describe("project finance migration", () => {
     await database.query("ROLLBACK");
     await expect(database.query(`
       INSERT INTO cash_movements(id,party_id,direction,occurred_on,amount_cents,method,status,idempotency_key,created_by)
-      VALUES('00000000-0000-4000-8000-000000000014','00000000-0000-4000-8000-000000000001','outflow','2026-12-11',1000,'transfer','draft','invalid-client-outflow',1)
-    `)).rejects.toThrow("tipo de contraparte");
+      VALUES('00000000-0000-4000-8000-000000000014','00000000-0000-4000-8000-000000000001','outflow','2026-12-11',1000,'transfer','draft','client-refund-draft',1)
+    `)).resolves.toMatchObject({ rowCount: 1 });
 
     await expect(database.query(`
       UPDATE cash_movements
@@ -229,14 +229,34 @@ describe("project finance migration", () => {
     await expect(store.summaryInput(1)).resolves.toEqual({
       initialContractNetCents: 10_000,
       approvedChangeOrdersNetCents: 0,
+      approvedChangeOrderReductionsNetCents: 0,
       customerObligationsGrossCents: 12_600,
       customerReceiptsCents: 6_000,
+      customerCreditsGrossCents: 0,
+      customerRefundsCents: 0,
       approvedCostBudgetNetCents: 8_000,
       committedCostNetCents: 7_000,
       incurredCostNetCents: 1_000,
       supplierObligationsGrossCents: 1_000,
       supplierPaymentsCents: 0,
     });
+    await expect(store.addObligation({
+      id: "00000000-0000-4000-8000-000000000053", projectId: 1,
+      partyId: "00000000-0000-4000-8000-000000000001", direction: "payable",
+      sourceType: "change_order", sourceId: "deduction-1", currency: "EUR",
+      baseCents: 1_000, taxCents: 210, grossCents: 1_210, status: "draft", createdBy: 1,
+    })).resolves.toMatchObject({ direction: "payable", sourceType: "change_order" });
+    await expect(store.addObligation({
+      id: "00000000-0000-4000-8000-000000000055", projectId: 1,
+      partyId: "00000000-0000-4000-8000-000000000009", direction: "payable",
+      sourceType: "change_order", sourceId: "foreign-client-deduction", currency: "EUR",
+      baseCents: 1_000, taxCents: 210, grossCents: 1_210, status: "draft", createdBy: 1,
+    })).rejects.toBeInstanceOf(ConflictError);
+    await expect(store.addMovement({
+      id: "00000000-0000-4000-8000-000000000054", partyId: "00000000-0000-4000-8000-000000000001",
+      direction: "outflow", occurredOn: "2026-12-12", amountCents: 1_210, currency: "EUR", method: "transfer",
+      reference: "Devolución", status: "draft", idempotencyKey: "client-refund-1", createdBy: 1,
+    })).resolves.toMatchObject({ direction: "outflow" });
     await expect(store.listCostPlanEntries({ page: 1, limit: 10, search: "General", projectId: 1, status: "approved" })).resolves.toMatchObject({ total: 2 });
     await database.query(`INSERT INTO project_cost_plan_versions(id,project_id,version_number,created_by)
       VALUES('00000000-0000-4000-8000-000000000028',1,2,1)`);

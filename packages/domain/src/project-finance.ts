@@ -23,11 +23,12 @@ export function isFinancialObligationClassificationValid(
   if (direction === "receivable") {
     return partyKind === "client" && ["estimate", "change_order", "opening_balance"].includes(sourceType);
   }
-  return partyKind !== "client" && ["supplier_invoice", "expense_receipt", "work_entry", "opening_balance"].includes(sourceType);
+  if (partyKind === "client") return sourceType === "change_order";
+  return ["supplier_invoice", "expense_receipt", "work_entry", "opening_balance"].includes(sourceType);
 }
 
 export function isCashDirectionValidForParty(direction: CashDirection, partyKind: FinancialPartyKind): boolean {
-  return partyKind === "client" ? direction === "inflow" : direction === "outflow";
+  return partyKind === "client" ? ["inflow", "outflow"].includes(direction) : direction === "outflow";
 }
 
 export interface FinancialParty {
@@ -241,8 +242,11 @@ export function calculateCashAllocation(input: CashAllocationInput): CashAllocat
 export interface ProjectFinancialSummaryInput {
   initialContractNetCents: number;
   approvedChangeOrdersNetCents: number;
+  approvedChangeOrderReductionsNetCents: number;
   customerObligationsGrossCents: number;
   customerReceiptsCents: number;
+  customerCreditsGrossCents: number;
+  customerRefundsCents: number;
   approvedCostBudgetNetCents: number | null;
   committedCostNetCents: number;
   incurredCostNetCents: number;
@@ -301,11 +305,15 @@ export function calculateProjectFinancialSummary(
 ): ProjectFinancialSummary {
   for (const [field, value] of Object.entries(input)) if (value !== null) assertCents(value, field);
 
-  const contractedRevenueCents = input.initialContractNetCents + input.approvedChangeOrdersNetCents;
-  const customerBalanceCents = input.customerObligationsGrossCents - input.customerReceiptsCents;
+  const maximumReducibleRevenueCents = input.initialContractNetCents + input.approvedChangeOrdersNetCents;
+  if (input.approvedChangeOrderReductionsNetCents > maximumReducibleRevenueCents) {
+    throw new RangeError("approvedChangeOrderReductionsNetCents cannot exceed contracted revenue");
+  }
+  const contractedRevenueCents = input.initialContractNetCents + input.approvedChangeOrdersNetCents - input.approvedChangeOrderReductionsNetCents;
+  const customerBalanceCents = input.customerObligationsGrossCents - input.customerCreditsGrossCents - input.customerReceiptsCents + input.customerRefundsCents;
   const supplierBalanceCents = input.supplierObligationsGrossCents - input.supplierPaymentsCents;
   const projectedMarginCents = input.approvedCostBudgetNetCents === null ? null : contractedRevenueCents - input.approvedCostBudgetNetCents;
-  const currentCashPositionCents = input.customerReceiptsCents - input.supplierPaymentsCents;
+  const currentCashPositionCents = input.customerReceiptsCents - input.customerRefundsCents - input.supplierPaymentsCents;
   assertSafeCalculation(contractedRevenueCents, "contractedRevenueCents");
   assertSafeCalculation(customerBalanceCents, "customerBalanceCents");
   assertSafeCalculation(supplierBalanceCents, "supplierBalanceCents");

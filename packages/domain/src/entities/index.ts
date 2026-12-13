@@ -24,6 +24,9 @@ export interface ProjectMilestone {
   source?: ProjectMilestoneSource;
   /** Internal weight for contractual progress. Never expose it to clients or professionals. */
   weightCents?: number;
+  vatRate?: number;
+  excludedAt?: Date;
+  excludedByChangeOrderId?: number;
 }
 export interface Project { id: number; revision?: number; estimateId: number; nombre: string; descripcion: string; clienteId: number; direccion: string; tipo: string; estado: ProjectStatus; progreso: Percentage; legacyProgressFloor?: number; presupuesto: Money; fiscalSnapshots?: FiscalSnapshot[]; fechaInicio: Date; fechaFinPrevista: Date; profesionalesAsignados: ProjectProfessional[]; hitos: ProjectMilestone[]; archivedAt?: Date | null; archiveReason?: string | null; createdAt: Date; }
 
@@ -33,7 +36,10 @@ export interface Opportunity { id: number; clienteId: number | null; nombre: str
 export type EstimateStatus = "borrador" | "en_revision" | "enviado" | "firmado" | "aceptado" | "rechazado" | "caducado" | "sustituido" | "anulado";
 export type ChangeOrderStatus = "borrador" | "enviado" | "aprobado" | "rechazado";
 export interface EstimateLine { id: string; categoria: string; descripcion: string; cantidad: number; unidad: string; precioVentaUnitario: number; costeUnitario: number | null; descuento: number; iva: number; notaCliente?: string; notaInterna?: string; pendingConfirmation?: boolean; catalogItemId?: number; catalogReference?: string; catalogPriceVersion?: number; catalogBasePrice?: number; priceOverrideReason?: string; }
-export interface EstimateDraft { titulo: string; referencia?: string; validezDias: number; condicionesPago: string; garantia: string; notasCliente: string; notasInternas: string; partidas: EstimateLine[]; }
+export type ScopeAdjustment =
+  | { type: "addition" }
+  | { type: "deduction"; targetMilestoneId: string };
+export interface EstimateDraft { titulo: string; referencia?: string; validezDias: number; condicionesPago: string; garantia: string; notasCliente: string; notasInternas: string; partidas: EstimateLine[]; scopeAdjustment?: ScopeAdjustment; }
 export interface Estimate { id: number; oportunidadId: number; clienteId: number; numero: string; titulo: string; estado: EstimateStatus; versionActual: number; borrador: EstimateDraft; motivoRechazo: string | null; motivoAnulacion?: string | null; createdAt: Date; updatedAt: Date; }
 export interface EstimateVersion { id: number; estimateId: number; version: number; snapshot: EstimateDraft; enviadoAt: Date | null; firmadoAt: Date | null; firma: Record<string, unknown> | null; createdAt: Date; }
 export interface ChangeOrder { id: number; revision: number; projectId: number; numero: string; estado: ChangeOrderStatus; payload: EstimateDraft; aprobadoAt: Date | null; createdAt: Date; }

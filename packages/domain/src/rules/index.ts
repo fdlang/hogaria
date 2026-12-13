@@ -211,14 +211,14 @@ const RULE_DEFINITIONS = [
     implementation: ["apps/api/src/application/use-cases/project.use-cases.ts", "apps/api/src/infrastructure/database/postgresRepositories.ts"], tests: ["apps/api/src/application/use-cases/project-professionals.use-cases.test.ts", "apps/api/src/application/use-cases/security-regressions.test.ts"],
   },
   {
-    id: "HOG-PRJ-005", description: "Cada partida aceptada y cada ampliación aprobada genera un hito contractual; el progreso se calcula por el peso de su importe neto y solo se devenga al completar la partida.", origin: "business", owner: "operaciones", reviewedAt: "2026-12-13",
+    id: "HOG-PRJ-005", description: "Cada partida aceptada y cada ampliación aprobada genera un hito contractual; una retirada aprobada lo excluye sin marcarlo como terminado y el progreso pondera solo el alcance vigente.", origin: "business", owner: "operaciones", reviewedAt: "2026-12-13",
     assumption: "El importe sin IVA aproxima mejor el peso real del alcance que contar partidas de tamaños muy distintos, y evita porcentajes globales subjetivos. Las obras históricas conservan como suelo el último avance manual auditado.", validScale: "Obras cuyo alcance ejecutable está descompuesto en partidas; revisar si se incorporan certificaciones parciales por partida.", validFrom: "2026-12-13", validUntil: null, nextReview: "2027-03-13",
     metrics: [metric("contract_milestone_completion_rate", "Partidas contractuales completadas", "database"), metric("legacy_project_sync_rate", "Obras históricas sincronizadas con su presupuesto", "audit_log")],
     implementation: ["packages/domain/src/project-progress.ts", "apps/api/src/application/use-cases/project.use-cases.ts", "apps/api/src/application/use-cases/sales.use-cases.ts"], tests: ["packages/domain/src/project-progress.test.ts", "apps/api/src/application/use-cases/project-professionals.use-cases.test.ts"],
   },
   {
-    id: "HOG-CHG-001", description: "Una orden de cambio publicada es inmutable y solo incrementa el importe tras aprobación del cliente.", origin: "business", owner: "comercial",
-    assumption: "Toda ampliación contractual se acepta de forma expresa y el rechazo no altera la obra.", validScale: "Órdenes independientes sin circuito multinivel de aprobación por importe.", validFrom: "2026-09-20", validUntil: null, nextReview: "2026-12-20",
+    id: "HOG-CHG-001", description: "Una modificación publicada es inmutable y solo amplía o reduce el contrato vigente tras aprobación expresa del cliente.", origin: "business", owner: "comercial",
+    assumption: "Toda variación contractual se acepta de forma expresa y el rechazo no altera la obra.", validScale: "Modificaciones independientes sin circuito multinivel de aprobación por importe.", validFrom: "2026-09-20", validUntil: null, nextReview: "2026-12-20",
     metrics: [metric("change_order_approval_rate", "Órdenes aprobadas frente a enviadas", "database"), metric("change_order_correction_rate", "Órdenes que requieren nueva versión")],
     externalValidation: "gestor",
     implementation: ["apps/api/src/application/use-cases/sales.use-cases.ts", "apps/api/database/commercial-workflow.sql"], tests: ["apps/api/src/application/use-cases/sales.use-cases.test.ts", "apps/api/src/infrastructure/database/audit-transactions.test.ts"],
@@ -228,6 +228,12 @@ const RULE_DEFINITIONS = [
     assumption: "Más de un administrador o pestaña puede editar el mismo borrador.", validScale: "Edición concurrente ocasional; revisar si se incorpora colaboración en tiempo real.", validFrom: "2026-10-13", validUntil: null, nextReview: "2027-01-13",
     metrics: [metric("change_order_edit_conflict_rate", "Ediciones obsoletas de órdenes rechazadas", "audit_log")],
     implementation: ["apps/api/src/application/use-cases/sales.use-cases.ts", "apps/api/database/change-order-optimistic-locking.sql"], tests: ["apps/api/src/application/use-cases/sales.use-cases.test.ts", "apps/api/src/infrastructure/database/audit-transactions.test.ts"],
+  },
+  {
+    id: "HOG-CHG-004", description: "Una reducción de alcance solo puede referirse a una partida contractual pendiente, conserva su IVA original y no puede superar el importe de alcance que aún permanece vigente.", origin: "business", owner: "comercial", reviewedAt: "2026-12-13",
+    assumption: "Vincular una reducción parcial o total al alcance aceptado evita dobles descuentos, importes negativos arbitrarios y pérdida de trazabilidad.", validScale: "Reducciones de importe sobre partidas no iniciadas; la certificación de cantidades ya ejecutadas y las sustituciones requieren un modelo posterior.", validFrom: "2026-12-13", validUntil: null, nextReview: "2027-03-13",
+    metrics: [metric("scope_deduction_approval_rate", "Retiradas aprobadas frente a publicadas", "database"), metric("scope_deduction_validation_denials", "Retiradas bloqueadas por inconsistencia", "audit_log")],
+    implementation: ["packages/domain/src/project-progress.ts", "apps/api/src/application/use-cases/sales.use-cases.ts", "apps/web/src/features/sales/components/ChangeOrders.tsx"], tests: ["packages/domain/src/project-progress.test.ts", "apps/api/src/application/use-cases/sales.use-cases.test.ts"],
   },
   {
     id: "HOG-CHG-003", description: "Archivar una obra inmoviliza sus órdenes de cambio y ninguna revisión obsoleta puede publicarse o resolverse.", origin: "security", owner: "comercial",
@@ -447,6 +453,13 @@ const RULE_DEFINITIONS = [
     assumption: "Un presupuesto aceptado genera una expectativa de cobro, pero no dinero disponible hasta que exista un movimiento confirmado y conciliado.", validScale: "Una entidad en euros, sin financiación, devoluciones ni fechas de vencimiento; revisar al incorporar esos flujos.", validFrom: "2026-12-13", validUntil: null, nextReview: "2027-03-13", reviewedAt: "2026-12-13", externalValidation: "gestor",
     metrics: [metric("cash_forecast_contract_gap", "Contrato aceptado sin derecho de cobro asociado", "database"), metric("cash_forecast_variance", "Diferencia entre caja proyectada y caja realizada")],
     implementation: ["packages/domain/src/project-finance.ts", "apps/web/src/features/finance/components/FinanceDashboard.tsx"], tests: ["packages/domain/src/project-finance.test.ts"],
+  },
+  {
+    id: "HOG-FIN-009", description: "Una reducción de alcance aprobada genera un crédito positivo a favor del cliente, reduce el contrato vigente y conserva inmutables el presupuesto firmado y los documentos anteriores.", origin: "legal_fiscal", owner: "administracion", status: "draft",
+    blockedReason: "El gestor debe validar el momento de emisión, la numeración y el tratamiento fiscal de la factura rectificativa antes de automatizar su emisión.",
+    assumption: "Representar la reducción como crédito y la eventual devolución como salida de caja evita importes negativos ambiguos y mantiene una trazabilidad completa.", validScale: "Control interno de una entidad en euros; solo retirada completa de partidas contractuales pendientes y sin emisión automática de facturas rectificativas.", validFrom: "2026-12-13", validUntil: null, nextReview: "2027-01-13", reviewedAt: "2026-12-13", externalValidation: "gestor",
+    metrics: [metric("approved_scope_reduction_count", "Reducciones de alcance aprobadas", "database"), metric("unsettled_customer_credit_amount", "Crédito a favor de clientes pendiente de compensar o devolver", "database")],
+    implementation: ["packages/domain/src/project-finance.ts", "packages/domain/src/financial.ts", "apps/api/database/project-finance-client-credits.sql", "apps/api/src/application/use-cases/project-finance.use-cases.ts", "apps/api/src/infrastructure/database/postgresProjectFinanceStore.ts"], tests: ["packages/domain/src/project-finance.test.ts", "packages/domain/src/financial.test.ts", "apps/api/src/application/use-cases/sales.use-cases.test.ts", "apps/api/src/infrastructure/database/project-finance.migration.test.ts"],
   },
   {
     id: "HOG-BIL-001", description: "Facturas y cobros usarán estados explícitos y solo transiciones autorizadas cuando se active el módulo.", origin: "legal_fiscal", owner: "administracion", status: "draft",

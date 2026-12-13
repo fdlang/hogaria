@@ -143,6 +143,30 @@ describe("EstimateUseCases — client privacy and authorization", () => {
     });
     await expect(service.transition(clientA.id,project.id,change.id,"aprobado","valid",result.revision)).rejects.toThrow();
   });
+  it("approves a full scope deduction without rewriting or completing the original line", async () => {
+    const { users, clientA } = await setup();
+    const admin = await users.save({ id: 0, nombre: "Admin", email: Email.of("deduction-admin@test.es"), rol: "admin", activo: true, createdAt: new Date() }, "hash");
+    const projects = new InMemoryProjectRepository();
+    const originalSnapshot = createFiscalSnapshot(draft.partidas, { type: "estimate", id: 1, version: 1 }, new Date());
+    const milestone = { id: "estimate:1:1:linea-1", nombre: "Revestimiento", completado: false, fecha: new Date(), kind: "contractual" as const, source: { type: "estimate" as const, id: 1, version: 1, lineId: "linea-1" }, weightCents: 20_000, vatRate: 21 };
+    const project = await projects.save({ id: 0, estimateId: 1, clienteId: clientA.id, nombre: "Obra", descripcion: "", direccion: "Madrid", tipo: "Reforma", estado: "planificacion", progreso: Percentage.zero(), presupuesto: Money.of(200), fiscalSnapshots: [originalSnapshot], fechaInicio: new Date(), fechaFinPrevista: new Date(), profesionalesAsignados: [], hitos: [milestone], createdAt: new Date() });
+    const repository = new InMemoryChangeOrderRepository(projects);
+    const finance = new MemoryProjectFinanceStore();
+    const service = new ChangeOrderUseCases(users, projects, repository, undefined, undefined, finance);
+    const deduction = { ...draft, titulo: "Retirada de revestimiento", condicionesPago: "Retirada solicitada por el cliente", scopeAdjustment: { type: "deduction" as const, targetMilestoneId: milestone.id }, partidas: [{ ...draft.partidas[0]!, id: "deduction-line", costeUnitario: null }] };
+    const change = await service.create(admin.id, project.id, deduction);
+    const sent = await service.transition(admin.id, project.id, change.id, "enviado", undefined, change.revision);
+    await service.transition(clientA.id, project.id, change.id, "aprobado", "valid", sent.revision);
+
+    const updated = await projects.findById(project.id);
+    expect(updated?.presupuesto.amount).toBe(0);
+    expect(updated?.hitos[0]).toMatchObject({ completado: false, excludedByChangeOrderId: change.id });
+    expect(aggregateFiscalSnapshots(updated?.fiscalSnapshots ?? [])).toMatchObject({ baseAmount: 0, vatAmount: 0, totalAmount: 0 });
+    await expect(finance.listObligations({ page: 1, limit: 10, search: "", projectId: project.id, direction: "payable", status: "posted" })).resolves.toMatchObject({
+      total: 1,
+      items: [{ sourceType: "change_order", sourceId: String(change.id), baseCents: 20_000, grossCents: 24_200 }],
+    });
+  });
   it("rejects a stale concurrent edit of a change-order draft", async () => {
     const {users,clientA} = await setup();
     const admin = await users.save({id:0,nombre:"Admin",email:Email.of("admin-lock@test.es"),rol:"admin",activo:true,createdAt:new Date()},"hash");

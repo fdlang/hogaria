@@ -18,7 +18,7 @@ export interface ProjectDTO {
   } | null;
   fechaInicio: string; fechaFinPrevista: string;
   profesionalesAsignados?: Array<{ userId: number; profesion: string }>;
-  hitos: Array<{ id: string | number; nombre: string; completado: boolean; fecha: string; kind?: "manual" | "contractual" }>;
+  hitos: Array<{ id: string | number; nombre: string; completado: boolean; fecha: string; kind?: "manual" | "contractual"; excluded?: boolean; scopeAmount?: number; vatRate?: number }>;
   archivedAt?: string | null; archiveReason?: string | null;
 }
 export interface ProjectPage { items: ProjectDTO[]; total: number; page: number; limit: number; pages: number }
@@ -44,7 +44,10 @@ const isProject = (value: unknown): value is ProjectDTO => isRecord(value) &&
   Array.isArray(value.hitos) && value.hitos.every(hito => isRecord(hito) &&
     (typeof hito.id === "string" || Number.isSafeInteger(hito.id)) && typeof hito.nombre === "string" &&
     typeof hito.completado === "boolean" && typeof hito.fecha === "string" &&
-    (hito.kind === undefined || hito.kind === "manual" || hito.kind === "contractual")) &&
+    (hito.kind === undefined || hito.kind === "manual" || hito.kind === "contractual") &&
+    (hito.excluded === undefined || typeof hito.excluded === "boolean") &&
+    (hito.scopeAmount === undefined || finiteNumber(hito.scopeAmount)) &&
+    (hito.vatRate === undefined || finiteNumber(hito.vatRate))) &&
   (value.profesionalesAsignados === undefined || (Array.isArray(value.profesionalesAsignados) &&
     value.profesionalesAsignados.every(item => isRecord(item) && Number.isSafeInteger(item.userId) && typeof item.profesion === "string"))) &&
   isFinancialSummary(value.financialSummary) && nullableString(value.archivedAt) && nullableString(value.archiveReason);

@@ -149,13 +149,18 @@ describe("ProjectFinanceUseCases", () => {
     expect(store.addObligation).not.toHaveBeenCalled();
   });
 
-  it("rejects cash directions that cannot be reconciled with the party model", async () => {
+  it("allows client refunds and still rejects inflows from suppliers", async () => {
     const { service, store } = setup();
+    store.addMovement = vi.fn(async value => ({ ...value, confirmedAt: null, reversedAt: null, reversalReason: null, revision: 1, createdAt: now, updatedAt: now }));
     await expect(service.createMovement(admin.id, {
       partyId: party.id, direction: "outflow", occurredOn: "2026-12-12", amountCents: 1_000,
-      method: "transfer", idempotencyKey: "invalid-client-refund",
+      method: "transfer", idempotencyKey: "valid-client-refund",
+    })).resolves.toMatchObject({ partyId: party.id, direction: "outflow", amountCents: 1_000 });
+    store.party = vi.fn(async () => ({ ...party, kind: "supplier", userId: null }));
+    await expect(service.createMovement(admin.id, {
+      partyId: party.id, direction: "inflow", occurredOn: "2026-12-12", amountCents: 1_000,
+      method: "transfer", idempotencyKey: "invalid-supplier-inflow",
     })).rejects.toBeInstanceOf(ValidationError);
-    expect(store.addMovement).not.toHaveBeenCalled();
   });
 
   it("normalizes bounded administrative list filters", async () => {

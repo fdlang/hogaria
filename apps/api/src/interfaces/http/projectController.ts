@@ -25,6 +25,10 @@ export function toProjectDTO(p: Project, audience: "full" | "professional" | "cl
       id: h.id, nombre: h.nombre, completado: h.completado,
       fecha: h.fecha.toISOString(),
       kind: h.kind ?? "manual",
+      ...(h.excludedAt ? { excluded: true } : {}),
+      ...(audience === "full" && h.kind === "contractual" && h.weightCents !== undefined && h.vatRate !== undefined
+        ? { scopeAmount: h.weightCents / 100, vatRate: h.vatRate }
+        : {}),
     })),
   };
   const operational = { ...shared, profesionalesAsignados: p.profesionalesAsignados };

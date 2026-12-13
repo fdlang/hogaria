@@ -30,8 +30,8 @@ import type { ISolicitudRepository, ICooldownGate } from "./solicitud.use-cases.
 import { ABUSE_LIMITS, canAdministrativelyCancelEstimate, canPermanentlyDeleteEstimate, canTransitionOpportunity, createEstimateReference, duplicateEstimateDraft, isOpenOpportunity } from "@reformapro/domain";
 import type { ISignatureCrypto } from "../../infrastructure/crypto/crypto.service.js";
 import type { ProjectFinanceRepository } from "./project-finance.ports.js";
-import { postClientReceivable } from "./project-finance.use-cases.js";
-import { calculateEstimateTotals, createContractMilestones, createFiscalSnapshot, isValidSpanishPhone } from "@reformapro/domain";
+import { postClientCredit, postClientReceivable } from "./project-finance.use-cases.js";
+import { calculateEstimateTotals, createContractMilestones, createFiscalSnapshot, isValidSpanishPhone, scopeDeductionViolation } from "@reformapro/domain";
 
 type OpportunityInput = Pick<
   Opportunity,
@@ -67,7 +67,7 @@ type PublicEstimateSnapshot = Pick<
   | "condicionesPago"
   | "garantia"
   | "notasCliente"
-> & { partidas: PublicEstimateLine[] };
+> & { partidas: PublicEstimateLine[]; scopeAdjustment?: EstimateDraft["scopeAdjustment"] };
 export type PublicChangeOrder = {
   id: number;
   revision: number;
@@ -118,6 +118,7 @@ function publicSnapshot(draft: EstimateDraft): PublicEstimateSnapshot {
     condicionesPago: draft.condicionesPago,
     garantia: draft.garantia,
     notasCliente: draft.notasCliente,
+    ...(draft.scopeAdjustment === undefined ? {} : { scopeAdjustment: draft.scopeAdjustment }),
     partidas: draft.partidas.map(
       ({
         id,
@@ -170,6 +171,16 @@ function isClientVisibleChangeStatus(
   status: ChangeOrder["estado"],
 ): status is PublicChangeOrder["estado"] {
   return status !== "borrador";
+}
+
+function validateChangeOrderDraft(project: Project, payload: EstimateDraft) {
+  validateDraft(payload);
+  const violation = scopeDeductionViolation(project.hitos, payload);
+  if (violation) throw new ValidationError(violation, "scopeAdjustment");
+  if (payload.scopeAdjustment?.type === "deduction") {
+    const reduction = calculateEstimateTotals(payload.partidas).totalSinIva;
+    if (reduction > project.presupuesto.amount) throw new ValidationError("La retirada supera el contrato vigente", "partidas");
+  }
 }
 
 export class OpportunityUseCases {
@@ -955,7 +966,7 @@ export class ChangeOrderUseCases {
     const project = await this.projects.findById(projectId);
     if (!project) throw new NotFoundError("Proyecto");
     if (project.archivedAt) throw new ConflictError("La obra está archivada y es de solo lectura");
-    validateDraft(payload);
+    validateChangeOrderDraft(project, payload);
     const order = (await this.changes.findByProject(projectId)).find(item => item.id === id);
     if (!order) throw new NotFoundError("Orden de cambio");
     if (order.estado !== "borrador") throw new ConflictError("Una orden publicada no se puede modificar");
@@ -974,19 +985,21 @@ export class ChangeOrderUseCases {
     if (order.revision !== expectedRevision) throw new ConflictError("La orden ha cambiado. Actualiza los datos antes de continuar.");
     if (next === "enviado") {
       assertAdmin(actor);
-      validateDraft(order.payload);
+      validateChangeOrderDraft(project, order.payload);
       const saved = await this.changes.transition(id, projectId, "borrador", "enviado", actor.id, expectedRevision);
       await this.events?.emit({ type: "ChangeOrderSent", eventId: crypto.randomUUID(), occurredAt: new Date(), actorId: actor.id, actorName: actor.nombre, projectId, changeOrderId: id });
       return saved;
     }
     if (!["aprobado", "rechazado"].includes(next)) throw new ValidationError("Acción no válida");
     if (actor.rol !== "cliente" || project.clienteId !== actor.id) throw new ForbiddenError();
+    if (next === "aprobado") validateChangeOrderDraft(project, order.payload);
     if (this.gate && !(await this.gate.check(`change-decision:${actorId}`, ABUSE_LIMITS.changeDecision.limit, ABUSE_LIMITS.changeDecision.windowMs))) throw new ForbiddenError("Espera un minuto antes de volver a intentarlo");
     if (typeof password !== "string" || password.length > 72 || !(await this.users.verifyPassword(actor.email.value, password))) throw new ForbiddenError("Confirma tu contraseña para registrar la decisión");
     const decided = await this.changes.transition(id, projectId, "enviado", next as "aprobado" | "rechazado", actor.id, expectedRevision);
     if (next === "aprobado" && this.finance) {
-      const fiscalSnapshot = createFiscalSnapshot(decided.payload.partidas, { type: "change_order", id: decided.id }, decided.aprobadoAt!);
-      await this.finance.transaction(repository => postClientReceivable(repository, {
+      const isDeduction = decided.payload.scopeAdjustment?.type === "deduction";
+      const fiscalSnapshot = createFiscalSnapshot(decided.payload.partidas, { type: "change_order", id: decided.id }, decided.aprobadoAt!, isDeduction ? "decrease" : "increase");
+      await this.finance.transaction(repository => (isDeduction ? postClientCredit : postClientReceivable)(repository, {
         projectId, clientId: actor.id, clientName: actor.nombre,
         sourceType: "change_order", sourceId: String(decided.id),
         baseCents: Math.round(fiscalSnapshot.baseAmount * 100), taxCents: Math.round(fiscalSnapshot.vatAmount * 100),
@@ -1032,7 +1045,7 @@ export class ChangeOrderUseCases {
     if (!project)
       throw new NotFoundError("Proyecto");
     if (project.archivedAt) throw new ConflictError("La obra está archivada y es de solo lectura");
-    validateDraft(payload);
+    validateChangeOrderDraft(project, payload);
     return this.changes.save({
       projectId,
       numero: `OC-${crypto.randomUUID()}`,

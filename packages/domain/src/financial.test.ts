@@ -17,6 +17,12 @@ describe("calculateEstimateTotals", () => {
 });
 
 describe("fiscal snapshots", () => {
+  it("subtracts an approved scope deduction without rewriting the original snapshot", () => {
+    const original = createFiscalSnapshot([{ cantidad: 1, precioVentaUnitario: 500, descuento: 0, iva: 21 }], { type: "estimate", id: 1, version: 1 }, new Date());
+    const deduction = createFiscalSnapshot([{ cantidad: 1, precioVentaUnitario: 100, descuento: 0, iva: 21 }], { type: "change_order", id: 2 }, new Date(), "decrease");
+    expect(aggregateFiscalSnapshots([original, deduction])).toMatchObject({ baseAmount: 400, vatAmount: 84, totalAmount: 484 });
+  });
+
   it("freezes the tax breakdown of the accepted version using line-level rounding", () => {
     const capturedAt = new Date("2026-09-25T10:00:00.000Z");
     const snapshot = createFiscalSnapshot([

@@ -4,9 +4,10 @@ import { ApiContractError, isRecord } from "@/shared/lib/contracts";
 export type OpportunityDTO = { id: number; clienteId: number | null; nombre: string; email: string | null; telefono: string | null; direccion: string; tipo: string; descripcion: string; estado: string; fechaVisita: string | null; notasInternas: string; createdAt: string; updatedAt: string };
 export type OpportunityPageDTO = { items: OpportunityDTO[]; total: number; page: number; limit: number; pages: number };
 export type EstimateLineDTO = { id: string; categoria: string; descripcion: string; cantidad: number; unidad: string; precioVentaUnitario: number; costeUnitario: number | null; descuento: number; iva: number; notaCliente?: string; notaInterna?: string; pendingConfirmation?: boolean; catalogItemId?: number; catalogReference?: string; catalogPriceVersion?: number; catalogBasePrice?: number; priceOverrideReason?: string };
-export type EstimateDraftDTO = { titulo: string; referencia?: string; validezDias: number; condicionesPago: string; garantia: string; notasCliente: string; notasInternas: string; partidas: EstimateLineDTO[] };
+export type ScopeAdjustmentDTO = { type: "addition" } | { type: "deduction"; targetMilestoneId: string };
+export type EstimateDraftDTO = { titulo: string; referencia?: string; validezDias: number; condicionesPago: string; garantia: string; notasCliente: string; notasInternas: string; partidas: EstimateLineDTO[]; scopeAdjustment?: ScopeAdjustmentDTO };
 export type PublicEstimateLineDTO = Pick<EstimateLineDTO, "id" | "categoria" | "descripcion" | "cantidad" | "unidad" | "precioVentaUnitario" | "descuento" | "iva" | "notaCliente" | "pendingConfirmation">;
-export type PublicProposalDTO = { titulo: string; referencia?: string; validezDias: number; condicionesPago: string; garantia: string; notasCliente: string; partidas: PublicEstimateLineDTO[]; totalSinIva: number; totalIva: number; totalConIva: number; enviadoAt: string | null; expiresAt: string | null; firmadoAt: string | null; hash: string | null };
+export type PublicProposalDTO = { titulo: string; referencia?: string; validezDias: number; condicionesPago: string; garantia: string; notasCliente: string; partidas: PublicEstimateLineDTO[]; scopeAdjustment?: ScopeAdjustmentDTO; totalSinIva: number; totalIva: number; totalConIva: number; enviadoAt: string | null; expiresAt: string | null; firmadoAt: string | null; hash: string | null };
 export type EstimateDTO = { id: number; numero: string; clienteNombre: string; titulo: string; estado: string; versionActual: number; motivoRechazo: string | null; motivoAnulacion: string | null; propuesta: PublicProposalDTO | null; createdAt: string; updatedAt: string };
 export type CatalogItemDTO = {
   id: number; reference: string; category: string; description: string; unit: "m²" | "ml" | "ud" | "h" | "global";
@@ -28,7 +29,7 @@ export type CatalogPickerPageDTO = { items: CatalogPickerItemDTO[]; total: numbe
 export type CatalogPageDTO = { items: CatalogItemDTO[]; total: number; page: number; limit: number; pages: number };
   export type CatalogWriteDTO = Pick<CatalogItemDTO, "reference" | "category" | "description" | "unit" | "salePrice" | "vatRate"> & Partial<Pick<CatalogItemDTO, "itemType" | "costBreakdown" | "costComposition" | "pricingMode" | "tariffZone" | "evidence" | "searchTerms" | "reviewStatus" | "replacementReference" | "reviewNote">> & { expectedUpdatedAt?: string };
 export type AdminEstimateDTO = { id: number; oportunidadId: number; estado: string; borrador: EstimateDraftDTO; updatedAt: string };
-export type ChangeOrderDTO = { id: number; revision: number; numero: string; estado: string; payload?: EstimateDraftDTO; propuesta?: Pick<PublicProposalDTO, "titulo" | "partidas" | "condicionesPago"> };
+export type ChangeOrderDTO = { id: number; revision: number; numero: string; estado: string; payload?: EstimateDraftDTO; propuesta?: Pick<PublicProposalDTO, "titulo" | "partidas" | "condicionesPago" | "scopeAdjustment"> };
 
 export const parseEstimateList = (value: unknown): EstimateDTO[] => {
   if (!Array.isArray(value) || value.some(item =>

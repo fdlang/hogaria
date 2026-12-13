@@ -51,6 +51,22 @@ export async function postClientReceivable(repository: ProjectFinanceRepository,
     : obligation;
 }
 
+export async function postClientCredit(repository: ProjectFinanceRepository, input: ClientReceivableInput) {
+  const createId = input.newId ?? (() => crypto.randomUUID());
+  const party = await repository.partyByUser(input.clientId) ?? await repository.addParty({
+    id: createId(), kind: "client", userId: input.clientId, name: input.clientName,
+  });
+  const obligation = await repository.addObligation({
+    id: createId(), projectId: input.projectId, partyId: party.id, direction: "payable",
+    sourceType: "change_order", sourceId: input.sourceId, currency: "EUR",
+    baseCents: input.baseCents, taxCents: input.taxCents, grossCents: input.grossCents,
+    status: "draft", createdBy: input.actorId,
+  });
+  return obligation.status === "draft"
+    ? repository.transitionObligation(obligation.id, obligation.revision, "posted", input.occurredAt)
+    : obligation;
+}
+
 const PARTY_KINDS: readonly FinancialPartyKind[] = ["client", "supplier", "professional", "other"];
 const FINANCIAL_DIRECTIONS: readonly FinancialDirection[] = ["receivable", "payable"];
 const CASH_DIRECTIONS: readonly CashDirection[] = ["inflow", "outflow"];

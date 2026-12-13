@@ -87,6 +87,7 @@ export class UpdateProjectUseCase {
         const current = currentById.get(item.id);
         if (current?.kind === "contractual") {
           if (item.nombre !== current.nombre) throw new ForbiddenError("Las partidas contractuales no se pueden renombrar");
+          if (current.excludedAt && item.completado !== current.completado) throw new ForbiddenError("Una partida retirada no se puede completar");
           return { ...current, completado: item.completado };
         }
         return { ...item, kind: current?.kind ?? "manual" };

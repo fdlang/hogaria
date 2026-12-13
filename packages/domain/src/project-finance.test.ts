@@ -21,8 +21,9 @@ describe("project financial governance", () => {
     expect(isFinancialObligationClassificationValid("payable", "supplier_invoice", "supplier")).toBe(true);
     expect(isFinancialObligationClassificationValid("payable", "work_entry", "professional")).toBe(true);
     expect(isFinancialObligationClassificationValid("payable", "expense_receipt", "client")).toBe(false);
+    expect(isFinancialObligationClassificationValid("payable", "change_order", "client")).toBe(true);
     expect(isCashDirectionValidForParty("inflow", "client")).toBe(true);
-    expect(isCashDirectionValidForParty("outflow", "client")).toBe(false);
+    expect(isCashDirectionValidForParty("outflow", "client")).toBe(true);
     expect(isCashDirectionValidForParty("outflow", "supplier")).toBe(true);
     expect(isCashDirectionValidForParty("inflow", "professional")).toBe(false);
   });
@@ -98,8 +99,11 @@ describe("project financial governance", () => {
     expect(calculateProjectFinancialSummary({
       initialContractNetCents: 1_000_000,
       approvedChangeOrdersNetCents: 100_000,
+      approvedChangeOrderReductionsNetCents: 0,
       customerObligationsGrossCents: 1_331_000,
       customerReceiptsCents: 1_200_000,
+      customerCreditsGrossCents: 0,
+      customerRefundsCents: 0,
       approvedCostBudgetNetCents: 700_000,
       committedCostNetCents: 620_000,
       incurredCostNetCents: 650_000,
@@ -132,12 +136,54 @@ describe("project financial governance", () => {
     });
   });
 
+  it("subtracts approved scope reductions and exposes an overpayment as customer credit", () => {
+    expect(calculateProjectFinancialSummary({
+      initialContractNetCents: 500_000,
+      approvedChangeOrdersNetCents: 50_000,
+      approvedChangeOrderReductionsNetCents: 100_000,
+      customerObligationsGrossCents: 665_500,
+      customerReceiptsCents: 600_000,
+      customerCreditsGrossCents: 121_000,
+      customerRefundsCents: 0,
+      approvedCostBudgetNetCents: null,
+      committedCostNetCents: 0,
+      incurredCostNetCents: 0,
+      supplierObligationsGrossCents: 0,
+      supplierPaymentsCents: 0,
+    })).toMatchObject({
+      contractedRevenueCents: 450_000,
+      receivableCents: 0,
+      customerCreditCents: 55_500,
+      currentCashPositionCents: 600_000,
+    });
+  });
+
+  it("rejects scope reductions greater than the contracted revenue", () => {
+    expect(() => calculateProjectFinancialSummary({
+      initialContractNetCents: 50_000,
+      approvedChangeOrdersNetCents: 0,
+      approvedChangeOrderReductionsNetCents: 50_001,
+      customerObligationsGrossCents: 0,
+      customerReceiptsCents: 0,
+      customerCreditsGrossCents: 0,
+      customerRefundsCents: 0,
+      approvedCostBudgetNetCents: null,
+      committedCostNetCents: 0,
+      incurredCostNetCents: 0,
+      supplierObligationsGrossCents: 0,
+      supplierPaymentsCents: 0,
+    })).toThrow("cannot exceed contracted revenue");
+  });
+
   it("rejects negative, unsafe or non-integer monetary inputs", () => {
     const valid = {
       initialContractNetCents: 1,
       approvedChangeOrdersNetCents: 0,
+      approvedChangeOrderReductionsNetCents: 0,
       customerObligationsGrossCents: 1,
       customerReceiptsCents: 0,
+      customerCreditsGrossCents: 0,
+      customerRefundsCents: 0,
       approvedCostBudgetNetCents: null,
       committedCostNetCents: 0,
       incurredCostNetCents: 0,

@@ -9,9 +9,9 @@ import {
   IUserRepository, IProjectRepository, IAuditRepository, ICatalogRepository, IChangeOrderRepository, IEstimateRepository, IOpportunityRepository,
 } from "@reformapro/domain/repositories";
 import { CatalogItem, ChangeOrder, Estimate, EstimateVersion, Opportunity, OpportunityStatus, User, Project, AuditEntry, UserRole } from "@reformapro/domain/entities";
-import { NotFoundError, ConflictError } from "@reformapro/domain/errors";
+import { NotFoundError, ConflictError, ValidationError } from "@reformapro/domain/errors";
 import { Money, Percentage } from "@reformapro/domain/value-objects";
-import { calculateContractProgress, createContractMilestones, createFiscalSnapshot, mergeContractMilestones } from "@reformapro/domain";
+import { applyApprovedScopeDeduction, calculateContractProgress, createContractMilestones, createFiscalSnapshot, mergeContractMilestones, scopeDeductionViolation } from "@reformapro/domain";
 
 // Hashes are stored ONLY hashed, never plaintext.
 export interface PasswordHasher {
@@ -255,18 +255,25 @@ export class InMemoryChangeOrderRepository implements IChangeOrderRepository {
       if (next === "aprobado") {
         const project = currentProject;
         if (!project || !this.projects) throw new NotFoundError("Proyecto");
+        const violation = scopeDeductionViolation(project.hitos, item.payload);
+        if (violation) throw new ValidationError(violation, "scopeAdjustment");
         const approvedAt = new Date();
-        const fiscalSnapshot = createFiscalSnapshot(item.payload.partidas, { type: "change_order", id: item.id }, approvedAt);
+        const isDeduction = item.payload.scopeAdjustment?.type === "deduction";
+        const fiscalSnapshot = createFiscalSnapshot(item.payload.partidas, { type: "change_order", id: item.id }, approvedAt, isDeduction ? "decrease" : "increase");
         const hadContractMilestones = project.hitos.some(item => item.kind === "contractual");
         const legacyProgressFloor = project.legacyProgressFloor ?? (hadContractMilestones ? undefined : project.progreso.value);
-        const contractualMilestones = createContractMilestones(
+        const contractualMilestones = isDeduction ? [] : createContractMilestones(
           item.payload.partidas,
           { type: "change_order", id: item.id },
           project.fechaFinPrevista,
         );
-        const updatedMilestones = mergeContractMilestones(project.hitos, contractualMilestones);
+        const updatedMilestones = isDeduction
+          ? applyApprovedScopeDeduction(project.hitos, item.payload, item.id, approvedAt)
+          : mergeContractMilestones(project.hitos, contractualMilestones);
         await this.projects.update(projectId, {
-          presupuesto: project.presupuesto.plus(Money.of(fiscalSnapshot.baseAmount)),
+          presupuesto: isDeduction
+            ? project.presupuesto.minus(Money.of(fiscalSnapshot.baseAmount))
+            : project.presupuesto.plus(Money.of(fiscalSnapshot.baseAmount)),
           fiscalSnapshots: [...(project.fiscalSnapshots ?? []), fiscalSnapshot],
           hitos: updatedMilestones,
           progreso: Percentage.of(calculateContractProgress(updatedMilestones, legacyProgressFloor ?? 0) ?? project.progreso.value),
