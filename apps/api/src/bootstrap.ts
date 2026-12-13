@@ -327,7 +327,7 @@ export async function buildApp(): Promise<AppDependencies> {
     work: new WorkTrackingUseCases(users, projects, workStore),
     professionalDocuments: new ProfessionalDocumentUseCases(users, professionalDocuments, fileStorage, blobCleanupQueue),
     retryPendingDeletions: new RetryPendingDeletionsUseCase(files, professionalDocuments, fileStorage, projects, blobCleanupQueue),
-    projectFinance: new ProjectFinanceUseCases(users, projects, projectFinanceStore, randomUUID),
+    projectFinance: new ProjectFinanceUseCases(users, projects, projectFinanceStore, randomUUID, undefined, estimates, changes, sigCrypto),
   };
 
   return { users, tokens, useCases };

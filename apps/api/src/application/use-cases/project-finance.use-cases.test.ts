@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { Email } from "@reformapro/domain/value-objects";
+import { DocumentHash, Email, Money, Percentage } from "@reformapro/domain/value-objects";
 import { ConflictError, ForbiddenError, ValidationError } from "@reformapro/domain/errors";
 import type { Project, User } from "@reformapro/domain/entities";
 import type { IProjectRepository, IUserRepository } from "@reformapro/domain/repositories";
 import type { ProjectFinanceStore } from "./project-finance.ports.js";
 import { ProjectFinanceUseCases } from "./project-finance.use-cases.js";
+import { MemoryProjectFinanceStore } from "../../infrastructure/database/postgresProjectFinanceStore.js";
 
 const now = "2026-12-11T12:00:00.000Z";
 const admin = { id: 1, email: Email.of("admin@test.invalid"), nombre: "Admin", rol: "admin", activo: true, createdAt: new Date(now) } as User;
@@ -32,6 +33,42 @@ function setup(actor: User = admin) {
 }
 
 describe("ProjectFinanceUseCases", () => {
+  it("previews and idempotently reconstructs a historical signed contract without creating cash", async () => {
+    const signedAt = new Date("2026-10-02T10:00:00.000Z");
+    const contractProject = { ...project, revision: 3, estimateId: 9, nombre: "Obra histórica", presupuesto: Money.of(100), progreso: Percentage.zero(),
+      fiscalSnapshots: [], hitos: [], profesionalesAsignados: [], fechaInicio: signedAt, fechaFinPrevista: signedAt, createdAt: signedAt } as Project;
+    const draft = { titulo: "Contrato", validezDias: 30, condicionesPago: "50/50", garantia: "", notasCliente: "", notasInternas: "", partidas: [{
+      id: "line-1", categoria: "Pintura", descripcion: "Pintura", cantidad: 1, unidad: "ud", precioVentaUnitario: 100,
+      costeUnitario: 40, descuento: 0, iva: 21,
+    }] };
+    const estimate = { id: 9, oportunidadId: 4, clienteId: client.id, numero: "HOG-9", titulo: "Contrato", estado: "aceptado", versionActual: 1,
+      borrador: draft, motivoRechazo: null, createdAt: signedAt, updatedAt: signedAt } as const;
+    const version = { id: 1, estimateId: 9, version: 1, snapshot: draft, enviadoAt: signedAt, firmadoAt: signedAt,
+      firma: { hash: "sha256-a1", token: "token", fechaFirma: signedAt.toISOString() }, createdAt: signedAt };
+    const users = { findById: vi.fn(async (id: number) => id === admin.id ? admin : id === client.id ? client : null) } as unknown as IUserRepository;
+    const projects = { findById: vi.fn(async (id: number) => id === contractProject.id ? contractProject : null) } as unknown as IProjectRepository;
+    const estimates = { findById: vi.fn(async () => estimate), findVersions: vi.fn(async () => [version]) } as never;
+    const changes = { findByProject: vi.fn(async () => []) } as never;
+    const signature = { hashDocument: vi.fn(async () => DocumentHash.of("sha256-a1")), verifySignatureToken: vi.fn(async () => true) } as never;
+    const store = new MemoryProjectFinanceStore();
+    let sequence = 100;
+    const service = new ProjectFinanceUseCases(users, projects, store, () => `00000000-0000-4000-8000-${String(sequence++).padStart(12, "0")}`, () => new Date(now), estimates, changes, signature);
+
+    await expect(service.contractCoverage(admin.id, contractProject.id)).resolves.toMatchObject({ status: "incomplete", missingCount: 1, registeredCount: 0 });
+    expect((await store.listObligations({ page: 1, limit: 20, search: "", projectId: contractProject.id })).total).toBe(0);
+    await expect(service.regularizeContract(admin.id, contractProject.id, { confirm: false, expectedProjectRevision: 3 })).rejects.toBeInstanceOf(ValidationError);
+    await expect(service.regularizeContract(admin.id, contractProject.id, { confirm: true, expectedProjectRevision: 3 }))
+      .resolves.toMatchObject({ status: "complete", missingCount: 0, registeredCount: 1 });
+    await expect(service.regularizeContract(admin.id, contractProject.id, { confirm: true, expectedProjectRevision: 3 }))
+      .resolves.toMatchObject({ status: "complete", missingCount: 0, registeredCount: 1 });
+    const obligations = await store.listObligations({ page: 1, limit: 20, search: "", projectId: contractProject.id });
+    expect(obligations.items).toHaveLength(1);
+    expect(obligations.items[0]).toMatchObject({ sourceType: "estimate", sourceId: "9:1", baseCents: 10_000, taxCents: 2_100, grossCents: 12_100, status: "posted", postedAt: signedAt.toISOString() });
+    expect((await store.listMovements({ page: 1, limit: 20, search: "" })).total).toBe(0);
+    signature.verifySignatureToken.mockResolvedValueOnce(false);
+    await expect(service.contractCoverage(admin.id, contractProject.id)).rejects.toBeInstanceOf(ConflictError);
+  });
+
   it("keeps every financial operation exclusive to active administrators", async () => {
     const { service, store } = setup(client);
     await expect(service.createParty(client.id, { kind: "supplier", name: "Proveedor" })).rejects.toBeInstanceOf(ForbiddenError);

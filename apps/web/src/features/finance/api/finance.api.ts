@@ -24,6 +24,14 @@ export interface ProjectFinancialSummaryDTO {
   costBudgetCents: number | null; committedCostCents: number; incurredCostCents: number; payableCents: number;
   supplierPrepaymentCents: number; projectedMarginCents: number | null; currentCashPositionCents: number;
 }
+export interface ContractCoverageDocumentDTO {
+  sourceType: "estimate" | "change_order"; sourceId: string; label: string; direction: "receivable" | "payable";
+  baseCents: number; taxCents: number; grossCents: number; occurredAt: string; status: "missing" | "registered";
+}
+export interface ContractCoverageDTO {
+  projectId: number; projectRevision: number; status: "complete" | "incomplete" | "blocked";
+  missingCount: number; registeredCount: number; blockingReason: string | null; documents: ContractCoverageDocumentDTO[];
+}
 export interface FinancePage<T> { items: T[]; total: number; page: number; limit: number; pages: number; }
 export interface NewFinancialPartyInput { kind: PartyKind; userId?: number; name: string; }
 export interface NewFinancialObligationInput { projectId: number; partyId: string; direction: "receivable" | "payable"; sourceType: string; sourceId: string; baseCents: number; taxCents: number; }
@@ -94,6 +102,16 @@ function summary(value: unknown): ProjectFinancialSummaryDTO {
   if (!isRecord(value) || !fields.every(field => integer(value[field])) || (value.costBudgetCents !== null && !integer(value.costBudgetCents)) || (value.projectedMarginCents !== null && !integer(value.projectedMarginCents))) throw new ApiContractError("el resumen económico");
   return value as unknown as ProjectFinancialSummaryDTO;
 }
+function contractCoverage(value: unknown): ContractCoverageDTO {
+  const document = (item: unknown): item is ContractCoverageDocumentDTO => isRecord(item) &&
+    ["estimate", "change_order"].includes(String(item.sourceType)) && typeof item.sourceId === "string" && typeof item.label === "string" &&
+    ["receivable", "payable"].includes(String(item.direction)) && integer(item.baseCents) && integer(item.taxCents) && integer(item.grossCents) && typeof item.occurredAt === "string" &&
+    ["missing", "registered"].includes(String(item.status));
+  if (!isRecord(value) || !integer(value.projectId) || !integer(value.projectRevision) ||
+    !["complete", "incomplete", "blocked"].includes(String(value.status)) || !integer(value.missingCount) || !integer(value.registeredCount) ||
+    !nullableString(value.blockingReason) || !Array.isArray(value.documents) || !value.documents.every(document)) throw new ApiContractError("la cobertura contractual");
+  return value as unknown as ContractCoverageDTO;
+}
 function mutation(value: unknown, resource: string): FinancialMutationDTO {
   if (!isRecord(value) || typeof value.id !== "string" || typeof value.status !== "string" || !integer(value.revision)) throw new ApiContractError(resource);
   return { id: value.id, status: value.status, revision: value.revision };
@@ -116,6 +134,10 @@ export class FinanceApi {
   async obligations(query: Query, signal?: AbortSignal): Promise<FinancePage<FinancialObligationDTO>> { return page(await this.http.get(`/finance/obligations?${params(query)}`, signal), obligation, "las obligaciones financieras"); }
   async movements(query: Query, signal?: AbortSignal): Promise<FinancePage<CashMovementDTO>> { return page(await this.http.get(`/finance/movements?${params(query)}`, signal), movement, "los movimientos de caja"); }
   async projectSummary(projectId: number, signal?: AbortSignal): Promise<ProjectFinancialSummaryDTO> { return summary(await this.http.get(`/finance/projects/${projectId}/summary`, signal)); }
+  async contractCoverage(projectId: number, signal?: AbortSignal): Promise<ContractCoverageDTO> { return contractCoverage(await this.http.get(`/finance/projects/${projectId}/contract-coverage`, signal)); }
+  async regularizeContract(projectId: number, expectedProjectRevision: number): Promise<ContractCoverageDTO> {
+    return contractCoverage(await this.http.post(`/finance/projects/${projectId}/contract-regularization`, { confirm: true, expectedProjectRevision }));
+  }
   async costPlanEntries(query: Query, signal?: AbortSignal): Promise<FinancePage<CostPlanEntryDTO>> {
     return page(await this.http.get(`/finance/cost-plan-entries?${params(query)}`, signal), costPlanEntry, "el plan de costes");
   }

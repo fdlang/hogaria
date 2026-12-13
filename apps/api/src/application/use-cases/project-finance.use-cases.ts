@@ -19,7 +19,11 @@ import {
 } from "@reformapro/domain";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@reformapro/domain/errors";
 import type { IProjectRepository, IUserRepository } from "@reformapro/domain/repositories";
+import type { IChangeOrderRepository, IEstimateRepository } from "@reformapro/domain/repositories";
+import type { ISignatureCrypto } from "../../infrastructure/crypto/crypto.service.js";
 import type { ProjectFinanceRepository, ProjectFinanceStore } from "./project-finance.ports.js";
+import { createFiscalSnapshot } from "@reformapro/domain";
+import { verifySignedEstimateVersion } from "./estimate-signature.js";
 
 export interface ClientReceivableInput {
   projectId: number;
@@ -33,6 +37,28 @@ export interface ClientReceivableInput {
   actorId: number;
   occurredAt: string;
   newId?: () => string;
+}
+
+export interface ContractCoverageDocument {
+  sourceType: "estimate" | "change_order";
+  sourceId: string;
+  label: string;
+  direction: "receivable" | "payable";
+  baseCents: number;
+  taxCents: number;
+  grossCents: number;
+  occurredAt: string;
+  status: "missing" | "registered";
+}
+
+export interface ContractCoverage {
+  projectId: number;
+  projectRevision: number;
+  status: "complete" | "incomplete" | "blocked";
+  missingCount: number;
+  registeredCount: number;
+  blockingReason: string | null;
+  documents: ContractCoverageDocument[];
 }
 
 export async function postClientReceivable(repository: ProjectFinanceRepository, input: ClientReceivableInput) {
@@ -154,6 +180,9 @@ export class ProjectFinanceUseCases {
     private readonly store: ProjectFinanceStore,
     private readonly newId: () => string,
     private readonly clock = () => new Date(),
+    private readonly estimates?: IEstimateRepository,
+    private readonly changes?: IChangeOrderRepository,
+    private readonly signatureCrypto?: ISignatureCrypto,
   ) {}
 
   private async admin(id: number) {
@@ -167,6 +196,96 @@ export class ProjectFinanceUseCases {
     if (!project) throw new NotFoundError("Obra");
     if (project.archivedAt) throw new ConflictError("La obra está archivada");
     return project;
+  }
+
+  private async contractCoverageWith(repository: ProjectFinanceRepository, actorId: number, projectId: number): Promise<ContractCoverage> {
+    await this.admin(actorId);
+    const project = await this.activeProject(projectId);
+    if (!this.estimates || !this.changes || !this.signatureCrypto) throw new ConflictError("La regularización contractual no está configurada");
+    const estimate = await this.estimates.findById(project.estimateId);
+    if (!estimate || estimate.clienteId !== project.clienteId || estimate.estado !== "aceptado") {
+      throw new ConflictError("La obra no conserva un presupuesto aceptado coherente");
+    }
+    const version = (await this.estimates.findVersions(estimate.id)).find(item => item.version === estimate.versionActual);
+    if (!version?.firmadoAt || !version.firma) throw new ConflictError("La versión contractual firmada no está disponible");
+    await verifySignedEstimateVersion(this.signatureCrypto, estimate, version);
+    const client = await this.users.findById(project.clienteId);
+    if (!client || client.rol !== "cliente") throw new ConflictError("El cliente contractual ya no está disponible");
+    const party = await repository.partyByUser(client.id);
+    if (party) {
+      const obligations = await repository.listObligations({ page: 1, limit: 50, search: "", projectId, partyId: party.id });
+      const manualOpening = obligations.items.find(item => item.sourceType === "opening_balance" && item.status !== "voided");
+      if (manualOpening) {
+        return { projectId, projectRevision: project.revision ?? 0, status: "blocked", missingCount: 0, registeredCount: 0,
+          blockingReason: "Existe un saldo inicial manual para este cliente y obra. Debe revisarse antes de reconstruir el contrato.", documents: [] };
+      }
+    }
+    const initial = createFiscalSnapshot(version.snapshot.partidas, { type: "estimate", id: estimate.id, version: version.version }, version.firmadoAt);
+    const expected: Omit<ContractCoverageDocument, "status">[] = [{
+      sourceType: "estimate", sourceId: `${estimate.id}:${version.version}`, label: `Presupuesto ${estimate.numero} · versión ${version.version}`,
+      direction: "receivable", baseCents: Math.round(initial.baseAmount * 100), taxCents: Math.round(initial.vatAmount * 100), grossCents: Math.round(initial.totalAmount * 100), occurredAt: version.firmadoAt.toISOString(),
+    }];
+    const approvedChanges = (await this.changes.findByProject(projectId)).filter(item => item.estado === "aprobado" && item.aprobadoAt);
+    for (const order of approvedChanges) {
+      const deduction = order.payload.scopeAdjustment?.type === "deduction";
+      const snapshot = createFiscalSnapshot(order.payload.partidas, { type: "change_order", id: order.id }, order.aprobadoAt!, deduction ? "decrease" : "increase");
+      expected.push({ sourceType: "change_order", sourceId: String(order.id), label: `${deduction ? "Reducción" : "Ampliación"} ${order.numero}`,
+        direction: deduction ? "payable" : "receivable", baseCents: Math.round(snapshot.baseAmount * 100), taxCents: Math.round(snapshot.vatAmount * 100), grossCents: Math.round(snapshot.totalAmount * 100), occurredAt: order.aprobadoAt!.toISOString() });
+    }
+    const expectedContractBaseCents = expected.reduce((total, item) => total + (item.direction === "receivable" ? item.baseCents : -item.baseCents), 0);
+    if (expectedContractBaseCents !== Math.round(project.presupuesto.amount * 100)) {
+      return { projectId, projectRevision: project.revision ?? 0, status: "blocked", missingCount: 0, registeredCount: 0,
+        blockingReason: "El importe vigente de la obra no coincide con el presupuesto firmado y sus cambios aprobados. Requiere revisión manual.", documents: [] };
+    }
+    for (const snapshot of project.fiscalSnapshots ?? []) {
+      const sourceId = snapshot.source.type === "estimate" ? `${snapshot.source.id}:${snapshot.source.version}` : String(snapshot.source.id);
+      const matching = expected.find(item => item.sourceType === snapshot.source.type && item.sourceId === sourceId);
+      if (matching && (matching.baseCents !== Math.round(snapshot.baseAmount * 100) || matching.taxCents !== Math.round(snapshot.vatAmount * 100) || matching.grossCents !== Math.round(snapshot.totalAmount * 100))) {
+        return { projectId, projectRevision: project.revision ?? 0, status: "blocked", missingCount: 0, registeredCount: 0,
+          blockingReason: `El histórico fiscal de ${matching.label} no coincide con su documento de origen. Requiere revisión manual.`, documents: [] };
+      }
+    }
+    const documents: ContractCoverageDocument[] = [];
+    for (const document of expected) {
+      const existing = party ? await repository.obligationBySource(party.id, document.sourceType, document.sourceId) : null;
+      if (existing && (existing.projectId !== projectId || existing.direction !== document.direction || existing.baseCents !== document.baseCents || existing.taxCents !== document.taxCents || existing.grossCents !== document.grossCents || existing.status !== "posted")) {
+        throw new ConflictError(`El documento ${document.label} ya existe con datos distintos o sin contabilizar`);
+      }
+      documents.push({ ...document, status: existing ? "registered" : "missing" });
+    }
+    const missingCount = documents.filter(item => item.status === "missing").length;
+    return { projectId, projectRevision: project.revision ?? 0, status: missingCount ? "incomplete" : "complete", missingCount,
+      registeredCount: documents.length - missingCount, blockingReason: null, documents };
+  }
+
+  async contractCoverage(actorId: number, projectId: number) {
+    return this.contractCoverageWith(this.store, actorId, positiveId(projectId, "projectId"));
+  }
+
+  async regularizeContract(actorId: number, projectId: number, input: unknown) {
+    const value = record(input);
+    if (value.confirm !== true) throw new ValidationError("Debes confirmar expresamente la regularización", "confirm");
+    const expectedRevision = typeof value.expectedProjectRevision === "number" ? value.expectedProjectRevision : NaN;
+    if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw new ValidationError("Versión de obra no válida", "expectedProjectRevision");
+    const preview = await this.contractCoverage(actorId, projectId);
+    if (preview.projectRevision !== expectedRevision) throw new ConflictError("La obra ha cambiado. Actualiza los datos antes de continuar.");
+    if (preview.status === "blocked") throw new ConflictError(preview.blockingReason ?? "La regularización requiere revisión manual");
+    if (preview.missingCount === 0) return preview;
+    const actor = await this.admin(actorId);
+    const project = await this.activeProject(projectId);
+    const client = await this.users.findById(project.clienteId);
+    if (!client || client.rol !== "cliente") throw new ConflictError("El cliente contractual ya no está disponible");
+    await this.store.transaction(async repository => {
+      const current = await this.contractCoverageWith(repository, actorId, projectId);
+      if (current.projectRevision !== expectedRevision || current.status === "blocked") throw new ConflictError("La situación contractual ha cambiado; revisa de nuevo la vista previa");
+      for (const document of current.documents.filter(item => item.status === "missing")) {
+        const post = document.direction === "payable" ? postClientCredit : postClientReceivable;
+        await post(repository, { projectId, clientId: client.id, clientName: client.nombre, sourceType: document.sourceType,
+          sourceId: document.sourceId, baseCents: document.baseCents, taxCents: document.taxCents, grossCents: document.grossCents,
+          actorId: actor.id, occurredAt: document.occurredAt, newId: this.newId });
+      }
+    });
+    return this.contractCoverage(actorId, projectId);
   }
 
   async listParties(actorId: number, input: unknown) {

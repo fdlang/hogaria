@@ -48,5 +48,7 @@ export function projectFinanceController(finance: ProjectFinanceUseCases) {
     allocate: command(201, request => finance.allocate(request.actorId, body(request))),
     reverseAllocation: command(201, request => finance.reverseAllocation(request.actorId, request.params.id!, body(request).reason)),
     summary: command(200, request => finance.summary(request.actorId, positiveId(request.params.id, "projectId"))),
+    contractCoverage: command(200, request => finance.contractCoverage(request.actorId, positiveId(request.params.id, "projectId"))),
+    regularizeContract: command(200, request => finance.regularizeContract(request.actorId, positiveId(request.params.id, "projectId"), body(request))),
   };
 }

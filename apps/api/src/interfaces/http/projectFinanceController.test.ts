@@ -75,4 +75,14 @@ describe("projectFinanceController", () => {
     await controller.cancelCostPlanVersion(request({ expectedRevision: 5, reason: "Revisión sustituida" }, { id: "v1" }));
     expect(cancelCostPlanVersion).toHaveBeenCalledWith(1, "v1", 5, "Revisión sustituida");
   });
+
+  it("keeps contract diagnosis read-only and requires an explicit regularization command", async () => {
+    const contractCoverage = vi.fn(async () => ({ status: "incomplete" }));
+    const regularizeContract = vi.fn(async () => ({ status: "complete" }));
+    const controller = projectFinanceController({ contractCoverage, regularizeContract } as never);
+    expect(await controller.contractCoverage(request({}, { id: "7" }))).toMatchObject({ status: 200, body: { status: "incomplete" } });
+    expect(contractCoverage).toHaveBeenCalledWith(1, 7);
+    await controller.regularizeContract(request({ confirm: true, expectedProjectRevision: 3 }, { id: "7" }));
+    expect(regularizeContract).toHaveBeenCalledWith(1, 7, { confirm: true, expectedProjectRevision: 3 });
+  });
 });

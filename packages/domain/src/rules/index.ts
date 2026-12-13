@@ -462,6 +462,13 @@ const RULE_DEFINITIONS = [
     implementation: ["packages/domain/src/project-finance.ts", "packages/domain/src/financial.ts", "apps/api/database/project-finance-client-credits.sql", "apps/api/src/application/use-cases/project-finance.use-cases.ts", "apps/api/src/infrastructure/database/postgresProjectFinanceStore.ts"], tests: ["packages/domain/src/project-finance.test.ts", "packages/domain/src/financial.test.ts", "apps/api/src/application/use-cases/sales.use-cases.test.ts", "apps/api/src/infrastructure/database/project-finance.migration.test.ts"],
   },
   {
+    id: "HOG-FIN-010", description: "Los contratos históricos solo se incorporan al control económico mediante una orden administrativa explícita, idempotente y reconstruida desde versiones firmadas verificables; nunca generan caja por sí mismos.", origin: "security", owner: "administracion", reviewedAt: "2026-12-13",
+    assumption: "Las obras anteriores al módulo financiero conservan su presupuesto firmado y sus cambios aprobados como fuente contractual verificable.", validScale: "Obras activas con una versión firmada verificable y sin saldos iniciales manuales conflictivos; los conflictos requieren revisión individual.", validFrom: "2026-12-13", validUntil: null, nextReview: "2027-01-13",
+    metrics: [metric("historical_contract_gap", "Obras activas con documentos contractuales pendientes", "database"), metric("contract_regularization_conflict_rate", "Regularizaciones bloqueadas por firma, importes o saldos manuales", "audit_log")],
+    implementation: ["apps/api/src/application/use-cases/estimate-signature.ts", "apps/api/src/application/use-cases/project-finance.use-cases.ts", "apps/api/src/interfaces/http/projectFinanceController.ts", "apps/web/src/features/finance/components/FinanceDashboard.tsx"],
+    tests: ["apps/api/src/application/use-cases/project-finance.use-cases.test.ts", "apps/api/src/interfaces/http/projectFinanceController.test.ts", "apps/web/src/features/finance/api/finance.api.test.ts"],
+  },
+  {
     id: "HOG-BIL-001", description: "Facturas y cobros usarán estados explícitos y solo transiciones autorizadas cuando se active el módulo.", origin: "legal_fiscal", owner: "administracion", status: "draft",
     blockedReason: "El control económico interno ya persiste obligaciones, movimientos y conciliaciones, pero la emisión de facturas fiscales sigue fuera de alcance hasta la validación del gestor.",
     assumption: "La tesorería interna se mantiene separada de la emisión fiscal de facturas.", validScale: "Una entidad fiscal y pagos en euros; pendiente de validar por gestor antes de activar la facturación fiscal.", validFrom: "2026-09-26", validUntil: null, nextReview: "2027-03-12", externalValidation: "gestor",

@@ -32,6 +32,7 @@ import type { ISignatureCrypto } from "../../infrastructure/crypto/crypto.servic
 import type { ProjectFinanceRepository } from "./project-finance.ports.js";
 import { postClientCredit, postClientReceivable } from "./project-finance.use-cases.js";
 import { calculateEstimateTotals, createContractMilestones, createFiscalSnapshot, isValidSpanishPhone, scopeDeductionViolation } from "@reformapro/domain";
+import { verifySignedEstimateVersion } from "./estimate-signature.js";
 
 type OpportunityInput = Pick<
   Opportunity,
@@ -167,6 +168,7 @@ function validSignatureImage(value: string) {
     return width >= 100 && height >= 40 && width <= 4000 && height <= 2000;
   } catch { return false; }
 }
+
 function isClientVisibleChangeStatus(
   status: ChangeOrder["estado"],
 ): status is PublicChangeOrder["estado"] {
@@ -944,11 +946,7 @@ export class EstimateUseCases {
     };
   }
   private async verifySignedVersionIntegrity(estimate: Estimate, version: EstimateVersion) {
-    const token = typeof version.firma?.token === "string" ? version.firma.token : "";
-    const storedHash = typeof version.firma?.hash === "string" ? version.firma.hash : "";
-    const signedAt = typeof version.firma?.fechaFirma === "string" ? Date.parse(version.firma.fechaFirma) : NaN;
-    const currentHash = await this.crypto.hashDocument(JSON.stringify({ estimateId: estimate.id, version: version.version, snapshot: version.snapshot }));
-    if (!token || !storedHash || currentHash.value !== storedHash || !Number.isFinite(signedAt) || !(await this.crypto.verifySignatureToken(token, estimate.id, estimate.clienteId, signedAt, storedHash))) throw new ConflictError("No se ha podido verificar la integridad de la firma");
+    await verifySignedEstimateVersion(this.crypto, estimate, version);
   }
 }
 

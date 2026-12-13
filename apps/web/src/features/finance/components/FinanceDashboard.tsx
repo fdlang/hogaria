@@ -76,8 +76,8 @@ export function FinanceDashboard({ api, projectsApi, usersApi, salesApi }: { api
           <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>)}
       </nav>
       <div className="finance-panel">
-        {tab === "summary" && (project ? <SummaryPanel api={api} project={project} /> : projects.loading ? <Loading /> : <EmptyState title="Selecciona una obra" hint="El resumen económico se calcula a partir de sus documentos y movimientos confirmados." />)}
-        {tab === "forecast" && (project ? <CashForecastPanel api={api} project={project} refreshVersion={refreshVersion} onDocuments={() => setTab("obligations")} onCash={() => setTab("movements")} onNewMovement={() => setMovementForm(true)} /> : projects.loading ? <Loading /> : <EmptyState title="Selecciona una obra" hint="Elige una obra para consultar sus cobros y pagos previstos." />)}
+        {tab === "summary" && (project ? <SummaryPanel api={api} project={project} refreshVersion={refreshVersion} onRegularized={() => setRefreshVersion(value => value + 1)} /> : projects.loading ? <Loading /> : <EmptyState title="Selecciona una obra" hint="El resumen económico se calcula a partir de sus documentos y movimientos confirmados." />)}
+        {tab === "forecast" && (project ? <CashForecastPanel api={api} project={project} refreshVersion={refreshVersion} onRegularize={() => setTab("summary")} onCash={() => setTab("movements")} onNewMovement={() => setMovementForm(true)} /> : projects.loading ? <Loading /> : <EmptyState title="Selecciona una obra" hint="Elige una obra para consultar sus cobros y pagos previstos." />)}
         {tab === "cost-plan" && (project ? <CostPlanPanel api={api} project={project} refreshVersion={refreshVersion} onCreate={setCostPlanForm} /> : projects.loading ? <Loading /> : <EmptyState title="Selecciona una obra" />)}
         {tab === "obligations" && (project ? <ObligationsPanel api={api} projectId={project.id} refreshVersion={refreshVersion} onVoid={item => setCorrection({ kind: "obligation", item })} /> : projects.loading ? <Loading /> : <EmptyState title="Selecciona una obra" />)}
         {tab === "movements" && <MovementsPanel api={api} refreshVersion={refreshVersion} onReconcile={setAllocationMovement} onHistory={setHistoryMovement} onReverse={item => setCorrection({ kind: "movement", item })} />}
@@ -105,13 +105,30 @@ function ProjectEstimateModal({ api, estimateId, onClose }: { api: SalesApi; est
   </Modal>;
 }
 
-function SummaryPanel({ api, project }: { api: FinanceApi; project: ProjectDTO }) {
-  const summary = useResource(signal => api.projectSummary(project.id, signal), [api, project.id]);
-  if (summary.loading) return <Loading />;
+function SummaryPanel({ api, project, refreshVersion, onRegularized }: { api: FinanceApi; project: ProjectDTO; refreshVersion: number; onRegularized: () => void }) {
+  const summary = useResource(signal => api.projectSummary(project.id, signal), [api, project.id, refreshVersion]);
+  const coverage = useResource(signal => api.contractCoverage(project.id, signal), [api, project.id, refreshVersion]);
+  const [regularizing, setRegularizing] = useState(false);
+  const confirm = useConfirm();
+  const { push } = useNotifications();
+  if (summary.loading || coverage.loading) return <Loading />;
   if (summary.error) return <ErrorState message={summary.error} retry={summary.refresh} />;
+  if (coverage.error) return <ErrorState message={coverage.error} retry={coverage.refresh} />;
   if (!summary.data) return <EmptyState title="Sin resumen disponible" />;
   const value = summary.data;
   return <>
+    {coverage.data?.status === "incomplete" && <div className="finance-contract-gap" role="alert">
+      <div><strong>Contrato histórico pendiente de incorporar</strong><p>Faltan {coverage.data.missingCount} documento(s) aceptado(s). La caja seguirá intacta: solo se crearán los derechos de cobro o créditos contractuales verificados.</p></div>
+      <Button small loading={regularizing} onClick={async () => {
+        const accepted = await confirm({ title: "Incorporar contrato histórico", message: <>Se verificarán la firma y los importes de <strong>{coverage.data!.missingCount} documento(s)</strong>. No se registrará ningún cobro ni pago.</>, confirmLabel: "Incorporar contrato" });
+        if (!accepted) return;
+        setRegularizing(true);
+        try { await api.regularizeContract(project.id, coverage.data!.projectRevision); push("Contrato incorporado al control económico.", "success"); onRegularized(); }
+        catch (cause) { push((cause as { message?: string }).message ?? "No se pudo incorporar el contrato.", "error"); }
+        finally { setRegularizing(false); }
+      }}>Incorporar contrato</Button>
+    </div>}
+    {coverage.data?.status === "blocked" && <div className="finance-contract-gap finance-contract-gap--blocked" role="alert"><div><strong>Revisión manual necesaria</strong><p>{coverage.data.blockingReason}</p></div></div>}
     <div className="finance-stat-grid">
       <StatCard label="Ingresos contratados sin IVA" value={cents(value.contractedRevenueCents)} hint="Contrato y cambios aprobados" />
       <StatCard label="Pendiente de cobro con IVA" value={cents(value.receivableCents)} hint={value.customerCreditCents ? `Anticipo a favor: ${cents(value.customerCreditCents)}` : "Sin anticipos a favor"} accent="#a36a42" />
@@ -127,9 +144,9 @@ function SummaryPanel({ api, project }: { api: FinanceApi; project: ProjectDTO }
   </>;
 }
 
-function CashForecastPanel({ api, project, refreshVersion, onDocuments, onCash, onNewMovement }: {
+function CashForecastPanel({ api, project, refreshVersion, onRegularize, onCash, onNewMovement }: {
   api: FinanceApi; project: ProjectDTO; refreshVersion: number;
-  onDocuments: () => void; onCash: () => void; onNewMovement: () => void;
+  onRegularize: () => void; onCash: () => void; onNewMovement: () => void;
 }) {
   const summary = useResource(signal => api.projectSummary(project.id, signal), [api, project.id, refreshVersion]);
   const receivables = useResource(signal => api.obligations({ page: 1, limit: 100, projectId: project.id, direction: "receivable", status: "posted" }, signal), [api, project.id, refreshVersion]);
@@ -164,7 +181,7 @@ function CashForecastPanel({ api, project, refreshVersion, onDocuments, onCash, 
       <StatCard label="Pagos previstos" value={cents(forecast.expectedOutflowsCents)} hint="Proveedores y saldos a favor de clientes" accent="#8b674f" />
       <StatCard label="Caja proyectada" value={cents(forecast.projectedCashPositionCents)} hint="Caja real + cobros previstos − pagos previstos" accent={forecast.projectedCashPositionCents >= 0 ? "#47715c" : "#a5463e"} />
     </div>
-    {unregisteredContractCents > 1 && <div className="finance-integrity-warning" role="alert"><div><strong>Contrato histórico pendiente de regularizar</strong><p>La obra contiene {cents(unregisteredContractCents)} sin IVA que todavía no figuran como derecho de cobro. No se incluyen en la previsión para evitar duplicidades.</p></div><Button small variant="ghost" onClick={onDocuments}>Revisar documentos</Button></div>}
+    {unregisteredContractCents > 1 && <div className="finance-integrity-warning" role="alert"><div><strong>Contrato histórico pendiente de regularizar</strong><p>La obra contiene {cents(unregisteredContractCents)} sin IVA que todavía no figuran como derecho de cobro. No se incluyen en la previsión para evitar duplicidades.</p></div><Button small variant="ghost" onClick={onRegularize}>Revisar e incorporar</Button></div>}
     <div className="finance-forecast-grid">
       <article><div className="finance-forecast-heading"><div><h3>Cobros pendientes</h3><p>Presupuestos y ampliaciones ya aceptados.</p></div><strong>{cents(forecast.expectedInflowsCents)}</strong></div>
         <DataTable data={expectedReceivables} columns={columns} rowKey={row => row.id} loading={receivables.loading} error={receivables.error} emptyMessage="No hay cobros pendientes para esta obra" />

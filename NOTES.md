@@ -1,15 +1,15 @@
-- Estado: módulo financiero interno y plan de costes desplegados; hotfix de contrato de sesión preparado el 13/12/2026.
-- Validación: typecheck y build raíz correctos; 331 pruebas API, 107 web y 45 dominio superadas.
-- Frontend: control económico por obra con resumen, plan de costes, documentos, caja, conciliaciones y contrapartes.
-- Frontend: cargas cancelables, timeout durante cuerpo HTTP, contratos runtime y búsqueda remota conservan selecciones válidas.
+- Estado: regularización de contratos históricos en Control económico preparada y validada el 13/12/2026; pendiente de despliegue.
+- Validación: typecheck y build raíz correctos; 336 pruebas API, 109 web y 55 dominio superadas.
 - Plan de costes: presupuesto objetivo versionado; aprobación explícita de versión completa y compromisos aprobados por línea.
 - Plan de costes: estados de carga/error, revisión previa, confirmaciones, filtros, paginación, móvil y obras archivadas tratados explícitamente.
 - Integridad: revisiones optimistas, histórico inmutable e idempotencia por actor para previsiones, caja y conciliaciones.
 - Archivo: impide crear o aprobar costes nuevos; permite cancelaciones correctivas aprobada→cancelada con trazabilidad.
-- Ventas: presupuestos y órdenes aceptadas generan el derecho de cobro transaccionalmente; no se admiten altas contractuales manuales.
+- Ventas: contratos nuevos generan derechos de cobro transaccionales; los históricos se reconstruyen solo desde firma y cambios verificados, de forma explícita e idempotente.
+- Regularización: conserva fechas originales, no crea caja y bloquea importes, firmas, históricos fiscales o saldos iniciales conflictivos.
 - Producción: `project-finance.sql` y cuatro incrementales `project-finance-*` aplicadas el 12/12/2026; preflight remoto protegido por Vercel.
 - Seguridad: seed admin prohibido en producción; endpoints financieros exclusivos de administración activa y auditoría durable.
 - Fiscalidad: vigencia por día civil de Madrid; reglas fiscales y contables pendientes de validación por gestor.
+- Pendiente: desplegar y regularizar cada obra histórica desde su aviso; no requiere migración de base de datos.
 - Pendiente: definir segregación maker-checker antes de delegar finanzas entre varios administradores.
 - Pendiente: E2E financiero de navegador para 409, timeout, teclado y móvil; ampliar paginación de selectores remotos.
 - Pendiente transversal: valorar cookie `HttpOnly`; privacidad, retención y jornadas requieren validación profesional.

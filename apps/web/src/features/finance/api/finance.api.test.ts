@@ -23,6 +23,18 @@ describe("FinanceApi", () => {
     await expect(api.projectSummary(7)).rejects.toBeInstanceOf(ApiContractError);
   });
 
+  it("previews and confirms historical contract regularization with an explicit project revision", async () => {
+    const coverage = { projectId: 7, projectRevision: 3, status: "incomplete", missingCount: 1, registeredCount: 0, blockingReason: null,
+      documents: [{ sourceType: "estimate", sourceId: "9:1", label: "Presupuesto HOG-9", direction: "receivable", baseCents: 10_000, taxCents: 2_100, grossCents: 12_100, occurredAt: "2026-10-02T10:00:00.000Z", status: "missing" }] };
+    const get = vi.fn(async () => coverage);
+    const post = vi.fn(async () => ({ ...coverage, status: "complete", missingCount: 0, registeredCount: 1, documents: coverage.documents.map(item => ({ ...item, status: "registered" })) }));
+    const api = new FinanceApi({ get, post } as never);
+    await expect(api.contractCoverage(7)).resolves.toMatchObject({ status: "incomplete", missingCount: 1 });
+    expect(get).toHaveBeenCalledWith("/finance/projects/7/contract-coverage", undefined);
+    await expect(api.regularizeContract(7, 3)).resolves.toMatchObject({ status: "complete", registeredCount: 1 });
+    expect(post).toHaveBeenCalledWith("/finance/projects/7/contract-regularization", { confirm: true, expectedProjectRevision: 3 });
+  });
+
   it("keeps creation and posting as separate commands", async () => {
     const post = vi.fn(async (path: string) => path.endsWith("/post") ? { id: "o1", status: "posted", revision: 2 } : { id: "o1", status: "draft", revision: 1 });
     const api = new FinanceApi({ post } as never);
