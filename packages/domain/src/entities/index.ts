@@ -8,8 +8,24 @@ export interface User { id: number; email: Email; nombre: string; rol: UserRole;
 
 export type ProjectStatus = "planificacion" | "en_curso" | "pausado" | "finalizado";
 export interface ProjectProfessional { userId: number; profesion?: Profesion; }
-export interface ProjectMilestone { id: string; nombre: string; completado: boolean; fecha: Date; }
-export interface Project { id: number; revision?: number; estimateId: number; nombre: string; descripcion: string; clienteId: number; direccion: string; tipo: string; estado: ProjectStatus; progreso: Percentage; presupuesto: Money; fiscalSnapshots?: FiscalSnapshot[]; fechaInicio: Date; fechaFinPrevista: Date; profesionalesAsignados: ProjectProfessional[]; hitos: ProjectMilestone[]; archivedAt?: Date | null; archiveReason?: string | null; createdAt: Date; }
+export type ProjectMilestoneKind = "manual" | "contractual";
+export interface ProjectMilestoneSource {
+  type: "estimate" | "change_order";
+  id: number;
+  version?: number;
+  lineId: string;
+}
+export interface ProjectMilestone {
+  id: string;
+  nombre: string;
+  completado: boolean;
+  fecha: Date;
+  kind?: ProjectMilestoneKind;
+  source?: ProjectMilestoneSource;
+  /** Internal weight for contractual progress. Never expose it to clients or professionals. */
+  weightCents?: number;
+}
+export interface Project { id: number; revision?: number; estimateId: number; nombre: string; descripcion: string; clienteId: number; direccion: string; tipo: string; estado: ProjectStatus; progreso: Percentage; legacyProgressFloor?: number; presupuesto: Money; fiscalSnapshots?: FiscalSnapshot[]; fechaInicio: Date; fechaFinPrevista: Date; profesionalesAsignados: ProjectProfessional[]; hitos: ProjectMilestone[]; archivedAt?: Date | null; archiveReason?: string | null; createdAt: Date; }
 
 export type OpportunityStatus = "nueva" | "contactada" | "visita_agendada" | "en_estudio" | "ganada" | "descartada";
 export interface Opportunity { id: number; clienteId: number | null; nombre: string; email: string | null; telefono: string | null; direccion: string; tipo: string; descripcion: string; estado: OpportunityStatus; fechaVisita: Date | null; notasInternas: string; createdAt: Date; updatedAt: Date; }

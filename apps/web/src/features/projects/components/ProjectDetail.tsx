@@ -51,6 +51,7 @@ export function ProjectDetail({ apis, projectId, onBack }: Props) {
   const [showArchive, setShowArchive] = useState(false);
   const [archiveReason, setArchiveReason] = useState("");
   const [archiving, setArchiving] = useState(false);
+  const [synchronizingMilestones, setSynchronizingMilestones] = useState(false);
 
   const runProjectAction = (action: () => Promise<unknown>) => projectAction.current.run(async () => {
     setProjectSaving(true);
@@ -67,6 +68,21 @@ export function ProjectDetail({ apis, projectId, onBack }: Props) {
   const handleMilestoneToggle = async (id: string | number) => {
     try { const ran = await runProjectAction(() => toggleMilestone(id)); if (!ran) return; push("Hito actualizado", "success"); }
     catch (e) { push((e as { message?: string }).message ?? "Error", "error"); }
+  };
+
+  const handleMilestoneSynchronization = async () => {
+    if (!project.data) return;
+    try {
+      setSynchronizingMilestones(true);
+      const ran = await runProjectAction(async () => {
+        const updated = await apis.projects.synchronizeMilestones(projectId, project.data!.revision ?? 0);
+        project.setData(updated);
+      });
+      if (!ran) return;
+      push("Partidas del presupuesto sincronizadas", "success");
+    } catch (cause) {
+      push((cause as { message?: string }).message ?? "No se pudieron sincronizar las partidas", "error");
+    } finally { setSynchronizingMilestones(false); }
   };
 
   const handleAssignProfessional = async () => {
@@ -182,6 +198,7 @@ export function ProjectDetail({ apis, projectId, onBack }: Props) {
   const canEditMilestones = !p.archivedAt && can("project.update.milestones", { project: p as never });
   const canManageProject  = !p.archivedAt && can("project.update");
   const canUploadFiles    = !p.archivedAt && can("project.read", { project: p as never });
+  const hasContractualMilestones = p.hitos.some(item => item.kind === "contractual");
   const projectAssignments = p.profesionalesAsignados ?? [];
   const assignableProfessionals = (professionals.data ?? []).filter(item => item.activo && item.profesion && !projectAssignments.some(assignment => assignment.userId === item.id));
   const nextStates: Record<ProjectDTO["estado"], ProjectDTO["estado"][]> = { planificacion: ["en_curso"], en_curso: ["pausado", "finalizado"], pausado: ["en_curso", "finalizado"], finalizado: [] };
@@ -242,11 +259,12 @@ export function ProjectDetail({ apis, projectId, onBack }: Props) {
                 <>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
                     <strong style={{ fontSize: 28, color: "#302d29" }}>{p.progreso}%</strong>
-                    {canUpdateProgress && <Button small variant="ghost" onClick={() => setEditingProgress(p.progreso)}>Editar</Button>}
+                    {canUpdateProgress && !hasContractualMilestones && <Button small variant="ghost" onClick={() => setEditingProgress(p.progreso)}>Editar</Button>}
                   </div>
                   <div style={{ height: 8, background: "#d8c4ad", borderRadius: 4, overflow: "hidden" }}>
                     <div style={{ width: `${p.progreso}%`, height: "100%", background: "#c17248", transition: "width .3s" }} />
                   </div>
+                  {hasContractualMilestones && <p style={{ marginTop: 10, fontSize: 12, color: "#71685e" }}>Calculado automáticamente según el importe sin IVA de las partidas terminadas, conservando el avance histórico cuando corresponda.</p>}
                 </>
               ) : (
                 <div className="project-progress-editor" style={{ display: "flex", alignItems: "center", gap: 12 }}>
@@ -263,7 +281,10 @@ export function ProjectDetail({ apis, projectId, onBack }: Props) {
 
           {/* Milestones */}
           <section className="project-detail__section" style={{ marginBottom: 30 }}>
-            <h2 style={sectionTitle}>Hitos ({p.hitos.filter(h => h.completado).length}/{p.hitos.length})</h2>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center", marginBottom: 10 }}>
+              <h2 style={{ ...sectionTitle, marginBottom: 0 }}>Hitos y partidas ({p.hitos.filter(h => h.completado).length}/{p.hitos.length})</h2>
+              {isAdmin && !p.archivedAt && <Button small variant="ghost" loading={synchronizingMilestones} disabled={projectSaving} onClick={() => void handleMilestoneSynchronization()}>Sincronizar presupuesto</Button>}
+            </div>
             {p.hitos.length === 0
               ? <p style={{ fontSize: 12, color: "#71685e" }}>No hay hitos definidos.</p>
               : <ul className="project-milestone-list" style={{ listStyle: "none", padding: 0, display: "grid", gap: 6 }}>
@@ -275,7 +296,7 @@ export function ProjectDetail({ apis, projectId, onBack }: Props) {
                         style={{ cursor: canEditMilestones ? "pointer" : "not-allowed" }} />
                       <div style={{ flex: 1 }}>
                         <p style={{ fontSize: 13, color: h.completado ? "#34d399" : "#302d29", textDecoration: h.completado ? "line-through" : "none" }}>{h.nombre}</p>
-                        <p style={{ fontSize: 12, color: "#71685e" }}>{formatDate(h.fecha)}</p>
+                        <p style={{ fontSize: 12, color: "#71685e" }}>{h.kind === "contractual" ? "Partida del presupuesto" : "Hito de planificación"} · {formatDate(h.fecha)}</p>
                       </div>
                     </li>
                   ))}

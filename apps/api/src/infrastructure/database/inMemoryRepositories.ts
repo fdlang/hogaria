@@ -10,8 +10,8 @@ import {
 } from "@reformapro/domain/repositories";
 import { CatalogItem, ChangeOrder, Estimate, EstimateVersion, Opportunity, OpportunityStatus, User, Project, AuditEntry, UserRole } from "@reformapro/domain/entities";
 import { NotFoundError, ConflictError } from "@reformapro/domain/errors";
-import { Money } from "@reformapro/domain/value-objects";
-import { createFiscalSnapshot } from "@reformapro/domain";
+import { Money, Percentage } from "@reformapro/domain/value-objects";
+import { calculateContractProgress, createContractMilestones, createFiscalSnapshot, mergeContractMilestones } from "@reformapro/domain";
 
 // Hashes are stored ONLY hashed, never plaintext.
 export interface PasswordHasher {
@@ -257,9 +257,20 @@ export class InMemoryChangeOrderRepository implements IChangeOrderRepository {
         if (!project || !this.projects) throw new NotFoundError("Proyecto");
         const approvedAt = new Date();
         const fiscalSnapshot = createFiscalSnapshot(item.payload.partidas, { type: "change_order", id: item.id }, approvedAt);
+        const hadContractMilestones = project.hitos.some(item => item.kind === "contractual");
+        const legacyProgressFloor = project.legacyProgressFloor ?? (hadContractMilestones ? undefined : project.progreso.value);
+        const contractualMilestones = createContractMilestones(
+          item.payload.partidas,
+          { type: "change_order", id: item.id },
+          project.fechaFinPrevista,
+        );
+        const updatedMilestones = mergeContractMilestones(project.hitos, contractualMilestones);
         await this.projects.update(projectId, {
           presupuesto: project.presupuesto.plus(Money.of(fiscalSnapshot.baseAmount)),
           fiscalSnapshots: [...(project.fiscalSnapshots ?? []), fiscalSnapshot],
+          hitos: updatedMilestones,
+          progreso: Percentage.of(calculateContractProgress(updatedMilestones, legacyProgressFloor ?? 0) ?? project.progreso.value),
+          ...(legacyProgressFloor === undefined ? {} : { legacyProgressFloor }),
         }, project.revision ?? 0);
       }
       return this.update(id, { estado: next, aprobadoAt: next === "aprobado" ? new Date() : null }, item.revision);

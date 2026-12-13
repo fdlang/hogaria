@@ -199,7 +199,7 @@ const RULE_DEFINITIONS = [
     implementation: ["apps/api/src/application/use-cases/project.use-cases.ts"], tests: ["apps/api/src/application/use-cases/project-professionals.use-cases.test.ts"],
   },
   {
-    id: "HOG-PRJ-002", description: "Un profesional asignado solo puede actualizar progreso y completar hitos existentes.", origin: "security", owner: "operaciones",
+    id: "HOG-PRJ-002", description: "Un profesional asignado solo puede completar hitos existentes; el progreso manual se limita a obras históricas sin partidas contractuales.", origin: "security", owner: "operaciones",
     assumption: "La planificación pertenece a administración y la ejecución se reporta desde obra.", validScale: "Equipos pequeños con hitos comunes; no cubre capataces o responsables de equipo.", validFrom: "2026-09-20", validUntil: null, nextReview: "2026-12-20",
     metrics: [metric("professional_update_denial_rate", "Ediciones profesionales rechazadas", "audit_log"), metric("admin_milestone_override_rate", "Correcciones administrativas de hitos")],
     implementation: ["apps/api/src/application/use-cases/project.use-cases.ts", "packages/domain/src/services/index.ts"], tests: ["apps/api/src/application/use-cases/project-professionals.use-cases.test.ts", "apps/api/src/application/use-cases/security-regressions.test.ts"],
@@ -209,6 +209,12 @@ const RULE_DEFINITIONS = [
     assumption: "Administración y profesionales pueden actuar sobre la misma obra desde sesiones distintas.", validScale: "Concurrencia moderada por obra; revisar si se incorpora edición colaborativa en tiempo real.", validFrom: "2026-12-06", validUntil: null, nextReview: "2027-03-06",
     metrics: [metric("project_edit_conflict_rate", "Mutaciones de obra rechazadas por revisión obsoleta", "audit_log")],
     implementation: ["apps/api/src/application/use-cases/project.use-cases.ts", "apps/api/src/infrastructure/database/postgresRepositories.ts"], tests: ["apps/api/src/application/use-cases/project-professionals.use-cases.test.ts", "apps/api/src/application/use-cases/security-regressions.test.ts"],
+  },
+  {
+    id: "HOG-PRJ-005", description: "Cada partida aceptada y cada ampliación aprobada genera un hito contractual; el progreso se calcula por el peso de su importe neto y solo se devenga al completar la partida.", origin: "business", owner: "operaciones", reviewedAt: "2026-12-13",
+    assumption: "El importe sin IVA aproxima mejor el peso real del alcance que contar partidas de tamaños muy distintos, y evita porcentajes globales subjetivos. Las obras históricas conservan como suelo el último avance manual auditado.", validScale: "Obras cuyo alcance ejecutable está descompuesto en partidas; revisar si se incorporan certificaciones parciales por partida.", validFrom: "2026-12-13", validUntil: null, nextReview: "2027-03-13",
+    metrics: [metric("contract_milestone_completion_rate", "Partidas contractuales completadas", "database"), metric("legacy_project_sync_rate", "Obras históricas sincronizadas con su presupuesto", "audit_log")],
+    implementation: ["packages/domain/src/project-progress.ts", "apps/api/src/application/use-cases/project.use-cases.ts", "apps/api/src/application/use-cases/sales.use-cases.ts"], tests: ["packages/domain/src/project-progress.test.ts", "apps/api/src/application/use-cases/project-professionals.use-cases.test.ts"],
   },
   {
     id: "HOG-CHG-001", description: "Una orden de cambio publicada es inmutable y solo incrementa el importe tras aprobación del cliente.", origin: "business", owner: "comercial",

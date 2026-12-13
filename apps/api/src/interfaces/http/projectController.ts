@@ -1,10 +1,10 @@
 /**
  * Project HTTP controller.
- * Permissions (profesional restricted to progreso/hitos)
+ * Permissions (professional restricted to existing operational milestones)
  * are enforced inside the use cases via PermissionPolicy.
  */
 
-import { ArchiveProjectUseCase, AssignProjectProfessionalUseCase, GetProjectUseCase, ListProjectsUseCase, UnassignProjectProfessionalUseCase, UpdateProjectUseCase } from "../../application/use-cases/project.use-cases.js";
+import { ArchiveProjectUseCase, AssignProjectProfessionalUseCase, GetProjectUseCase, ListProjectsUseCase, SynchronizeProjectMilestonesUseCase, UnassignProjectProfessionalUseCase, UpdateProjectUseCase } from "../../application/use-cases/project.use-cases.js";
 import { Project } from "@reformapro/domain/entities";
 import { aggregateFiscalSnapshots } from "@reformapro/domain";
 import type { IUserRepository } from "@reformapro/domain/repositories";
@@ -24,6 +24,7 @@ export function toProjectDTO(p: Project, audience: "full" | "professional" | "cl
     hitos: p.hitos.map(h => ({
       id: h.id, nombre: h.nombre, completado: h.completado,
       fecha: h.fecha.toISOString(),
+      kind: h.kind ?? "manual",
     })),
   };
   const operational = { ...shared, profesionalesAsignados: p.profesionalesAsignados };
@@ -47,6 +48,7 @@ export function projectController(deps: {
   assign: AssignProjectProfessionalUseCase;
   unassign: UnassignProjectProfessionalUseCase;
   archive: ArchiveProjectUseCase;
+  synchronizeMilestones: SynchronizeProjectMilestonesUseCase;
 }) {
   const positiveId = (value: unknown, field = "id") => {
     const id = typeof value === "number" ? value : Number(value);
@@ -103,6 +105,19 @@ export function projectController(deps: {
       try {
         const body = (req.body ?? {}) as { reason?: string; revision?: number };
         const project = await deps.archive.execute({ actorId: req.actorId, projectId: positiveId(req.params.id), reason: body.reason ?? "", revision: Number(body.revision), ctx: ctxOf(req) });
+        return { status: 200, body: await dtoFor(req.actorId, project) };
+      } catch (e) { return toHttpError(e); }
+    },
+
+    async synchronizeMilestones(req: HttpRequest & { actorId: number; params: { id: string } }): Promise<HttpResponse> {
+      try {
+        const body = (req.body ?? {}) as { revision?: number };
+        const project = await deps.synchronizeMilestones.execute({
+          actorId: req.actorId,
+          projectId: positiveId(req.params.id),
+          revision: Number(body.revision),
+          ctx: ctxOf(req),
+        });
         return { status: 200, body: await dtoFor(req.actorId, project) };
       } catch (e) { return toHttpError(e); }
     },

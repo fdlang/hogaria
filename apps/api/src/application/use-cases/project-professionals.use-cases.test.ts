@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { Email, Money, Percentage } from "@reformapro/domain/value-objects";
 import { ForbiddenError, NotFoundError, ValidationError } from "@reformapro/domain/errors";
-import { InMemoryProjectRepository, InMemoryUserRepository } from "../../infrastructure/database/inMemoryRepositories.js";
+import { InMemoryChangeOrderRepository, InMemoryEstimateRepository, InMemoryProjectRepository, InMemoryUserRepository } from "../../infrastructure/database/inMemoryRepositories.js";
 import { InMemoryEventEmitter } from "../../infrastructure/events/inMemoryEventEmitter.js";
-import { ArchiveProjectUseCase, AssignProjectProfessionalUseCase, GetProjectUseCase, ListProjectsUseCase, UnassignProjectProfessionalUseCase, UpdateProjectUseCase } from "./project.use-cases.js";
+import { ArchiveProjectUseCase, AssignProjectProfessionalUseCase, GetProjectUseCase, ListProjectsUseCase, SynchronizeProjectMilestonesUseCase, UnassignProjectProfessionalUseCase, UpdateProjectUseCase } from "./project.use-cases.js";
 
 const hasher = { hash: async () => "hash", verify: async () => true };
 
@@ -62,6 +62,26 @@ describe("project professional assignments", () => {
     await expect(update.execute({ actorId: admin.id, projectId: project.id, changes: { presupuesto: 200, revision: 0 }, ctx })).rejects.toBeInstanceOf(ValidationError);
   });
 
+  it("calculates progress from completed contractual milestones and blocks manual overrides", async () => {
+    const users = new InMemoryUserRepository(hasher);
+    const projects = new InMemoryProjectRepository();
+    const admin = await users.save({ id: 0, email: Email.of("progress-admin@hogaria.test"), nombre: "Admin", rol: "admin", activo: true, createdAt: new Date() });
+    const professional = await users.save({ id: 0, email: Email.of("progress-worker@hogaria.test"), nombre: "Worker", rol: "profesional", profesion: "reformista", activo: true, createdAt: new Date() });
+    const date = new Date("2026-10-01T00:00:00.000Z");
+    const hitos = [
+      { id: "estimate:1:1:a", nombre: "Demolición", completado: false, fecha: date, kind: "contractual" as const, source: { type: "estimate" as const, id: 1, version: 1, lineId: "a" }, weightCents: 10_000 },
+      { id: "estimate:1:1:b", nombre: "Instalación", completado: false, fecha: date, kind: "contractual" as const, source: { type: "estimate" as const, id: 1, version: 1, lineId: "b" }, weightCents: 30_000 },
+    ];
+    const project = await projects.save({ id: 0, estimateId: 1, nombre: "Obra", descripcion: "", clienteId: 20, direccion: "Calle", tipo: "Reforma", estado: "en_curso", progreso: Percentage.zero(), presupuesto: Money.of(400), fechaInicio: new Date("2026-09-01"), fechaFinPrevista: new Date("2026-11-01"), profesionalesAsignados: [{ userId: professional.id, profesion: "reformista" }], hitos, createdAt: new Date() });
+    const update = new UpdateProjectUseCase(users, projects, new InMemoryEventEmitter());
+    const changed = hitos.map((item, index) => ({ ...item, completado: index === 0, fecha: item.fecha.toISOString() }));
+
+    const updated = await update.execute({ actorId: professional.id, projectId: project.id, changes: { hitos: changed, revision: 0 }, ctx: { ip: "test", userAgent: "test" } });
+    expect(updated.progreso.value).toBe(25);
+    await expect(update.execute({ actorId: admin.id, projectId: project.id, changes: { progreso: 80, revision: updated.revision }, ctx: { ip: "test", userAgent: "test" } }))
+      .rejects.toThrow("automáticamente");
+  });
+
   it("requires dates, a milestone and an assigned professional before starting", async () => {
     const users = new InMemoryUserRepository(hasher);
     const projects = new InMemoryProjectRepository();
@@ -70,6 +90,28 @@ describe("project professional assignments", () => {
     const update = new UpdateProjectUseCase(users, projects, new InMemoryEventEmitter());
 
     await expect(update.execute({ actorId: admin.id, projectId: project.id, changes: { estado: "en_curso", revision: 0 }, ctx: { ip: "test", userAgent: "test" } })).rejects.toThrow("planificación");
+  });
+
+  it("regularizes an existing project from its accepted estimate without replacing manual milestones", async () => {
+    const users = new InMemoryUserRepository(hasher);
+    const projects = new InMemoryProjectRepository();
+    const estimates = new InMemoryEstimateRepository();
+    const changes = new InMemoryChangeOrderRepository(projects);
+    const admin = await users.save({ id: 0, email: Email.of("sync-admin@hogaria.test"), nombre: "Admin", rol: "admin", activo: true, createdAt: new Date() });
+    const draft = { titulo: "Reforma", validezDias: 30, condicionesPago: "Pago", garantia: "Garantía", notasCliente: "", notasInternas: "", partidas: [{ id: "line-1", categoria: "Baño", descripcion: "Alicatado", cantidad: 10, unidad: "m²", precioVentaUnitario: 50, costeUnitario: null, descuento: 0, iva: 21 }] };
+    const estimate = await estimates.save({ oportunidadId: 1, clienteId: 2, numero: "HOG-1", titulo: "Reforma", estado: "aceptado", versionActual: 1, borrador: draft, motivoRechazo: null });
+    await estimates.saveVersion({ estimateId: estimate.id, version: 1, snapshot: draft, enviadoAt: new Date(), firmadoAt: new Date(), firma: {} });
+    const project = await projects.save({ id: 0, estimateId: estimate.id, nombre: "Obra", descripcion: "", clienteId: 2, direccion: "Calle", tipo: "Reforma", estado: "planificacion", progreso: Percentage.of(40), presupuesto: Money.of(500), fechaInicio: new Date("2026-12-01"), fechaFinPrevista: new Date("2026-12-31"), profesionalesAsignados: [], hitos: [{ id: "manual", nombre: "Visita", completado: false, fecha: new Date("2026-12-02") }], createdAt: new Date() });
+    const sync = new SynchronizeProjectMilestonesUseCase(users, projects, estimates, changes, new InMemoryEventEmitter());
+
+    const updated = await sync.execute({ actorId: admin.id, projectId: project.id, revision: 0, ctx: { ip: "test", userAgent: "test" } });
+    expect(updated.hitos).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "manual", nombre: "Visita" }),
+      expect.objectContaining({ nombre: "Alicatado", kind: "contractual", weightCents: 50_000 }),
+    ]));
+    expect(updated.progreso.value).toBe(40);
+    expect(updated.legacyProgressFloor).toBe(40);
+    expect((await sync.execute({ actorId: admin.id, projectId: project.id, revision: updated.revision ?? 1, ctx: { ip: "test", userAgent: "test" } })).hitos).toHaveLength(2);
   });
 
   it("archives a project, revokes operational access and keeps it available to administration", async () => {

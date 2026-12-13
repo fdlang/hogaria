@@ -133,6 +133,9 @@ describe("EstimateUseCases — client privacy and authorization", () => {
     const updatedProject = await projects.findById(project.id);
     expect(updatedProject?.presupuesto.amount).toBe(300);
     expect(updatedProject?.fiscalSnapshots).toHaveLength(2);
+    expect(updatedProject?.hitos).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "contractual", nombre: draft.partidas[0]?.descripcion, completado: false }),
+    ]));
     expect(aggregateFiscalSnapshots(updatedProject?.fiscalSnapshots ?? [])).toMatchObject({ baseAmount: 300, vatAmount: 63, totalAmount: 363 });
     await expect(finance.listObligations({ page: 1, limit: 10, search: "", projectId: project.id, direction: "receivable", status: "posted" })).resolves.toMatchObject({
       total: 1,
@@ -271,6 +274,9 @@ describe("EstimateUseCases — client privacy and authorization", () => {
       totalAmount: 242,
       source: { type: "estimate", id: estimateA.id, version: 1 },
     });
+    expect(project.hitos).toEqual([
+      expect.objectContaining({ kind: "contractual", nombre: draft.partidas[0]?.descripcion, weightCents: 20_000 }),
+    ]);
     expect((await opportunities.findById(opportunityA.id))?.estado).toBe("ganada");
   });
 

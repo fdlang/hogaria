@@ -7,7 +7,7 @@ import type { PasswordHasher } from "./inMemoryRepositories.js";
 import type { ProjectFile, IFileRepository } from "../../application/use-cases/file.use-cases.js";
 import type { IProfessionalDocumentRepository, ProfessionalDocument } from "../../application/use-cases/professional-document.use-cases.js";
 import type { ISolicitudRepository } from "../../application/use-cases/solicitud.use-cases.js";
-import { createFiscalSnapshot } from "@reformapro/domain";
+import { calculateContractProgress, createContractMilestones, createFiscalSnapshot, mergeContractMilestones } from "@reformapro/domain";
 
 type Row = Record<string, any>;
 const LOGIN_DUMMY_HASH = "$2a$12$86OJUCQ24qCL8ZbIgPWwc.qmeldCwtoTkqEWKfbbxEIc0sX7XvWhu";
@@ -285,11 +285,22 @@ export class PostgresChangeOrderRepository implements IChangeOrderRepository {
         const order = this.map(result.rows[0]);
         const current = restoreProject(Number(project.rows[0].id), project.rows[0].payload);
         const fiscalSnapshot = createFiscalSnapshot(order.payload.partidas, { type: "change_order", id: order.id }, order.aprobadoAt!);
+        const hadContractMilestones = current.hitos.some(item => item.kind === "contractual");
+        const legacyProgressFloor = current.legacyProgressFloor ?? (hadContractMilestones ? undefined : current.progreso.value);
+        const contractualMilestones = createContractMilestones(
+          order.payload.partidas,
+          { type: "change_order", id: order.id },
+          current.fechaFinPrevista,
+        );
+        const updatedMilestones = mergeContractMilestones(current.hitos, contractualMilestones);
         const updated: Project = {
           ...current,
           presupuesto: current.presupuesto.plus(Money.of(fiscalSnapshot.baseAmount)),
           revision: (current.revision ?? 0) + 1,
           fiscalSnapshots: [...(current.fiscalSnapshots ?? []), fiscalSnapshot],
+          hitos: updatedMilestones,
+          progreso: Percentage.of(calculateContractProgress(updatedMilestones, legacyProgressFloor ?? 0) ?? current.progreso.value),
+          ...(legacyProgressFloor === undefined ? {} : { legacyProgressFloor }),
         };
         await client.query("UPDATE projects SET payload=$2 WHERE id=$1", [projectId, projectPayload(updated)]);
         await this.onApproved?.(client, { order, project: updated, fiscalSnapshot, actorId });

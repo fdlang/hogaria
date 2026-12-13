@@ -239,13 +239,16 @@ describe("Security and integrity regressions", () => {
       id: 7, revision: 3, estimateId: 91, nombre: "Obra", descripcion: "Ejecución", clienteId: 12,
       direccion: "Madrid", tipo: "Reforma", estado: "en_curso", progreso: { value: 30 },
       presupuesto: { amount: 48500 }, fechaInicio: new Date("2026-01-01"), fechaFinPrevista: new Date("2026-03-01"),
-      profesionalesAsignados: [{ userId: 4, profesion: "reformista" }], hitos: [], createdAt: new Date("2026-01-01"),
+      profesionalesAsignados: [{ userId: 4, profesion: "reformista" }], hitos: [{ id: "estimate:91:1:a", nombre: "Partida", completado: false, fecha: new Date("2026-02-01"), kind: "contractual", source: { type: "estimate", id: 91, version: 1, lineId: "a" }, weightCents: 4_850_000 }], createdAt: new Date("2026-01-01"),
     } as never;
     const dto = toProjectDTO(project, "professional");
     expect(dto).not.toHaveProperty("presupuesto");
     expect(dto).not.toHaveProperty("financialSummary");
     expect(dto).not.toHaveProperty("estimateId");
     expect(dto).not.toHaveProperty("clienteId");
+    expect(dto.hitos[0]).toEqual({ id: "estimate:91:1:a", nombre: "Partida", completado: false, fecha: "2026-02-01T00:00:00.000Z", kind: "contractual" });
+    expect(dto.hitos[0]).not.toHaveProperty("source");
+    expect(dto.hitos[0]).not.toHaveProperty("weightCents");
     expect(dto).toMatchObject({ id: 7, nombre: "Obra", direccion: "Madrid", progreso: 30 });
   });
   it("uses the restricted project DTO at the authenticated HTTP boundary", async () => {

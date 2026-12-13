@@ -31,7 +31,7 @@ import { ABUSE_LIMITS, canAdministrativelyCancelEstimate, canPermanentlyDeleteEs
 import type { ISignatureCrypto } from "../../infrastructure/crypto/crypto.service.js";
 import type { ProjectFinanceRepository } from "./project-finance.ports.js";
 import { postClientReceivable } from "./project-finance.use-cases.js";
-import { calculateEstimateTotals, createFiscalSnapshot, isValidSpanishPhone } from "@reformapro/domain";
+import { calculateEstimateTotals, createContractMilestones, createFiscalSnapshot, isValidSpanishPhone } from "@reformapro/domain";
 
 type OpportunityInput = Pick<
   Opportunity,
@@ -798,6 +798,7 @@ export class EstimateUseCases {
           { type: "estimate", id: estimate.id, version: current.version },
           current.firmadoAt,
         );
+        const planningDate = new Date();
         const project: Project = {
           id: 0,
           estimateId: estimate.id,
@@ -810,10 +811,14 @@ export class EstimateUseCases {
           progreso: Percentage.zero(),
           presupuesto: Money.of(fiscalSnapshot.baseAmount),
           fiscalSnapshots: [fiscalSnapshot],
-          fechaInicio: new Date(),
-          fechaFinPrevista: new Date(),
+          fechaInicio: planningDate,
+          fechaFinPrevista: planningDate,
           profesionalesAsignados: [],
-          hitos: [],
+          hitos: createContractMilestones(
+            current.snapshot.partidas,
+            { type: "estimate", id: estimate.id, version: current.version },
+            planningDate,
+          ),
           createdAt: new Date(),
         };
         const created = await projects.save(project);

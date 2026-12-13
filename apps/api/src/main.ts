@@ -83,6 +83,7 @@ function getRuntime(): Promise<Runtime> {
       assign: app.useCases.assignProjectProfessional,
       unassign: app.useCases.unassignProjectProfessional,
       archive: app.useCases.archiveProject,
+      synchronizeMilestones: app.useCases.synchronizeProjectMilestones,
     });
     const audit = auditController({ query: app.useCases.queryAuditLog });
     const solicitudes = solicitudController({ submit: app.useCases.submitSolicitud, list: app.useCases.listSolicitudes, updateStatus: app.useCases.updateSolicitudStatus });
@@ -207,6 +208,7 @@ function getRuntime(): Promise<Runtime> {
   route("GET",    "/projects/:id",      req => projects.get(req    as never), { protected: true }),
   route("PATCH",  "/projects/:id",      req => projects.update(req as never), { protected: true }),
   route("POST",   "/projects/:id/archive", req => projects.archive(req as never), { protected: true }),
+  route("POST",   "/projects/:id/milestones/synchronize", req => projects.synchronizeMilestones(req as never), { protected: true }),
   route("POST",   "/projects/:id/professionals", req => projects.assign(req as never), { protected: true }),
   route("DELETE", "/projects/:id/professionals/:userId", req => projects.unassign(req as never), { protected: true }),
 

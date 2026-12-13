@@ -1,17 +1,20 @@
 /**
  * Project use cases.
  * Projects originate from signed estimates and retain their commercial history.
- * Admin edits them; profesionales can only update progreso/hitos.
+ * Admin plans them; assigned professionals can complete existing milestones.
+ * Contractual progress is derived by the domain and cannot be entered manually.
  */
 
-import { IProjectRepository, IUserRepository } from "@reformapro/domain/repositories";
+import { IChangeOrderRepository, IEstimateRepository, IProjectRepository, IUserRepository } from "@reformapro/domain/repositories";
 import { IEventEmitter } from "@reformapro/domain/events";
 import { Project, ProjectProfessional } from "@reformapro/domain/entities";
+import { Percentage } from "@reformapro/domain/value-objects";
 import { ValidationError, ForbiddenError, NotFoundError, ConflictError } from "@reformapro/domain/errors";
 import { PermissionPolicy } from "@reformapro/domain/services";
 import { ClientContext } from "./auth.use-cases.js";
 import { projectChanges } from "./project-validation.js";
 import { canArchiveProject, canStartProject, projectStateViolation } from "@reformapro/domain";
+import { calculateContractProgress, createContractMilestones, hasContractMilestones, mergeContractMilestones } from "@reformapro/domain";
 
 // Direct creation is intentionally absent: projects originate from signed estimates.
 
@@ -39,6 +42,10 @@ export class UpdateProjectUseCase {
     if (raw?.revision !== undefined && (!Number.isSafeInteger(raw.revision) || raw.revision !== (project.revision ?? 0))) throw new ConflictError("La obra ha cambiado. Actualiza los datos antes de guardar.");
     const changes = projectChanges(raw && typeof raw === "object" && !Array.isArray(raw) ? Object.fromEntries(Object.entries(raw).filter(([key]) => key !== "revision")) : cmd.changes);
 
+    if (changes.progreso !== undefined && hasContractMilestones(project.hitos)) {
+      throw new ValidationError("El progreso se calcula automáticamente al completar partidas del presupuesto");
+    }
+
     if (actor.rol === "admin") {
       // Admin allowlist — clienteId and profesionalesAsignados are NEVER allowed via this endpoint
       // (use dedicated endpoints for reassigning client or managing professionals)
@@ -50,7 +57,7 @@ export class UpdateProjectUseCase {
     } else if (actor.rol === "profesional") {
       PermissionPolicy.authorize(actor, "project.read", { project });
       if (project.estado === "finalizado") throw new ForbiddenError("Una obra finalizada es de solo lectura");
-      // Profesional: ONLY progreso and hitos, and only if policy allows
+      // Legacy projects may still accept manual progress; contractual ones are derived below.
       const forbidden = Object.keys(changes).filter(k => k !== "progreso" && k !== "hitos");
       if (forbidden.length) throw new ForbiddenError(`No puedes editar: ${forbidden.join(", ")}`);
       if (changes.progreso !== undefined) {
@@ -70,6 +77,30 @@ export class UpdateProjectUseCase {
     }
 
     const allowedChanges = built as Partial<Project>;
+    if (allowedChanges.hitos) {
+      const currentById = new Map(project.hitos.map(item => [item.id, item]));
+      const submittedIds = new Set(allowedChanges.hitos.map(item => item.id));
+      if (project.hitos.some(item => item.kind === "contractual" && !submittedIds.has(item.id))) {
+        throw new ForbiddenError("Las partidas contractuales no se pueden eliminar");
+      }
+      allowedChanges.hitos = allowedChanges.hitos.map(item => {
+        const current = currentById.get(item.id);
+        if (current?.kind === "contractual") {
+          if (item.nombre !== current.nombre) throw new ForbiddenError("Las partidas contractuales no se pueden renombrar");
+          return { ...current, completado: item.completado };
+        }
+        return { ...item, kind: current?.kind ?? "manual" };
+      });
+    }
+    if (allowedChanges.fechaFinPrevista) {
+      const milestones = allowedChanges.hitos ?? project.hitos;
+      allowedChanges.hitos = milestones.map(item => item.kind === "contractual"
+        ? { ...item, fecha: allowedChanges.fechaFinPrevista! }
+        : item);
+    }
+    const effectiveMilestones = allowedChanges.hitos ?? project.hitos;
+    const contractualProgress = calculateContractProgress(effectiveMilestones, project.legacyProgressFloor ?? 0);
+    if (contractualProgress !== null) allowedChanges.progreso = Percentage.of(contractualProgress);
     if (allowedChanges.estado && allowedChanges.estado !== project.estado) {
       const transitions: Record<Project["estado"], Project["estado"][]> = {
         planificacion: ["en_curso"], en_curso: ["pausado", "finalizado"],
@@ -132,6 +163,63 @@ export class GetProjectUseCase {
     // Do not reveal whether another client's or professional's project exists.
     if (!PermissionPolicy.can(actor, "project.read", { project })) throw new NotFoundError("Proyecto");
     return project;
+  }
+}
+
+export class SynchronizeProjectMilestonesUseCase {
+  constructor(
+    private readonly users: IUserRepository,
+    private readonly projects: IProjectRepository,
+    private readonly estimates: IEstimateRepository,
+    private readonly changes: IChangeOrderRepository,
+    private readonly events: IEventEmitter,
+  ) {}
+
+  async execute(cmd: { actorId: number; projectId: number; revision: number; ctx: ClientContext }): Promise<Project> {
+    const actor = await this.users.findById(cmd.actorId);
+    if (!actor?.activo || actor.rol !== "admin") throw new ForbiddenError();
+    const project = await this.projects.findById(cmd.projectId);
+    if (!project) throw new NotFoundError("Proyecto");
+    if (project.archivedAt) throw new ConflictError("La obra está archivada y es de solo lectura");
+    if (!Number.isSafeInteger(cmd.revision) || cmd.revision !== (project.revision ?? 0))
+      throw new ConflictError("La obra ha cambiado. Actualiza los datos antes de sincronizar.");
+
+    const estimate = await this.estimates.findById(project.estimateId);
+    if (!estimate) throw new NotFoundError("Presupuesto de origen");
+    const estimateSource = project.fiscalSnapshots?.find(snapshot => snapshot.source.type === "estimate")?.source;
+    const versionNumber = estimateSource?.type === "estimate" ? estimateSource.version : estimate.versionActual;
+    const version = (await this.estimates.findVersions(estimate.id)).find(item => item.version === versionNumber);
+    if (!version) throw new NotFoundError("Versión aceptada del presupuesto");
+
+    let milestones = mergeContractMilestones(project.hitos, createContractMilestones(
+      version.snapshot.partidas,
+      { type: "estimate", id: estimate.id, version: version.version },
+      project.fechaFinPrevista,
+    ));
+    const approvedOrders = (await this.changes.findByProject(project.id)).filter(item => item.estado === "aprobado");
+    for (const order of approvedOrders) {
+      milestones = mergeContractMilestones(milestones, createContractMilestones(
+        order.payload.partidas,
+        { type: "change_order", id: order.id },
+        project.fechaFinPrevista,
+      ));
+    }
+    const legacyProgressFloor = hasContractMilestones(project.hitos)
+      ? project.legacyProgressFloor
+      : project.progreso.value;
+    const progress = calculateContractProgress(milestones, legacyProgressFloor ?? 0) ?? project.progreso.value;
+    if (milestones.length === project.hitos.length && progress === project.progreso.value) return project;
+    const updated = await this.projects.update(project.id, {
+      hitos: milestones,
+      progreso: Percentage.of(progress),
+      ...(legacyProgressFloor === undefined ? {} : { legacyProgressFloor }),
+    }, project.revision ?? 0);
+    await this.events.emit({
+      type: "ProjectUpdated", eventId: crypto.randomUUID(), occurredAt: new Date(),
+      actorId: actor.id, actorName: actor.nombre, ip: cmd.ctx.ip, userAgent: cmd.ctx.userAgent,
+      projectId: project.id, changedFields: ["hitos", "progreso"],
+    });
+    return updated;
   }
 }
 

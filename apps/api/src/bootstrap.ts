@@ -25,7 +25,7 @@ import {
   CreateUserUseCase, UpdateUserUseCase, DeleteUserUseCase, ListUsersUseCase,
 } from "./application/use-cases/user.use-cases.js";
 import {
-  ArchiveProjectUseCase, AssignProjectProfessionalUseCase, GetProjectUseCase, ListProjectsUseCase, UnassignProjectProfessionalUseCase, UpdateProjectUseCase,
+  ArchiveProjectUseCase, AssignProjectProfessionalUseCase, GetProjectUseCase, ListProjectsUseCase, SynchronizeProjectMilestonesUseCase, UnassignProjectProfessionalUseCase, UpdateProjectUseCase,
 } from "./application/use-cases/project.use-cases.js";
 import { QueryAuditLogUseCase } from "./application/use-cases/audit.use-cases.js";
 import {
@@ -147,6 +147,7 @@ interface AppDependencies {
     deleteUser:                DeleteUserUseCase;
     listUsers:                 ListUsersUseCase;
     updateProject:             UpdateProjectUseCase;
+    synchronizeProjectMilestones: SynchronizeProjectMilestonesUseCase;
     listProjects:              ListProjectsUseCase;
     getProject:                GetProjectUseCase;
     assignProjectProfessional: AssignProjectProfessionalUseCase;
@@ -299,6 +300,7 @@ export async function buildApp(): Promise<AppDependencies> {
     deleteUser:                 new DeleteUserUseCase(users, events),
     listUsers:                  new ListUsersUseCase(users),
     updateProject:              new UpdateProjectUseCase(users, projects, events),
+    synchronizeProjectMilestones: new SynchronizeProjectMilestonesUseCase(users, projects, estimates, changes, events),
     listProjects:               new ListProjectsUseCase(users, projects),
     getProject:                 new GetProjectUseCase(users, projects),
     assignProjectProfessional:  new AssignProjectProfessionalUseCase(users, projects),
