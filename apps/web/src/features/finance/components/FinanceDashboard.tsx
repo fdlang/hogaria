@@ -149,9 +149,10 @@ function CashForecastPanel({ api, project, refreshVersion, onRegularize, onCash,
   api: FinanceApi; project: ProjectDTO; refreshVersion: number;
   onRegularize: () => void; onCash: () => void; onNewMovement: () => void;
 }) {
+  const detailLimit = 50;
   const summary = useResource(signal => api.projectSummary(project.id, signal), [api, project.id, refreshVersion]);
-  const receivables = useResource(signal => api.obligations({ page: 1, limit: 100, projectId: project.id, direction: "receivable", status: "posted" }, signal), [api, project.id, refreshVersion]);
-  const payables = useResource(signal => api.obligations({ page: 1, limit: 100, projectId: project.id, direction: "payable", status: "posted" }, signal), [api, project.id, refreshVersion]);
+  const receivables = useResource(signal => api.obligations({ page: 1, limit: detailLimit, projectId: project.id, direction: "receivable", status: "posted" }, signal), [api, project.id, refreshVersion]);
+  const payables = useResource(signal => api.obligations({ page: 1, limit: detailLimit, projectId: project.id, direction: "payable", status: "posted" }, signal), [api, project.id, refreshVersion]);
   if (summary.loading) return <Loading />;
   if (summary.error) return <ErrorState message={summary.error} retry={summary.refresh} />;
   if (!summary.data) return <EmptyState title="Sin previsión disponible" />;
@@ -191,7 +192,7 @@ function CashForecastPanel({ api, project, refreshVersion, onRegularize, onCash,
         <DataTable data={expectedPayables} columns={columns} rowKey={row => row.id} loading={payables.loading} error={payables.error} emptyMessage="No hay pagos pendientes para esta obra" />
       </article>
     </div>
-    {((receivables.data?.pages ?? 0) > 1 || (payables.data?.pages ?? 0) > 1) && <p className="finance-form__notice">Hay más de 100 documentos. Consulta la pestaña Documentos para revisar el histórico completo; los totales de previsión sí incluyen todos los registros.</p>}
+    {((receivables.data?.pages ?? 0) > 1 || (payables.data?.pages ?? 0) > 1) && <p className="finance-form__notice">Hay más de {detailLimit} documentos. Consulta la pestaña Documentos para revisar el histórico completo; los totales de previsión sí incluyen todos los registros.</p>}
     <p className="finance-disclaimer">Previsión interna sin calendario de vencimientos. Las fechas previstas se incorporarán cuando cada documento disponga de fecha de vencimiento validada.</p>
   </section>;
 }

@@ -1,5 +1,5 @@
-- Estado: regularización financiera, hitos históricos y resumen/previsión ante desfases históricos corregidos y validados el 13/12/2026; pendiente de despliegue.
-- Validación: typecheck y build raíz correctos; 337 pruebas API, 109 web y 57 dominio superadas.
+- Estado: regularización financiera, hitos históricos y resumen/previsión ante desfases históricos gobernados por `HOG-FIN-010`; detalle de previsión paginado a 50; pendiente de despliegue.
+- Validación: typecheck y build raíz correctos; 337 pruebas API, 109 web y 58 dominio superadas.
 - Plan de costes: presupuesto objetivo versionado; aprobación explícita de versión completa y compromisos aprobados por línea.
 - Plan de costes: estados de carga/error, revisión previa, confirmaciones, filtros, paginación, móvil y obras archivadas tratados explícitamente.
 - Integridad: revisiones optimistas, histórico inmutable e idempotencia por actor para previsiones, caja y conciliaciones.

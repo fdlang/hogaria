@@ -3,6 +3,7 @@ import {
   calculateCashAllocation,
   calculateProjectCashForecast,
   calculateProjectFinancialSummary,
+  reconcileHistoricalFinancialSummary,
   canTransitionCashMovement,
   canDiscardCashMovement,
   canTransitionFinancialDocument,
@@ -155,6 +156,35 @@ describe("project financial governance", () => {
       receivableCents: 0,
       customerCreditCents: 55_500,
       currentCashPositionCents: 600_000,
+    });
+  });
+
+  it("keeps historical financial reads available without changing credits or cash", () => {
+    const historicalInput = {
+      initialContractNetCents: 0,
+      approvedChangeOrdersNetCents: 0,
+      approvedChangeOrderReductionsNetCents: 50_000,
+      customerObligationsGrossCents: 0,
+      customerReceiptsCents: 60_500,
+      customerCreditsGrossCents: 60_500,
+      customerRefundsCents: 0,
+      approvedCostBudgetNetCents: null,
+      committedCostNetCents: 0,
+      incurredCostNetCents: 0,
+      supplierObligationsGrossCents: 0,
+      supplierPaymentsCents: 0,
+    };
+
+    const reconciled = reconcileHistoricalFinancialSummary(historicalInput);
+
+    expect(reconciled).toEqual({
+      input: { ...historicalInput, approvedChangeOrderReductionsNetCents: 0 },
+      uncoveredReductionNetCents: 50_000,
+    });
+    expect(calculateProjectFinancialSummary(reconciled.input)).toMatchObject({
+      contractedRevenueCents: 0,
+      customerCreditCents: 121_000,
+      currentCashPositionCents: 60_500,
     });
   });
 

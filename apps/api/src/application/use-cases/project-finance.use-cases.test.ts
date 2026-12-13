@@ -225,6 +225,7 @@ describe("ProjectFinanceUseCases", () => {
       .resolves.toMatchObject({ page: 2, limit: 10 });
     expect(store.listObligations).toHaveBeenCalledWith({ page: 2, limit: 10, projectId: 7, status: "posted", search: "factura" });
     await expect(service.listObligations(admin.id, { page: 0 })).rejects.toBeInstanceOf(ValidationError);
+    await expect(service.listObligations(admin.id, { limit: 51 })).rejects.toBeInstanceOf(ValidationError);
     await expect(service.listMovements(admin.id, { unallocatedOnly: "true" })).rejects.toBeInstanceOf(ValidationError);
     store.listCostPlanEntries = vi.fn(async query => ({ items: [], total: 0, page: query.page, limit: query.limit, pages: 1 }));
     await service.listCostPlanEntries(admin.id, { projectId: "7", kind: "budget", status: "approved", versionStatus: "approved" });

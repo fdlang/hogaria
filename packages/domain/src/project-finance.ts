@@ -267,6 +267,11 @@ export interface ProjectFinancialSummary {
   currentCashPositionCents: number;
 }
 
+export interface HistoricalFinancialSummaryReconciliation {
+  input: ProjectFinancialSummaryInput;
+  uncoveredReductionNetCents: number;
+}
+
 export interface ProjectCashForecastInput {
   currentCashPositionCents: number;
   receivableCents: number;
@@ -297,6 +302,34 @@ export function calculateProjectCashForecast(input: ProjectCashForecastInput): P
     expectedInflowsCents: input.receivableCents,
     expectedOutflowsCents: input.payableCents,
     projectedCashPositionCents,
+  };
+}
+
+/**
+ * Business rule HOG-FIN-010: a historical contract gap must remain visible and
+ * regularizable without making the economic read model unavailable. Only the
+ * reduction used by derived totals is capped to registered contractual revenue;
+ * credits, receipts, refunds, costs and cash are never changed. Origin: technical
+ * compatibility and security. Assumption: signed historical documents remain the
+ * source of truth for the pending explicit regularization. Valid from 2026-12-13.
+ * Next review: 2027-01-13.
+ */
+export function reconcileHistoricalFinancialSummary(
+  input: ProjectFinancialSummaryInput,
+): HistoricalFinancialSummaryReconciliation {
+  assertCents(input.initialContractNetCents, "initialContractNetCents");
+  assertCents(input.approvedChangeOrdersNetCents, "approvedChangeOrdersNetCents");
+  assertCents(input.approvedChangeOrderReductionsNetCents, "approvedChangeOrderReductionsNetCents");
+  const registeredRevenueCents = input.initialContractNetCents + input.approvedChangeOrdersNetCents;
+  assertSafeCalculation(registeredRevenueCents, "registeredRevenueCents");
+  const uncoveredReductionNetCents = Math.max(
+    0,
+    input.approvedChangeOrderReductionsNetCents - registeredRevenueCents,
+  );
+  if (uncoveredReductionNetCents === 0) return { input, uncoveredReductionNetCents };
+  return {
+    input: { ...input, approvedChangeOrderReductionsNetCents: registeredRevenueCents },
+    uncoveredReductionNetCents,
   };
 }
 
