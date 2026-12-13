@@ -65,6 +65,9 @@ describe("ProjectFinanceUseCases", () => {
     expect(obligations.items).toHaveLength(1);
     expect(obligations.items[0]).toMatchObject({ sourceType: "estimate", sourceId: "9:1", baseCents: 10_000, taxCents: 2_100, grossCents: 12_100, status: "posted", postedAt: signedAt.toISOString() });
     expect((await store.listMovements({ page: 1, limit: 20, search: "" })).total).toBe(0);
+    contractProject.fiscalSnapshots = [{ baseAmount: 100, vatAmount: 21, totalAmount: 121, vatBreakdown: [], capturedAt: signedAt }] as never;
+    await expect(service.contractCoverage(admin.id, contractProject.id)).resolves.toMatchObject({ status: "blocked", blockingReason: expect.stringContaining("formato antiguo") });
+    contractProject.fiscalSnapshots = [];
     signature.verifySignatureToken.mockResolvedValueOnce(false);
     await expect(service.contractCoverage(admin.id, contractProject.id)).rejects.toBeInstanceOf(ConflictError);
   });

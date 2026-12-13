@@ -201,6 +201,15 @@ export class ProjectFinanceUseCases {
   private async contractCoverageWith(repository: ProjectFinanceRepository, actorId: number, projectId: number): Promise<ContractCoverage> {
     await this.admin(actorId);
     const project = await this.activeProject(projectId);
+    const blocked = (reason: string): ContractCoverage => ({
+      projectId,
+      projectRevision: project.revision ?? 0,
+      status: "blocked",
+      missingCount: 0,
+      registeredCount: 0,
+      blockingReason: reason,
+      documents: [],
+    });
     if (!this.estimates || !this.changes || !this.signatureCrypto) throw new ConflictError("La regularización contractual no está configurada");
     const estimate = await this.estimates.findById(project.estimateId);
     if (!estimate || estimate.clienteId !== project.clienteId || estimate.estado !== "aceptado") {
@@ -215,11 +224,9 @@ export class ProjectFinanceUseCases {
     if (party) {
       const obligations = await repository.listObligations({ page: 1, limit: 50, search: "", projectId, partyId: party.id });
       const manualOpening = obligations.items.find(item => item.sourceType === "opening_balance" && item.status !== "voided");
-      if (manualOpening) {
-        return { projectId, projectRevision: project.revision ?? 0, status: "blocked", missingCount: 0, registeredCount: 0,
-          blockingReason: "Existe un saldo inicial manual para este cliente y obra. Debe revisarse antes de reconstruir el contrato.", documents: [] };
-      }
+      if (manualOpening) return blocked("Existe un saldo inicial manual para este cliente y obra. Debe revisarse antes de reconstruir el contrato.");
     }
+    if (!Array.isArray(version.snapshot?.partidas)) return blocked("La versión contractual utiliza un formato histórico que requiere revisión manual.");
     const initial = createFiscalSnapshot(version.snapshot.partidas, { type: "estimate", id: estimate.id, version: version.version }, version.firmadoAt);
     const expected: Omit<ContractCoverageDocument, "status">[] = [{
       sourceType: "estimate", sourceId: `${estimate.id}:${version.version}`, label: `Presupuesto ${estimate.numero} · versión ${version.version}`,
@@ -233,16 +240,20 @@ export class ProjectFinanceUseCases {
         direction: deduction ? "payable" : "receivable", baseCents: Math.round(snapshot.baseAmount * 100), taxCents: Math.round(snapshot.vatAmount * 100), grossCents: Math.round(snapshot.totalAmount * 100), occurredAt: order.aprobadoAt!.toISOString() });
     }
     const expectedContractBaseCents = expected.reduce((total, item) => total + (item.direction === "receivable" ? item.baseCents : -item.baseCents), 0);
-    if (expectedContractBaseCents !== Math.round(project.presupuesto.amount * 100)) {
-      return { projectId, projectRevision: project.revision ?? 0, status: "blocked", missingCount: 0, registeredCount: 0,
-        blockingReason: "El importe vigente de la obra no coincide con el presupuesto firmado y sus cambios aprobados. Requiere revisión manual.", documents: [] };
-    }
+    if (!Number.isSafeInteger(expectedContractBaseCents) || expected.some(item => !Number.isSafeInteger(item.taxCents) || !Number.isSafeInteger(item.grossCents)))
+      return blocked("Alguna partida contractual histórica no contiene importes o impuestos válidos. Requiere revisión manual.");
+    if (expectedContractBaseCents !== Math.round(project.presupuesto.amount * 100))
+      return blocked("El importe vigente de la obra no coincide con el presupuesto firmado y sus cambios aprobados. Requiere revisión manual.");
     for (const snapshot of project.fiscalSnapshots ?? []) {
-      const sourceId = snapshot.source.type === "estimate" ? `${snapshot.source.id}:${snapshot.source.version}` : String(snapshot.source.id);
-      const matching = expected.find(item => item.sourceType === snapshot.source.type && item.sourceId === sourceId);
+      const source = (snapshot as { source?: { type?: unknown; id?: unknown; version?: unknown } }).source;
+      if (!source || !["estimate", "change_order"].includes(String(source.type)) || !Number.isSafeInteger(source.id))
+        return blocked("El histórico fiscal de la obra utiliza un formato antiguo que requiere revisión manual.");
+      if (source.type === "estimate" && !Number.isSafeInteger(source.version))
+        return blocked("El histórico fiscal no identifica la versión aceptada del presupuesto. Requiere revisión manual.");
+      const sourceId = source.type === "estimate" ? `${source.id}:${source.version}` : String(source.id);
+      const matching = expected.find(item => item.sourceType === source.type && item.sourceId === sourceId);
       if (matching && (matching.baseCents !== Math.round(snapshot.baseAmount * 100) || matching.taxCents !== Math.round(snapshot.vatAmount * 100) || matching.grossCents !== Math.round(snapshot.totalAmount * 100))) {
-        return { projectId, projectRevision: project.revision ?? 0, status: "blocked", missingCount: 0, registeredCount: 0,
-          blockingReason: `El histórico fiscal de ${matching.label} no coincide con su documento de origen. Requiere revisión manual.`, documents: [] };
+        return blocked(`El histórico fiscal de ${matching.label} no coincide con su documento de origen. Requiere revisión manual.`);
       }
     }
     const documents: ContractCoverageDocument[] = [];

@@ -111,12 +111,13 @@ function SummaryPanel({ api, project, refreshVersion, onRegularized }: { api: Fi
   const [regularizing, setRegularizing] = useState(false);
   const confirm = useConfirm();
   const { push } = useNotifications();
-  if (summary.loading || coverage.loading) return <Loading />;
+  if (summary.loading) return <Loading />;
   if (summary.error) return <ErrorState message={summary.error} retry={summary.refresh} />;
-  if (coverage.error) return <ErrorState message={coverage.error} retry={coverage.refresh} />;
   if (!summary.data) return <EmptyState title="Sin resumen disponible" />;
   const value = summary.data;
   return <>
+    {coverage.loading && <p className="finance-disclaimer" role="status">Comprobando la cobertura del contrato…</p>}
+    {coverage.error && <div className="finance-contract-gap finance-contract-gap--blocked" role="alert"><div><strong>No se pudo verificar el contrato histórico</strong><p>El resumen contable sigue disponible. Reintenta la comprobación antes de incorporar documentos históricos.</p></div><Button small variant="ghost" onClick={() => void coverage.refresh()}>Reintentar comprobación</Button></div>}
     {coverage.data?.status === "incomplete" && <div className="finance-contract-gap" role="alert">
       <div><strong>Contrato histórico pendiente de incorporar</strong><p>Faltan {coverage.data.missingCount} documento(s) aceptado(s). La caja seguirá intacta: solo se crearán los derechos de cobro o créditos contractuales verificados.</p></div>
       <Button small loading={regularizing} onClick={async () => {
