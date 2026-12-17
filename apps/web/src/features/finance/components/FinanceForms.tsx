@@ -3,6 +3,7 @@ import { CURRENT_FISCAL_POLICY } from "@reformapro/domain";
 import type { ProjectDTO } from "@/features/projects/api/projects.api";
 import type { UserDTO, UsersApi } from "@/features/users/api/users.api";
 import { useResource } from "@/shared/hooks/useResource";
+import type { ApiError } from "@/shared/lib/api-client";
 import { formatMoney } from "@/shared/lib/formatters";
 import { Button, Input, Modal, Select, Spinner, Textarea } from "@/shared/ui";
 import type { CashAllocationHistoryDTO, CashMethod, CashMovementDTO, FinanceApi, FinancialObligationDTO, FinancialPartyDTO, NewFinancialObligationInput, PartyKind } from "../api/finance.api";
@@ -176,6 +177,7 @@ export function AllocationFormModal({ api, movement, onClose, onCreated }: { api
   const candidates = useMemo(() => obligations.data?.items.filter(item => item.grossCents > item.allocatedCents) ?? [], [obligations.data]);
   const [obligation, setObligation] = useState<FinancialObligationDTO | null>(null); const [amount, setAmount] = useState("");
   const [review, setReview] = useState(false); const [saving, setSaving] = useState(false); const [error, setError] = useState<string | null>(null);
+  const [errorField, setErrorField] = useState<string | null>(null);
   const [idempotencyKey] = useState(() => crypto.randomUUID());
   const amountCents = eurosToCents(amount); const availableCents = Math.max(0, movement.amountCents - movement.allocatedCents);
   const outstandingCents = obligation ? Math.max(0, obligation.grossCents - obligation.allocatedCents) : 0;
@@ -187,12 +189,16 @@ export function AllocationFormModal({ api, movement, onClose, onCreated }: { api
     if (amountCents > maximumCents) return `El importe no puede superar ${formatMoney(maximumCents / 100)}.`;
     return null;
   };
-  const continueToReview = (event: FormEvent) => { event.preventDefault(); const issue = validate(); setError(issue); if (!issue) setReview(true); };
+  const continueToReview = (event: FormEvent) => { event.preventDefault(); const issue = validate(); setError(issue); setErrorField(issue && obligation ? "amountCents" : null); if (!issue) setReview(true); };
   const save = async () => {
     const issue = validate(); if (issue || !obligation || amountCents === null) { setError(issue); setReview(false); return; }
-    setSaving(true); setError(null);
+    setSaving(true); setError(null); setErrorField(null);
     try { await api.allocate({ movementId: movement.id, obligationId: obligation.id, amountCents, idempotencyKey }); onCreated(); }
-    catch (cause) { setError((cause as { message?: string }).message ?? "No se pudo conciliar el movimiento."); }
+    catch (cause) {
+      const apiError = cause as Partial<ApiError>;
+      setError(apiError.message ?? "No se pudo conciliar el movimiento.");
+      if (apiError.field === "amountCents") { setErrorField("amountCents"); setReview(false); }
+    }
     finally { setSaving(false); }
   };
   return <Modal open onClose={saving ? undefined : onClose} title={review ? "Confirmar conciliación" : "Conciliar movimiento"} width={640} unclosable={saving}>
@@ -210,9 +216,9 @@ export function AllocationFormModal({ api, movement, onClose, onCreated }: { api
       </nav>}
       {obligations.error && <p role="alert" className="finance-form__error">{obligations.error}</p>}
       {!obligations.loading && !obligations.error && candidates.length === 0 && <p className="finance-form__intro">Esta contraparte no tiene documentos contabilizados pendientes compatibles con el movimiento.</p>}
-      <Input label="Importe a conciliar (€)" inputMode="decimal" value={amount} onChange={event => setAmount(event.target.value)} placeholder={maximumCents ? (maximumCents / 100).toFixed(2).replace(".", ",") : "0,00"} disabled={!obligation} />
+      <Input label="Importe a conciliar (€)" inputMode="decimal" value={amount} onChange={event => { setAmount(event.target.value); setError(null); setErrorField(null); }} error={errorField === "amountCents" ? error ?? undefined : undefined} placeholder={maximumCents ? (maximumCents / 100).toFixed(2).replace(".", ",") : "0,00"} disabled={!obligation} />
       {obligation && <p className="finance-form__limit">Máximo conciliable: <strong>{formatMoney(maximumCents / 100)}</strong></p>}
-      {error && <p role="alert" className="finance-form__error">{error}</p>}
+      {error && !errorField && <p role="alert" className="finance-form__error">{error}</p>}
       <footer className="finance-form__actions"><Button type="button" variant="ghost" onClick={onClose}>Cancelar</Button><Button type="submit" disabled={!candidates.length}>Revisar conciliación</Button></footer>
     </form> : <div className="finance-form">
       <p className="finance-form__intro">La conciliación vinculará este movimiento de caja con el documento y la obra indicados.</p>

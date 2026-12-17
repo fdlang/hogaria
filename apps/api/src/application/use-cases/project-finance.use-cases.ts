@@ -625,14 +625,38 @@ export class ProjectFinanceUseCases {
         if (existing.cashMovementId === movement.id && existing.obligationId === obligation.id && existing.amountCents === amountCents && !existing.reversalOf && existing.createdBy === actor.id) return existing;
         throw new ConflictError("La clave idempotente corresponde a otra conciliación");
       }
+      await repository.lockAllocationBalances(movement.id, obligation.id);
+      const committedRetry = await repository.allocationByIdempotencyKey(idempotencyKey);
+      if (committedRetry) {
+        if (committedRetry.cashMovementId === movement.id && committedRetry.obligationId === obligation.id && committedRetry.amountCents === amountCents && !committedRetry.reversalOf && committedRetry.createdBy === actor.id) return committedRetry;
+        throw new ConflictError("La clave idempotente corresponde a otra conciliación");
+      }
       const [movementAllocated, obligationAllocated] = await Promise.all([
         repository.allocatedToMovement(movement.id), repository.allocatedToObligation(obligation.id),
       ]);
-      calculateCashAllocation({
-        movementAmountCents: movement.amountCents,
-        previouslyAllocatedCents: movementAllocated,
-        allocations: [{ documentId: obligation.id, amountCents, outstandingCents: obligation.grossCents - obligationAllocated }],
-      });
+      const movementAvailableCents = movement.amountCents - movementAllocated;
+      const obligationOutstandingCents = obligation.grossCents - obligationAllocated;
+      if (movementAvailableCents < 0 || obligationOutstandingCents < 0) {
+        throw new ConflictError("Los saldos conciliados no son coherentes. Revisa el historial antes de continuar.");
+      }
+      if (amountCents > movementAvailableCents) {
+        throw new ValidationError("El importe supera el saldo disponible del cobro o pago", "amountCents");
+      }
+      if (amountCents > obligationOutstandingCents) {
+        throw new ValidationError("El importe supera el saldo pendiente del documento", "amountCents");
+      }
+      try {
+        calculateCashAllocation({
+          movementAmountCents: movement.amountCents,
+          previouslyAllocatedCents: movementAllocated,
+          allocations: [{ documentId: obligation.id, amountCents, outstandingCents: obligationOutstandingCents }],
+        });
+      } catch (error) {
+        if (error instanceof RangeError) {
+          throw new ConflictError("La conciliación ha cambiado. Actualiza los datos antes de continuar.");
+        }
+        throw error;
+      }
       return repository.addAllocation({
         id: uuid(this.newId()), idempotencyKey, cashMovementId: movement.id, obligationId: obligation.id,
         amountCents, reversalOf: null, reason: null, createdBy: actor.id,

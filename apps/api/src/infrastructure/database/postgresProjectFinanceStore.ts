@@ -299,9 +299,13 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
   async allocation(id: string) { const row = await this.one("SELECT * FROM cash_allocations WHERE id=$1", [id]); return row ? this.mapAllocation(row) : null; }
   async allocationByIdempotencyKey(key: string) { const row = await this.one("SELECT * FROM cash_allocations WHERE idempotency_key=$1", [key]); return row ? this.mapAllocation(row) : null; }
   async reversalFor(id: string) { const row = await this.one("SELECT * FROM cash_allocations WHERE reversal_of=$1", [id]); return row ? this.mapAllocation(row) : null; }
-  async activeAllocation(movementId: string, obligationId: string) {
-    // Serializa reintentos concurrentes del mismo movimiento dentro de la transacción.
+  async lockAllocationBalances(movementId: string, obligationId: string) {
     await this.db.query("SELECT id FROM cash_movements WHERE id=$1 FOR UPDATE", [movementId]);
+    await this.db.query("SELECT id FROM financial_obligations WHERE id=$1 FOR UPDATE", [obligationId]);
+  }
+  async activeAllocation(movementId: string, obligationId: string) {
+    // Serializa el movimiento y el documento antes de calcular sus saldos dentro de la transacción.
+    await this.lockAllocationBalances(movementId, obligationId);
     const row = await this.one(`SELECT original.* FROM cash_allocations original
       WHERE original.cash_movement_id=$1 AND original.obligation_id=$2 AND original.reversal_of IS NULL
       AND NOT EXISTS (SELECT 1 FROM cash_allocations reversal WHERE reversal.reversal_of=original.id)
@@ -566,6 +570,7 @@ export class MemoryProjectFinanceStore implements ProjectFinanceStore {
   async allocation(id: string) { return this.allocations.get(id) ?? null; }
   async allocationByIdempotencyKey(key: string) { return [...this.allocations.values()].find(item => item.idempotencyKey === key) ?? null; }
   async reversalFor(id: string) { return [...this.allocations.values()].find(item => item.reversalOf === id) ?? null; }
+  async lockAllocationBalances(_movementId: string, _obligationId: string) { return undefined; }
   async activeAllocation(movementId: string, obligationId: string) {
     const reversals = new Set([...this.allocations.values()].flatMap(item => item.reversalOf ? [item.reversalOf] : []));
     return [...this.allocations.values()].find(item => item.cashMovementId === movementId && item.obligationId === obligationId && item.reversalOf === null && !reversals.has(item.id)) ?? null;

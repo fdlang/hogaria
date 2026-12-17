@@ -54,6 +54,7 @@ export interface ProjectFinanceRepository {
   deleteDraftMovement(id: string, revision: number): Promise<void>;
   allocation(id: string): Promise<CashAllocation | null>;
   allocationByIdempotencyKey(key: string): Promise<CashAllocation | null>;
+  lockAllocationBalances(movementId: string, obligationId: string): Promise<void>;
   reversalFor(allocationId: string): Promise<CashAllocation | null>;
   listAllocations(movementId: string, page: number, limit: number): Promise<FinancePage<CashAllocationListItem>>;
   addAllocation(allocation: NewCashAllocation): Promise<CashAllocation>;

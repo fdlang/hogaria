@@ -22,7 +22,7 @@ function setup(actor: User = admin) {
     activateCostPlanVersion: vi.fn(), cancelCostPlanVersion: vi.fn(), costPlanEntry: vi.fn(), costPlanEntryByIdempotencyKey: vi.fn(async () => null), listCostPlanEntries: vi.fn(), addCostPlanEntry: vi.fn(), transitionCostPlanEntry: vi.fn(), deleteDraftCostPlanEntry: vi.fn(),
     obligation: vi.fn(), obligationBySource: vi.fn(async () => null), listObligations: vi.fn(), addObligation: vi.fn(), transitionObligation: vi.fn(), deleteDraftObligation: vi.fn(),
     movement: vi.fn(), movementByIdempotencyKey: vi.fn(async () => null), listMovements: vi.fn(), addMovement: vi.fn(), transitionMovement: vi.fn(), deleteDraftMovement: vi.fn(),
-    allocation: vi.fn(), allocationByIdempotencyKey: vi.fn(async () => null), reversalFor: vi.fn(async () => null), listAllocations: vi.fn(), addAllocation: vi.fn(),
+    allocation: vi.fn(), allocationByIdempotencyKey: vi.fn(async () => null), lockAllocationBalances: vi.fn(async () => undefined), reversalFor: vi.fn(async () => null), listAllocations: vi.fn(), addAllocation: vi.fn(),
     allocatedToMovement: vi.fn(async () => 0), allocatedToObligation: vi.fn(async () => 0),
     summaryInput: vi.fn(),
     transaction: vi.fn(async (operation) => operation(store)),
@@ -174,6 +174,54 @@ describe("ProjectFinanceUseCases", () => {
     expect(store.addAllocation).not.toHaveBeenCalled();
   });
 
+  it("returns actionable errors when a reconciliation exceeds an available balance", async () => {
+    const { service, store } = setup();
+    const obligation = {
+      id: "00000000-0000-4000-8000-000000000020", projectId: 7, partyId: party.id,
+      direction: "receivable", grossCents: 12_100, status: "posted",
+    } as const;
+    const movement = {
+      id: "00000000-0000-4000-8000-000000000021", partyId: party.id,
+      direction: "inflow", amountCents: 10_000, status: "confirmed",
+    } as const;
+    store.obligation = vi.fn(async () => obligation);
+    store.movement = vi.fn(async () => movement);
+    store.allocatedToMovement = vi.fn(async () => 8_000);
+    store.allocatedToObligation = vi.fn(async () => 11_000);
+
+    await expect(service.allocate(admin.id, {
+      movementId: movement.id, obligationId: obligation.id, amountCents: 2_001,
+      idempotencyKey: "allocation-over-movement",
+    })).rejects.toMatchObject({ name: "ValidationError", field: "amountCents" });
+
+    store.allocatedToMovement = vi.fn(async () => 0);
+    await expect(service.allocate(admin.id, {
+      movementId: movement.id, obligationId: obligation.id, amountCents: 1_101,
+      idempotencyKey: "allocation-over-obligation",
+    })).rejects.toMatchObject({ name: "ValidationError", field: "amountCents" });
+    expect(store.addAllocation).not.toHaveBeenCalled();
+  });
+
+  it("reports inconsistent historical reconciliation balances as a conflict", async () => {
+    const { service, store } = setup();
+    store.obligation = vi.fn(async () => ({
+      id: "00000000-0000-4000-8000-000000000020", partyId: party.id,
+      direction: "receivable", grossCents: 10_000, status: "posted",
+    }));
+    store.movement = vi.fn(async () => ({
+      id: "00000000-0000-4000-8000-000000000021", partyId: party.id,
+      direction: "inflow", amountCents: 10_000, status: "confirmed",
+    }));
+    store.allocatedToMovement = vi.fn(async () => 10_001);
+
+    await expect(service.allocate(admin.id, {
+      movementId: "00000000-0000-4000-8000-000000000021",
+      obligationId: "00000000-0000-4000-8000-000000000020",
+      amountCents: 1, idempotencyKey: "allocation-inconsistent-history",
+    })).rejects.toBeInstanceOf(ConflictError);
+    expect(store.addAllocation).not.toHaveBeenCalled();
+  });
+
   it("rejects cost sources recorded as customer receivables", async () => {
     const { service, store } = setup();
     await expect(service.createObligation(admin.id, {
@@ -265,6 +313,25 @@ describe("ProjectFinanceUseCases", () => {
     await expect(service.allocate(admin.id, { movementId: movement.id, obligationId: obligation.id, amountCents: 5_000, idempotencyKey: existing.idempotencyKey })).rejects.toBeInstanceOf(ConflictError);
     await expect(service.allocate(admin.id, { movementId: movement.id, obligationId: obligation.id, amountCents: 4_000, idempotencyKey: "allocation-top-up" })).resolves.toMatchObject({ amountCents: 4_000 });
     expect(store.addAllocation).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns the committed allocation when a concurrent retry uses the same idempotency key", async () => {
+    const { service, store } = setup();
+    const movement = { id: "00000000-0000-4000-8000-000000000021", partyId: party.id, direction: "inflow", status: "confirmed", amountCents: 10_000 } as const;
+    const obligation = { id: "00000000-0000-4000-8000-000000000020", partyId: party.id, direction: "receivable", status: "posted", grossCents: 12_100 } as const;
+    const concurrent = { id: "00000000-0000-4000-8000-000000000022", idempotencyKey: "allocation-concurrent", cashMovementId: movement.id, obligationId: obligation.id, amountCents: 6_000, reversalOf: null, reason: null, createdBy: admin.id, createdAt: now } as const;
+    store.movement = vi.fn(async () => movement);
+    store.obligation = vi.fn(async () => obligation);
+    store.allocationByIdempotencyKey = vi.fn()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(concurrent);
+
+    await expect(service.allocate(admin.id, {
+      movementId: movement.id, obligationId: obligation.id, amountCents: concurrent.amountCents,
+      idempotencyKey: concurrent.idempotencyKey,
+    })).resolves.toEqual(concurrent);
+    expect(store.addAllocation).not.toHaveBeenCalled();
+    expect(store.lockAllocationBalances).toHaveBeenCalledWith(movement.id, obligation.id);
   });
 
   it("lists reconciliation history only for an existing movement", async () => {
