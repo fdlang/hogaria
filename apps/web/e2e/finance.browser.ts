@@ -1,0 +1,117 @@
+import { test, expect } from "@playwright/test";
+
+const project = (id: number, name: string) => ({
+  id, revision: 1, estimateId: 100 + id, clienteId: 2, nombre: name, descripcion: "Reforma",
+  direccion: `Calle ${id}`, tipo: "Reforma integral", estado: "planificacion", progreso: 0,
+  presupuesto: 1_000, fechaInicio: "2026-12-01", fechaFinPrevista: "2026-12-31",
+  profesionalesAsignados: [], hitos: [], archivedAt: null, archiveReason: null,
+});
+
+const selected = project(7, "Obra seleccionada");
+const other = project(8, "Otra obra");
+const financePage = <T>(items: T[]) => ({ items, total: items.length, page: 1, limit: 20, pages: 1 });
+
+for (const width of [390, 1440]) test(`keeps the selected project and handles concurrent 422 and 409 allocation errors at ${width}`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 844 });
+  await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
+  const projectQueries: string[] = [];
+  let allocationAttempts = 0;
+  let allocationKey: string | null = null;
+
+  await page.route("**/api/**", async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const path = url.pathname;
+    if (path === "/api/auth/me") return route.fulfill({ json: { id: 1, nombre: "Admin", email: "admin@test.invalid", rol: "admin", activo: true } });
+    if (path === "/api/notifications/unread-count") return route.fulfill({ json: { count: 0 } });
+    if (path === "/api/projects") {
+      projectQueries.push(url.search);
+      return route.fulfill({ json: financePage(url.searchParams.get("search") ? [other] : [selected, other]) });
+    }
+    if (path === "/api/projects/7") return route.fulfill({ json: selected });
+    if (path === "/api/projects/8") return route.fulfill({ json: other });
+    if (path === "/api/finance/projects/7/summary") return route.fulfill({ json: {
+      contractedRevenueCents: 100_000, receivableCents: 121_000, customerCreditCents: 0,
+      costBudgetCents: null, committedCostCents: 0, incurredCostCents: 0, payableCents: 0,
+      supplierPrepaymentCents: 0, projectedMarginCents: null, currentCashPositionCents: 0,
+    } });
+    if (path === "/api/finance/projects/7/contract-coverage") return route.fulfill({ json: {
+      projectId: 7, projectRevision: 1, status: "complete", missingCount: 0, registeredCount: 1,
+      blockingReason: null, documents: [],
+    } });
+    if (path === "/api/finance/movements") return route.fulfill({ json: financePage([{
+      id: "00000000-0000-4000-8000-000000000021", partyId: "00000000-0000-4000-8000-000000000001",
+      partyName: "Cliente", direction: "inflow", occurredOn: "2026-12-20", amountCents: 10_000,
+      allocatedCents: 0, method: "transfer", reference: "COBRO-1", status: "confirmed", revision: 1,
+      createdAt: "2026-12-20T10:00:00.000Z",
+    }]) });
+    if (path === "/api/finance/obligations") {
+      expect(url.searchParams.get("partyId")).toBe("00000000-0000-4000-8000-000000000001");
+      expect(url.searchParams.get("direction")).toBe("receivable");
+      expect(url.searchParams.get("status")).toBe("posted");
+      expect(url.searchParams.get("page")).toBe("1");
+      expect(url.searchParams.get("limit")).toBe("20");
+      return route.fulfill({ json: financePage([{
+      id: "00000000-0000-4000-8000-000000000020", projectId: 7,
+      partyId: "00000000-0000-4000-8000-000000000001", partyName: "Cliente", direction: "receivable",
+      sourceType: "estimate", sourceId: "FAC-1", baseCents: 10_000, taxCents: 2_100,
+      grossCents: 12_100, allocatedCents: 0, status: "posted", revision: 1,
+      createdAt: "2026-12-20T09:00:00.000Z",
+      }, {
+      id: "00000000-0000-4000-8000-000000000019", projectId: 8,
+      partyId: "00000000-0000-4000-8000-000000000001", partyName: "Cliente", direction: "receivable",
+      sourceType: "estimate", sourceId: "FAC-OTRA", baseCents: 8_000, taxCents: 1_680,
+      grossCents: 9_680, allocatedCents: 0, status: "posted", revision: 1,
+      createdAt: "2026-12-19T09:00:00.000Z",
+      }]) });
+    }
+    if (path === "/api/finance/allocations" && request.method() === "POST") {
+      expect(request.headers().authorization).toBe("Bearer test-token");
+      const body = request.postDataJSON() as Record<string, unknown>;
+      expect(body.movementId).toBe("00000000-0000-4000-8000-000000000021");
+      expect(body.obligationId).toBe("00000000-0000-4000-8000-000000000020");
+      expect(body.amountCents).toBe(allocationAttempts === 0 ? 10_000 : 9_000);
+      expect(body.idempotencyKey).toEqual(expect.any(String));
+      if (allocationKey === null) allocationKey = String(body.idempotencyKey);
+      else expect(body.idempotencyKey).toBe(allocationKey);
+      allocationAttempts += 1;
+      return allocationAttempts === 1
+        ? route.fulfill({ status: 422, json: { code: "VALIDATION_ERROR", message: "El importe supera el saldo disponible del cobro o pago", field: "amountCents" } })
+        : route.fulfill({ status: 409, json: { code: "CONFLICT", message: "La conciliación ha cambiado. Actualiza los datos antes de continuar." } });
+    }
+    return route.fulfill({ status: 404, json: { code: "NOT_FOUND", message: `Mock no definido: ${path}` } });
+  });
+
+  await page.goto("/#/admin/finance");
+  await expect(page.getByRole("heading", { name: "Control económico" })).toBeVisible();
+  const projectSelect = page.getByLabel("Obra seleccionada");
+  await expect(projectSelect).toHaveValue("7");
+  await page.getByLabel("Buscar obra").fill("otra");
+  await expect.poll(() => projectQueries.some(query => query.includes("search=otra"))).toBe(true);
+  await expect(projectSelect).toHaveValue("7");
+  await expect(page.locator(".finance-project-picker__selection strong", { hasText: "Obra seleccionada" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Caja real", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Caja real de la empresa" })).toBeVisible();
+  await page.getByRole("button", { name: "Conciliar", exact: true }).click();
+  const documentSelect = page.getByLabel("Documento pendiente");
+  await expect(documentSelect.locator("option")).toContainText(["Selecciona un documento", "FAC-1 · Obra seleccionada", "FAC-OTRA · Otra obra"]);
+  await documentSelect.selectOption("00000000-0000-4000-8000-000000000020");
+  const amount = page.getByLabel("Importe a conciliar (€)");
+  await amount.fill("100,00");
+  await page.getByRole("button", { name: "Revisar conciliación" }).click();
+  await page.getByRole("button", { name: "Confirmar conciliación" }).click();
+  await expect(amount).toBeVisible();
+  await expect(amount).toBeFocused();
+  await expect(amount).toHaveAttribute("aria-invalid", "true");
+  const describedBy = await amount.getAttribute("aria-describedby");
+  expect(describedBy).toBeTruthy();
+  await expect(page.locator(`[id="${describedBy}"]`)).toContainText("El importe supera el saldo disponible del cobro o pago");
+  await expect(page.getByText("El importe supera el saldo disponible del cobro o pago")).toBeVisible();
+  await amount.fill("90,00");
+  await page.getByRole("button", { name: "Revisar conciliación" }).click();
+  await page.getByRole("button", { name: "Confirmar conciliación" }).click();
+  await expect(page.getByText("La conciliación ha cambiado. Actualiza los datos antes de continuar.")).toBeVisible();
+  expect(allocationAttempts).toBe(2);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+});

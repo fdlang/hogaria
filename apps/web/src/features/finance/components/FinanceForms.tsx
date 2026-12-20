@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { CURRENT_FISCAL_POLICY } from "@reformapro/domain";
 import type { ProjectDTO } from "@/features/projects/api/projects.api";
 import type { UserDTO, UsersApi } from "@/features/users/api/users.api";
@@ -165,7 +165,7 @@ export function MovementFormModal({ api, onClose, onCreated }: { api: FinanceApi
   </Modal>;
 }
 
-export function AllocationFormModal({ api, movement, onClose, onCreated }: { api: FinanceApi; movement: CashMovementDTO; onClose: () => void; onCreated: () => void }) {
+export function AllocationFormModal({ api, movement, projectName, onClose, onCreated }: { api: FinanceApi; movement: CashMovementDTO; projectName: (projectId: number) => string; onClose: () => void; onCreated: () => void }) {
   const direction = movement.direction === "inflow" ? "receivable" : "payable";
   const [documentSearch, setDocumentSearch] = useState("");
   const [documentPage, setDocumentPage] = useState(1);
@@ -178,11 +178,13 @@ export function AllocationFormModal({ api, movement, onClose, onCreated }: { api
   const [obligation, setObligation] = useState<FinancialObligationDTO | null>(null); const [amount, setAmount] = useState("");
   const [review, setReview] = useState(false); const [saving, setSaving] = useState(false); const [error, setError] = useState<string | null>(null);
   const [errorField, setErrorField] = useState<string | null>(null);
+  const amountRef = useRef<HTMLInputElement>(null);
   const [idempotencyKey] = useState(() => crypto.randomUUID());
   const amountCents = eurosToCents(amount); const availableCents = Math.max(0, movement.amountCents - movement.allocatedCents);
   const outstandingCents = obligation ? Math.max(0, obligation.grossCents - obligation.allocatedCents) : 0;
   const maximumCents = Math.min(availableCents, outstandingCents);
   useEffect(() => { if (obligation && !candidates.some(item => item.id === obligation.id)) setObligation(null); }, [candidates, obligation]);
+  useEffect(() => { if (!review && errorField === "amountCents") amountRef.current?.focus(); }, [errorField, review]);
   const validate = () => {
     if (!obligation) return "Selecciona un documento pendiente.";
     if (amountCents === null || amountCents <= 0) return "Indica un importe válido con un máximo de dos decimales.";
@@ -207,7 +209,7 @@ export function AllocationFormModal({ api, movement, onClose, onCreated }: { api
       <div className="finance-form__context"><span>{movement.direction === "inflow" ? "Cobro disponible" : "Pago disponible"}</span><strong>{formatMoney(availableCents / 100)}</strong></div>
       <Input label="Buscar documento" value={documentSearch} onChange={event => { setDocumentSearch(event.target.value); setDocumentPage(1); }} placeholder="Referencia o contraparte" />
       <Select label="Documento pendiente" value={obligation?.id ?? ""} onChange={event => setObligation(candidates.find(item => item.id === event.target.value) ?? null)} disabled={obligations.loading}>
-        <option value="">Selecciona un documento</option>{candidates.map(item => <option key={item.id} value={item.id}>{item.sourceId} · pendiente {formatMoney((item.grossCents - item.allocatedCents) / 100)}</option>)}
+        <option value="">Selecciona un documento</option>{candidates.map(item => <option key={item.id} value={item.id}>{item.sourceId} · {projectName(item.projectId)} · pendiente {formatMoney((item.grossCents - item.allocatedCents) / 100)}</option>)}
       </Select>
       {obligations.data && obligations.data.pages > 1 && <nav className="private-pagination finance-pagination" aria-label="Páginas de documentos">
         <Button type="button" small variant="ghost" disabled={documentPage <= 1 || obligations.loading} onClick={() => setDocumentPage(value => value - 1)}>Anterior</Button>
@@ -216,13 +218,13 @@ export function AllocationFormModal({ api, movement, onClose, onCreated }: { api
       </nav>}
       {obligations.error && <p role="alert" className="finance-form__error">{obligations.error}</p>}
       {!obligations.loading && !obligations.error && candidates.length === 0 && <p className="finance-form__intro">Esta contraparte no tiene documentos contabilizados pendientes compatibles con el movimiento.</p>}
-      <Input label="Importe a conciliar (€)" inputMode="decimal" value={amount} onChange={event => { setAmount(event.target.value); setError(null); setErrorField(null); }} error={errorField === "amountCents" ? error ?? undefined : undefined} placeholder={maximumCents ? (maximumCents / 100).toFixed(2).replace(".", ",") : "0,00"} disabled={!obligation} />
+      <Input ref={amountRef} label="Importe a conciliar (€)" inputMode="decimal" value={amount} onChange={event => { setAmount(event.target.value); setError(null); setErrorField(null); }} error={errorField === "amountCents" ? error ?? undefined : undefined} placeholder={maximumCents ? (maximumCents / 100).toFixed(2).replace(".", ",") : "0,00"} disabled={!obligation} />
       {obligation && <p className="finance-form__limit">Máximo conciliable: <strong>{formatMoney(maximumCents / 100)}</strong></p>}
       {error && !errorField && <p role="alert" className="finance-form__error">{error}</p>}
       <footer className="finance-form__actions"><Button type="button" variant="ghost" onClick={onClose}>Cancelar</Button><Button type="submit" disabled={!candidates.length}>Revisar conciliación</Button></footer>
     </form> : <div className="finance-form">
       <p className="finance-form__intro">La conciliación vinculará este movimiento de caja con el documento y la obra indicados.</p>
-      <dl className="finance-review"><div><dt>Contraparte</dt><dd>{movement.partyName}</dd></div><div><dt>Movimiento</dt><dd>{movement.reference ?? movement.occurredOn}</dd></div><div><dt>Documento</dt><dd>{obligation?.sourceId}</dd></div><div><dt>Importe conciliado</dt><dd><strong>{formatMoney((amountCents ?? 0) / 100)}</strong></dd></div></dl>
+      <dl className="finance-review"><div><dt>Contraparte</dt><dd>{movement.partyName}</dd></div><div><dt>Movimiento</dt><dd>{movement.reference ?? movement.occurredOn}</dd></div><div><dt>Documento</dt><dd>{obligation?.sourceId}</dd></div><div><dt>Obra</dt><dd>{obligation ? projectName(obligation.projectId) : "—"}</dd></div><div><dt>Importe conciliado</dt><dd><strong>{formatMoney((amountCents ?? 0) / 100)}</strong></dd></div></dl>
       {error && <p role="alert" className="finance-form__error">{error}</p>}
       <footer className="finance-form__actions"><Button type="button" variant="ghost" onClick={() => setReview(false)} disabled={saving}>Volver</Button><Button type="button" loading={saving} onClick={() => void save()}>Confirmar conciliación</Button></footer>
     </div>}

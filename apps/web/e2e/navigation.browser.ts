@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-const labels = ["Inicio", "Solicitudes", "Presupuestos", "Proyectos", "Jornadas y costes", "Profesionales", "Catálogo", "Usuarios y accesos", "Registro de actividad"];
+const labels = ["Inicio", "Solicitudes", "Presupuestos", "Proyectos", "Jornadas y costes", "Profesionales", "Catálogo", "Control económico", "Usuarios y accesos", "Registro de actividad"];
 for (const width of [390, 768, 1024, 1440, 1920]) {
   test("navigation and dashboard share groups at " + width, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 900 });
@@ -21,10 +21,10 @@ for (const width of [390, 768, 1024, 1440, 1920]) {
     await expect(page.locator(".app-shell--private")).toHaveCSS("background-image", /gradient/);
     await expect(page.locator(".admin-home-group > header h2")).toHaveText(["Comercial", "Obras", "Recursos", "Administración"]);
     await expect(page.locator(".admin-home-grid a")).toHaveText([
-      /Solicitudes/, /Presupuestos/, /Proyectos/, /Jornadas y costes/, /Profesionales/, /Catálogo/, /Usuarios y accesos/, /Registro de actividad/,
+      /Solicitudes/, /Presupuestos/, /Proyectos/, /Jornadas y costes/, /Profesionales/, /Catálogo/, /Control económico/, /Usuarios y accesos/, /Registro de actividad/,
     ]);
     const mobile = width <= 720;
-    await expect(page.locator('.admin-home-grid .navigation-icon')).toHaveCount(8);
+    await expect(page.locator('.admin-home-grid .navigation-icon')).toHaveCount(9);
     await page.screenshot({ path: info.outputPath("dashboard.png"), fullPage: true });
     if (mobile) await page.getByRole("button", { name: "Abrir menú" }).click();
     const nav = page.getByRole("navigation", { name: mobile ? "Secciones privadas" : "Navegación privada", exact: true });

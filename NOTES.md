@@ -4,8 +4,8 @@
 - Hecho: el error `amountCents` vuelve al campo accesible; no termina como 500 ni obliga a localizarlo manualmente.
 - Hecho: búsqueda y paginación ya no cambian silenciosamente la obra seleccionada en control económico.
 - Decisión: no es contabilidad oficial; criterios fiscales, IVA, facturación y margen deben validarse con el gestor.
-- Siguiente: actualizar E2E de navegación y añadir E2E financiero para selección estable, 409, teclado, móvil y paginación.
-- Después: timeout de Blob y entrega asíncrona de notificaciones sin ralentizar escrituras de negocio.
+- Hecho: E2E de navegación (10) y financiero (4) en Chromium/WebKit cubren móvil, escritorio, 422/409 y contexto de obra.
+- Siguiente: timeout de Blob y entrega asíncrona de notificaciones sin ralentizar escrituras de negocio.
 - Después: `requestId`, eliminar N+1 de proyectos y unificar contratos de paginación.
 - Plan de costes: añadir cantidad, unidad, precio unitario, IVA y fechas con migración solo local e históricos intactos.
 - Documentos: vincular ofertas, pedidos, facturas y justificantes privados sin duplicar registros ni permisos.
