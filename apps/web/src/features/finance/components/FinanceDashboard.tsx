@@ -59,14 +59,15 @@ export function FinanceDashboard({ api, projectsApi, usersApi, salesApi }: { api
   const project = resolveFinanceProject(projectId, selectedProject.data, projects.data?.items ?? []);
   const projectOptions = useMemo(() => financeProjectOptions(project, projects.data?.items ?? []), [project, projects.data]);
   const projectLoading = projects.loading || (projectId !== null && !project && selectedProject.loading);
+  const projectEmptyTitle = projectId !== null ? "No se pudo cargar la obra seleccionada" : "Selecciona una obra";
 
   return (
     <section className="finance-page private-page">
       <PageHeader title="Control económico" subtitle="Ingresos, costes, cobros y pagos internos por obra" actions={<><Button small variant="ghost" onClick={() => setPartyForm(true)}>Nueva contraparte</Button><Button small variant="ghost" onClick={() => setMovementForm(true)}>Nuevo cobro o pago</Button><Button small onClick={() => setObligationForm(true)} disabled={!project}>Nuevo documento</Button><Button small variant="ghost" onClick={() => { void projects.refresh(); if (projectId !== null) void selectedProject.refresh(); }} disabled={projectLoading}>↻ Actualizar</Button></>} />
       <div className="finance-project-picker">
         <Input label="Buscar obra" placeholder="Nombre o dirección" value={projectSearch} onChange={event => { setProjectSearch(event.target.value); setProjectPage(1); }} />
-        <Select label="Obra seleccionada" value={projectId ?? ""} onChange={event => setProjectId(event.target.value ? Number(event.target.value) : null)} disabled={projects.loading || !projects.data?.items.length}>
-          {!projects.data?.items.length && <option value="">Sin obras disponibles</option>}
+        <Select label="Obra seleccionada" value={projectId ?? ""} onChange={event => setProjectId(event.target.value ? Number(event.target.value) : null)} disabled={projects.loading || projectOptions.length === 0}>
+          {projectOptions.length === 0 && <option value="">Sin obras disponibles</option>}
           {projectOptions.map(item => <option key={item.id} value={item.id}>{item.nombre} · {item.direccion}</option>)}
         </Select>
         {projects.data && projects.data.pages > 1 && <nav className="private-pagination finance-pagination" aria-label="Páginas de obras">
@@ -77,16 +78,16 @@ export function FinanceDashboard({ api, projectsApi, usersApi, salesApi }: { api
         {project && <div className="finance-project-picker__selection"><p><strong>{project.nombre}</strong><span>{project.estado.replace("_", " ")} · {project.archivedAt ? "Archivada" : "Activa"}</span></p><Button small variant="ghost" disabled={!project.estimateId} onClick={() => project.estimateId && setEstimatePreviewId(project.estimateId)}>{project.estimateId ? "Ver presupuesto contractual" : "Presupuesto no disponible"}</Button></div>}
       </div>
       {projects.error && <div role="alert" className="finance-error"><p>{projects.error}</p><Button small variant="ghost" onClick={() => void projects.refresh()}>Reintentar</Button></div>}
-      {selectedProject.error && projectId !== null && <div role="alert" className="finance-error"><p>No se pudo cargar la obra seleccionada: {selectedProject.error}</p><Button small variant="ghost" onClick={() => void selectedProject.refresh()}>Reintentar</Button></div>}
+      {selectedProject.error && projectId !== null && !project && <div role="alert" className="finance-error"><p>No se pudo cargar la obra seleccionada: {selectedProject.error}</p><Button small variant="ghost" onClick={() => void selectedProject.refresh()}>Reintentar</Button></div>}
       <nav className="finance-tabs" aria-label="Secciones del control económico">
         {([['summary', 'Resumen'], ['forecast', 'Previsión de caja'], ['cost-plan', 'Plan de costes'], ['obligations', 'Documentos'], ['movements', 'Caja real'], ['parties', 'Contrapartes']] as const).map(([id, label]) =>
           <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>)}
       </nav>
       <div className="finance-panel">
-        {tab === "summary" && (project ? <SummaryPanel api={api} project={project} refreshVersion={refreshVersion} onRegularized={() => setRefreshVersion(value => value + 1)} /> : projectLoading ? <Loading /> : <EmptyState title="Selecciona una obra" hint="El resumen económico se calcula a partir de sus documentos y movimientos confirmados." />)}
-        {tab === "forecast" && (project ? <CashForecastPanel api={api} project={project} refreshVersion={refreshVersion} onRegularize={() => setTab("summary")} onCash={() => setTab("movements")} onNewMovement={() => setMovementForm(true)} /> : projectLoading ? <Loading /> : <EmptyState title="Selecciona una obra" hint="Elige una obra para consultar sus cobros y pagos previstos." />)}
-        {tab === "cost-plan" && (project ? <CostPlanPanel api={api} project={project} refreshVersion={refreshVersion} onCreate={setCostPlanForm} /> : projectLoading ? <Loading /> : <EmptyState title="Selecciona una obra" />)}
-        {tab === "obligations" && (project ? <ObligationsPanel api={api} projectId={project.id} refreshVersion={refreshVersion} onVoid={item => setCorrection({ kind: "obligation", item })} /> : projectLoading ? <Loading /> : <EmptyState title="Selecciona una obra" />)}
+        {tab === "summary" && (project ? <SummaryPanel api={api} project={project} refreshVersion={refreshVersion} onRegularized={() => setRefreshVersion(value => value + 1)} /> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} hint="El resumen económico se calcula a partir de sus documentos y movimientos confirmados." />)}
+        {tab === "forecast" && (project ? <CashForecastPanel api={api} project={project} refreshVersion={refreshVersion} onRegularize={() => setTab("summary")} onCash={() => setTab("movements")} onNewMovement={() => setMovementForm(true)} /> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} hint="Elige una obra para consultar sus cobros y pagos previstos." />)}
+        {tab === "cost-plan" && (project ? <CostPlanPanel api={api} project={project} refreshVersion={refreshVersion} onCreate={setCostPlanForm} /> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} />)}
+        {tab === "obligations" && (project ? <ObligationsPanel api={api} projectId={project.id} refreshVersion={refreshVersion} onVoid={item => setCorrection({ kind: "obligation", item })} /> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} />)}
         {tab === "movements" && <MovementsPanel api={api} refreshVersion={refreshVersion} onReconcile={setAllocationMovement} onHistory={setHistoryMovement} onReverse={item => setCorrection({ kind: "movement", item })} />}
         {tab === "parties" && <PartiesPanel api={api} refreshVersion={refreshVersion} />}
       </div>
