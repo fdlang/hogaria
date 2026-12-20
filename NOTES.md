@@ -2,10 +2,10 @@
 - Validación: typecheck/build correctos; 342 pruebas API, 111 web y 58 dominio superadas el 20/12/2026.
 - Hecho: conciliación devuelve 422/409 accionables, bloquea saldos concurrentes y conserva top-ups e idempotencia.
 - Hecho: el error `amountCents` vuelve al campo accesible; no termina como 500 ni obliga a localizarlo manualmente.
-- Hecho: búsqueda y paginación ya no cambian silenciosamente la obra seleccionada en control económico.
+- Hecho: control económico exige elegir obra, conserva obra/pestaña en URL y separa el ámbito global del ámbito por obra.
 - Decisión: no es contabilidad oficial; criterios fiscales, IVA, facturación y margen deben validarse con el gestor.
 - Hecho: E2E de navegación (10) y financiero (4) en Chromium/WebKit cubren móvil, escritorio, 422/409 y contexto de obra.
-- Siguiente: timeout de Blob y entrega asíncrona de notificaciones sin ralentizar escrituras de negocio.
+- Siguiente: proteger formularios con cambios y mejorar aviso/continuidad ante caducidad de sesión.
 - Después: `requestId`, eliminar N+1 de proyectos y unificar contratos de paginación.
 - Plan de costes: añadir cantidad, unidad, precio unitario, IVA y fechas con migración solo local e históricos intactos.
 - Documentos: vincular ofertas, pedidos, facturas y justificantes privados sin duplicar registros ni permisos.

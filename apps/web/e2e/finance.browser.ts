@@ -85,13 +85,19 @@ for (const width of [390, 1440]) test(`keeps the selected project and handles co
   await page.goto("/#/admin/finance");
   await expect(page.getByRole("heading", { name: "Control económico" })).toBeVisible();
   const projectSelect = page.getByLabel("Obra seleccionada");
-  await expect(projectSelect).toHaveValue("7");
+  await expect(projectSelect).toHaveValue("");
+  await expect(page.getByRole("button", { name: "Nuevo documento de obra" })).toBeDisabled();
+  await projectSelect.selectOption("7");
+  await expect(page).toHaveURL(/admin\/finance\?project=7/);
+  await expect(page.getByRole("button", { name: "Nuevo documento de obra" })).toBeEnabled();
   await page.getByLabel("Buscar obra").fill("otra");
   await expect.poll(() => projectQueries.some(query => query.includes("search=otra"))).toBe(true);
   await expect(projectSelect).toHaveValue("7");
   await expect(page.locator(".finance-project-picker__selection strong", { hasText: "Obra seleccionada" })).toBeVisible();
 
   await page.getByRole("button", { name: "Caja real", exact: true }).click();
+  await expect(page).toHaveURL(/project=7&tab=movements/);
+  await expect(page.getByText("Vista general de la empresa: los datos no están filtrados por la obra seleccionada.")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Caja real de la empresa" })).toBeVisible();
   await page.getByRole("button", { name: "Conciliar", exact: true }).click();
   const documentSelect = page.getByLabel("Documento pendiente");

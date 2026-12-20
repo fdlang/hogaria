@@ -12,13 +12,15 @@ import { PageHeader } from "@/shared/ui/page-header";
 import { StatCard } from "@/shared/ui/stat-card";
 import { useNotifications } from "@/shared/ui/notifications";
 import { useConfirm } from "@/shared/ui/confirm";
+import { useNavigation } from "@/app/Router";
 import type { CashMovementDTO, CostPlanEntryDTO, CostPlanKind, CostPlanStatus, FinanceApi, FinancePage, FinancialObligationDTO, FinancialPartyDTO, ObligationStatus, MovementStatus, PartyKind } from "../api/finance.api";
 import "../finance.css";
-import { financeProjectOptions, resolveFinanceProject } from "../finance-project-selection";
+import { financeLocation, financeLocationState, financeProjectOptions, resolveFinanceProject, type FinanceTab } from "../finance-project-selection";
 import { AllocationFormModal, AllocationHistoryModal, CorrectionReasonModal, MovementFormModal, ObligationFormModal, PartyFormModal } from "./FinanceForms";
 import { CostPlanEntryFormModal } from "./CostPlanForms";
 
-type Tab = "summary" | "forecast" | "cost-plan" | "obligations" | "movements" | "parties";
+const projectTabs: ReadonlyArray<readonly [FinanceTab, string]> = [["summary", "Resumen"], ["forecast", "Previsión de caja"], ["cost-plan", "Plan de costes"], ["obligations", "Documentos"]];
+const globalTabs: ReadonlyArray<readonly [FinanceTab, string]> = [["movements", "Caja real"], ["parties", "Contrapartes"]];
 const cents = (value: number) => formatMoney(value / 100);
 const obligationStatus: Record<ObligationStatus, { label: string; color: string }> = {
   draft: { label: "Borrador", color: "#71685e" }, posted: { label: "Contabilizada", color: "#47715c" }, voided: { label: "Anulada", color: "#a5463e" },
@@ -33,6 +35,8 @@ const partyKind: Record<PartyKind, string> = { client: "Cliente", supplier: "Pro
 const sourceLabel: Record<string, string> = { estimate: "Presupuesto", change_order: "Orden de cambio", supplier_invoice: "Factura de proveedor", expense_receipt: "Justificante de gasto", work_entry: "Parte de trabajo", opening_balance: "Saldo inicial" };
 
 export function FinanceDashboard({ api, projectsApi, usersApi, salesApi }: { api: FinanceApi; projectsApi: ProjectsApi; usersApi: UsersApi; salesApi: SalesApi }) {
+  const { currentPath, navigate } = useNavigation();
+  const locationState = financeLocationState(currentPath);
   const [projectSearch, setProjectSearch] = useState("");
   const [projectPage, setProjectPage] = useState(1);
   const deferredProjectSearch = useDeferredValue(projectSearch);
@@ -41,21 +45,20 @@ export function FinanceDashboard({ api, projectsApi, usersApi, salesApi }: { api
     [projectsApi, projectPage, deferredProjectSearch],
   );
   const { push } = useNotifications();
-  const [projectId, setProjectId] = useState<number | null>(null);
+  const projectId = locationState.projectId;
   const selectedProject = useResource(
     signal => projectId === null ? Promise.resolve(null) : projectsApi.get(projectId, signal),
     [projectsApi, projectId],
   );
   const [estimatePreviewId, setEstimatePreviewId] = useState<number | null>(null);
-  const [tab, setTab] = useState<Tab>("summary");
+  const tab = locationState.tab;
+  const setProjectId = (nextProjectId: number | null) => navigate(financeLocation(nextProjectId, tab));
+  const setTab = (nextTab: FinanceTab) => navigate(financeLocation(projectId, nextTab));
   const [partyForm, setPartyForm] = useState(false); const [obligationForm, setObligationForm] = useState(false); const [movementForm, setMovementForm] = useState(false);
   const [costPlanForm, setCostPlanForm] = useState<CostPlanKind | null>(null);
   const [allocationMovement, setAllocationMovement] = useState<CashMovementDTO | null>(null); const [refreshVersion, setRefreshVersion] = useState(0);
   const [historyMovement, setHistoryMovement] = useState<CashMovementDTO | null>(null);
   const [correction, setCorrection] = useState<{ kind: "obligation"; item: FinancialObligationDTO } | { kind: "movement"; item: CashMovementDTO } | null>(null);
-  useEffect(() => {
-    if (projectId === null && projects.data?.items[0]) setProjectId(projects.data.items[0].id);
-  }, [projectId, projects.data]);
   const project = resolveFinanceProject(projectId, selectedProject.data, projects.data?.items ?? []);
   const projectOptions = useMemo(() => financeProjectOptions(project, projects.data?.items ?? []), [project, projects.data]);
   const projectLoading = projects.loading || (projectId !== null && !project && selectedProject.loading);
@@ -63,11 +66,11 @@ export function FinanceDashboard({ api, projectsApi, usersApi, salesApi }: { api
 
   return (
     <section className="finance-page private-page">
-      <PageHeader title="Control económico" subtitle="Ingresos, costes, cobros y pagos internos por obra" actions={<><Button small variant="ghost" onClick={() => setPartyForm(true)}>Nueva contraparte</Button><Button small variant="ghost" onClick={() => setMovementForm(true)}>Nuevo cobro o pago</Button><Button small onClick={() => setObligationForm(true)} disabled={!project}>Nuevo documento</Button><Button small variant="ghost" onClick={() => { void projects.refresh(); if (projectId !== null) void selectedProject.refresh(); }} disabled={projectLoading}>↻ Actualizar</Button></>} />
+      <PageHeader title="Control económico" subtitle="Ingresos, costes, cobros y pagos internos por obra" actions={<><Button small variant="ghost" onClick={() => setPartyForm(true)}>Nueva contraparte</Button><Button small variant="ghost" onClick={() => setMovementForm(true)}>Nuevo cobro o pago</Button><Button small onClick={() => setObligationForm(true)} disabled={!project}>Nuevo documento de obra</Button><Button small variant="ghost" onClick={() => { void projects.refresh(); if (projectId !== null) void selectedProject.refresh(); }} disabled={projectLoading}>↻ Actualizar</Button></>} />
       <div className="finance-project-picker">
         <Input label="Buscar obra" placeholder="Nombre o dirección" value={projectSearch} onChange={event => { setProjectSearch(event.target.value); setProjectPage(1); }} />
         <Select label="Obra seleccionada" value={projectId ?? ""} onChange={event => setProjectId(event.target.value ? Number(event.target.value) : null)} disabled={projects.loading || projectOptions.length === 0}>
-          {projectOptions.length === 0 && <option value="">Sin obras disponibles</option>}
+          <option value="">{projectOptions.length === 0 ? "Sin obras disponibles" : "Selecciona una obra"}</option>
           {projectOptions.map(item => <option key={item.id} value={item.id}>{item.nombre} · {item.direccion}</option>)}
         </Select>
         {projects.data && projects.data.pages > 1 && <nav className="private-pagination finance-pagination" aria-label="Páginas de obras">
@@ -80,9 +83,12 @@ export function FinanceDashboard({ api, projectsApi, usersApi, salesApi }: { api
       {projects.error && <div role="alert" className="finance-error"><p>{projects.error}</p><Button small variant="ghost" onClick={() => void projects.refresh()}>Reintentar</Button></div>}
       {selectedProject.error && projectId !== null && !project && <div role="alert" className="finance-error"><p>No se pudo cargar la obra seleccionada: {selectedProject.error}</p><Button small variant="ghost" onClick={() => void selectedProject.refresh()}>Reintentar</Button></div>}
       <nav className="finance-tabs" aria-label="Secciones del control económico">
-        {([['summary', 'Resumen'], ['forecast', 'Previsión de caja'], ['cost-plan', 'Plan de costes'], ['obligations', 'Documentos'], ['movements', 'Caja real'], ['parties', 'Contrapartes']] as const).map(([id, label]) =>
-          <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>)}
+        <div className="finance-tabs__group"><span>Por obra</span>{projectTabs.map(([id, label]) =>
+          <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>)}</div>
+        <div className="finance-tabs__group finance-tabs__group--global"><span>General</span>{globalTabs.map(([id, label]) =>
+          <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>)}</div>
       </nav>
+      <p className="finance-scope-notice" role="status">{tab === "movements" || tab === "parties" ? "Vista general de la empresa: los datos no están filtrados por la obra seleccionada." : project ? `Vista de obra: ${project.nombre}.` : "Selecciona una obra para consultar o registrar información vinculada a ella."}</p>
       <div className="finance-panel">
         {tab === "summary" && (project ? <SummaryPanel api={api} project={project} refreshVersion={refreshVersion} onRegularized={() => setRefreshVersion(value => value + 1)} /> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} hint="El resumen económico se calcula a partir de sus documentos y movimientos confirmados." />)}
         {tab === "forecast" && (project ? <CashForecastPanel api={api} project={project} refreshVersion={refreshVersion} onRegularize={() => setTab("summary")} onCash={() => setTab("movements")} onNewMovement={() => setMovementForm(true)} /> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} hint="Elige una obra para consultar sus cobros y pagos previstos." />)}

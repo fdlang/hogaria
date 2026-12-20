@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ProjectDTO } from "@/features/projects/api/projects.api";
-import { financeProjectOptions, resolveFinanceProject } from "./finance-project-selection";
+import { financeLocation, financeLocationState, financeProjectOptions, resolveFinanceProject } from "./finance-project-selection";
 
 const project = (id: number, nombre = `Obra ${id}`) => ({ id, nombre } as ProjectDTO);
 
@@ -19,5 +19,15 @@ describe("finance project selection", () => {
 
     expect(financeProjectOptions(selected, page).map(item => item.id)).toEqual([7, 8]);
     expect(resolveFinanceProject(7, null, page)).toBe(page[0]);
+  });
+
+  it("keeps the selected project and section in a shareable location", () => {
+    expect(financeLocationState("/admin/finance?project=7&tab=cost-plan")).toEqual({ projectId: 7, tab: "cost-plan" });
+    expect(financeLocation(7, "cost-plan")).toBe("#/admin/finance?project=7&tab=cost-plan");
+    expect(financeLocation(null, "summary")).toBe("#/admin/finance");
+  });
+
+  it("rejects invalid project and tab parameters", () => {
+    expect(financeLocationState("/admin/finance?project=-2&tab=unknown")).toEqual({ projectId: null, tab: "summary" });
   });
 });
