@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 type ApiModule = {
-  apiHandler: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
+  apiHandler: (req: IncomingMessage, res: ServerResponse, scheduleBackground?: (task: Promise<void>) => void) => Promise<void>;
   dispatchPendingAccountAccess: () => Promise<void>;
 };
 
@@ -27,10 +27,10 @@ function loadApplication(): Promise<ApiModule> {
  * Loads the application lazily so configuration failures are logged and
  * returned as JSON rather than becoming an opaque Vercel invocation failure.
  */
-export async function runApi(req: IncomingMessage, res: ServerResponse): Promise<void> {
+export async function runApi(req: IncomingMessage, res: ServerResponse, scheduleBackground?: (task: Promise<void>) => void): Promise<void> {
   try {
     const { apiHandler } = await loadApplication();
-    await apiHandler(req, res);
+    await apiHandler(req, res, scheduleBackground);
   } catch (error) {
     console.error("[api bootstrap failed]", error);
     if (!res.headersSent) {

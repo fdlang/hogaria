@@ -18,7 +18,7 @@ export default function handler(req: IncomingMessage, res: ServerResponse): Prom
     req.url = `${url.pathname}${url.search}`;
   }
 
-  const request = runApi(req, res);
+  const request = runApi(req, res, task => waitUntil(task));
   const pathname = new URL(req.url ?? "/", "http://localhost").pathname.replace(/^\/api(?=\/|$)/, "") || "/";
 
   if (req.method === "POST" && pathname === "/auth/password-reset") {

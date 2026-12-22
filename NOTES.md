@@ -1,5 +1,5 @@
-- Estado: control económico operativo; resumen, previsión, caja, documentos, contrapartes y plan de costes integrados.
-- Validación: typecheck/build correctos; 342 pruebas API, 117 web, 58 dominio y 8 E2E críticas superadas el 22/12/2026.
+- Estado: bloque técnico Blob/notificaciones terminado y pendiente de commit; no requiere migración.
+- Validación: typecheck/build y bundle serverless correctos; 348 pruebas API, 117 web y 58 dominio superadas el 22/12/2026.
 - Hecho: conciliación devuelve 422/409 accionables, bloquea saldos concurrentes y conserva top-ups e idempotencia.
 - Hecho: el error `amountCents` vuelve al campo accesible; no termina como 500 ni obliga a localizarlo manualmente.
 - Hecho: control económico exige elegir obra, conserva obra/pestaña en URL y separa el ámbito global del ámbito por obra.
@@ -7,9 +7,9 @@
 - Hecho: E2E financiera (4) y autenticación (4) cubren móvil/escritorio, concurrencia, caducidad y retorno seguro.
 - Hecho: finanzas, costes, usuarios y solicitudes confirman antes de descartar cambios; Escape respeta modales anidados.
 - Hecho: la sesión avisa antes de caducar, conserva la ruta autorizada y descarta 401 tardíos de sesiones anteriores.
-- Siguiente: aislar cargas Blob con timeout y desacoplar el envío de notificaciones de las mutaciones principales.
+- Hecho: Blob aborta a los 15 s configurables y las notificaciones se procesan con `waitUntil` sin retrasar mutaciones.
 - Plan de costes: añadir cantidad, unidad, precio unitario, IVA y fechas con migración solo local e históricos intactos.
 - Documentos: vincular ofertas, pedidos, facturas y justificantes privados sin duplicar registros ni permisos.
 - Análisis: comparativa por obra/categoría, desviaciones, margen y alertas configurables con campana/email idempotentes.
 - Gobierno: definir maker-checker antes de delegar aprobaciones financieras entre varios administradores.
-- Después: `requestId`, eliminar N+1 de proyectos, unificar paginación, cookie `HttpOnly` y privacidad/retención.
+- Siguiente: incorporar `requestId`, eliminar N+1 de proyectos y unificar contratos de paginación.

@@ -32,6 +32,7 @@ import { userNotificationController } from "./interfaces/http/userNotificationCo
 import { authenticateBeforeBody } from "./interfaces/http/requestPipeline.js";
 import { isApiMaintenanceModeEnabled, maintenanceResponse } from "./interfaces/http/maintenance.js";
 import { projectFinanceController } from "./interfaces/http/projectFinanceController.js";
+import { scheduleNotificationFastPath, type NotificationBackgroundScheduler } from "./interfaces/http/notificationFastPath.js";
 
 const PORT = Number(process.env.PORT ?? 3001);
 const isProduction = process.env.NODE_ENV === "production" || process.env.VERCEL === "1";
@@ -62,6 +63,9 @@ interface Runtime {
   flushNotifications: () => Promise<void>;
   flushAccountAccess: () => Promise<void>;
 }
+
+export type BackgroundScheduler = NotificationBackgroundScheduler;
+const runInBackground: BackgroundScheduler = task => { void task.catch(() => console.error("BACKGROUND_TASK_FAILED")); };
 
 let runtimePromise: Promise<Runtime> | null = null;
 
@@ -250,7 +254,7 @@ export async function dispatchPendingAccountAccess(): Promise<void> {
 }
 
 // ── HTTP server ────────────────────────────────────────────────
-export async function apiHandler(req: IncomingMessage, res: ServerResponse): Promise<void> {
+export async function apiHandler(req: IncomingMessage, res: ServerResponse, scheduleBackground: BackgroundScheduler = runInBackground): Promise<void> {
   try {
     const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
     const requestHost = typeof req.headers["x-forwarded-host"] === "string" ? req.headers["x-forwarded-host"] : req.headers.host;
@@ -306,9 +310,7 @@ export async function apiHandler(req: IncomingMessage, res: ServerResponse): Pro
     if (match.protected || pathname.startsWith("/auth/")) res.setHeader("Cache-Control", "private, no-store");
 
     const result = await requestAudit.run({ actorId: httpReq.actorId ?? 0, ip: httpReq.ip, userAgent: String(httpReq.headers["user-agent"] ?? "unknown") }, () => match.handler(httpReq));
-    if (req.method !== "GET" && result.status < 400 && !pathname.startsWith("/notifications/")) {
-      await flushNotifications().catch(() => console.error("APP_NOTIFICATION_FAST_PATH_FAILED"));
-    }
+    scheduleNotificationFastPath({ method: req.method, pathname, status: result.status, flush: flushNotifications, schedule: scheduleBackground });
     const headers = result.headers ?? {};
     if (result.body instanceof Uint8Array) {
       res.writeHead(result.status, headers).end(result.body as unknown as string);
