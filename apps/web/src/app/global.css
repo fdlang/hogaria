@@ -293,6 +293,32 @@ em { color: var(--copper); font-family: "Playfair Display", serif; font-weight: 
   max-width: 1240px !important;
   padding: clamp(40px, 5vw, 64px) 32px !important;
 }
+
+.session-expiry-notice {
+  position: sticky;
+  top: 70px;
+  z-index: 19;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border-bottom: 1px solid #d59a45;
+  background: #fff3cd;
+  color: #5f4318;
+  font-size: 13px;
+}
+
+.login-return-notice {
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border: 1px solid #d8c4ad;
+  border-radius: 8px;
+  background: #f8efe4;
+  color: #5f564d;
+  font-size: 13px;
+  line-height: 1.45;
+}
 .private-page { min-width: 0; }
 .private-page-header,
 .sales-page-header,

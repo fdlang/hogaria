@@ -14,6 +14,7 @@ import { useEffect, useRef, useId, forwardRef, ReactNode, ButtonHTMLAttributes, 
 import { createPortal } from "react-dom";
 
 let openModalCount = 0;
+const modalStack: symbol[] = [];
 
 // ─────────────────────────────────────────────────────────────
 // Modal — with Escape key, focus trap, proper ARIA
@@ -30,6 +31,7 @@ interface ModalProps {
 
 export function Modal({ open, onClose, title, children, width = 520, unclosable = false, className = "" }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const modalId = useRef(Symbol("modal"));
   const titleId = useId();
   const focusableElements = () => Array.from(dialogRef.current?.querySelectorAll<HTMLElement>(
     'button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),a[href],[tabindex]:not([tabindex="-1"])'
@@ -39,8 +41,10 @@ export function Modal({ open, onClose, title, children, width = 520, unclosable 
     if (!open) return;
     const applicationRoot = document.getElementById("root");
     openModalCount += 1;
+    modalStack.push(modalId.current);
     if (applicationRoot) applicationRoot.inert = true;
     const handle = (e: KeyboardEvent) => {
+      if (modalStack.at(-1) !== modalId.current) return;
       if (e.key === "Escape" && !unclosable && onClose) onClose();
       if (e.key === "Tab") {
         const focusable = focusableElements();
@@ -56,6 +60,8 @@ export function Modal({ open, onClose, title, children, width = 520, unclosable 
     return () => {
       document.body.style.overflow = previousOverflow;
       document.removeEventListener("keydown", handle);
+      const stackIndex = modalStack.lastIndexOf(modalId.current);
+      if (stackIndex >= 0) modalStack.splice(stackIndex, 1);
       openModalCount = Math.max(0, openModalCount - 1);
       if (applicationRoot && openModalCount === 0) applicationRoot.inert = false;
     };

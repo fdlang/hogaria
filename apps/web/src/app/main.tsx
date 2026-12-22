@@ -9,6 +9,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { ApiClient } from "@/shared/lib/api-client";
 import { AuthStore } from "@/features/auth/auth.store";
+import { rememberSessionReturnPath } from "@/features/auth/session-continuity";
 import { AuthStoreProvider } from "@/features/auth/hooks/useAuth";
 import { ProjectsApi }    from "@/features/projects/api/projects.api";
 import { UsersApi }       from "@/features/users/api/users.api";
@@ -53,13 +54,17 @@ function renderApplication() {
     baseUrl: import.meta.env.VITE_API_URL ?? "/api",
     onUnauthorized: () => {
       authStore?.expireSession();
-      window.location.hash = "#/login";
     },
   });
 
   // 2) Auth store — owns session state
   const salesApi = new SalesApi(api);
-  authStore = new AuthStore(api);
+  authStore = new AuthStore(api, sessionStorage, () => {
+    const currentRoute = window.location.hash.startsWith("#/")
+      ? window.location.hash
+      : `#${window.location.pathname}${window.location.search}`;
+    rememberSessionReturnPath(sessionStorage, currentRoute);
+  });
 
   // 3) Feature APIs — each receives the shared transport
   const apis = {

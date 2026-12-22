@@ -1,6 +1,7 @@
 import { useDeferredValue, useState, type FormEvent } from "react";
 import type { ProjectDTO } from "@/features/projects/api/projects.api";
 import { useResource } from "@/shared/hooks/useResource";
+import { useGuardedClose } from "@/shared/hooks/useGuardedClose";
 import { formatMoney } from "@/shared/lib/formatters";
 import { Button, Input, Modal, Select } from "@/shared/ui";
 import type { CostPlanKind, FinanceApi, FinancialPartyDTO } from "../api/finance.api";
@@ -41,8 +42,10 @@ export function CostPlanEntryFormModal({ api, project, initialKind, onClose, onC
     finally { setSaving(false); }
   };
   const changeKind = (value: CostPlanKind) => { setKind(value); setParty(null); setPartySearch(""); setError(null); };
+  const dirty = kind !== initialKind || category.trim() !== "" || description.trim() !== "" || amount.trim() !== "" || party !== null || review;
+  const requestClose = useGuardedClose(onClose, dirty, "la previsión de costes");
 
-  return <Modal open onClose={saving ? undefined : onClose} title={review ? "Revisar previsión de costes" : "Nueva previsión de costes"} width={640} unclosable={saving}>
+  return <Modal open onClose={saving ? undefined : requestClose} title={review ? "Revisar previsión de costes" : "Nueva previsión de costes"} width={640} unclosable={saving}>
     {!review ? <form className="finance-form" onSubmit={continueToReview}>
       <p className="finance-form__intro">El presupuesto objetivo define cuánto se prevé gastar. Un compromiso registra una oferta o pedido ya asumido con una contraparte.</p>
       <Select label="Tipo" value={kind} onChange={event => changeKind(event.target.value as CostPlanKind)}>
@@ -60,7 +63,7 @@ export function CostPlanEntryFormModal({ api, project, initialKind, onClose, onC
       <div className="finance-form__grid"><Input label="Categoría" value={category} maxLength={100} onChange={event => setCategory(event.target.value)} placeholder="Ej. Carpintería" /><Input label="Importe sin IVA (€)" inputMode="decimal" value={amount} onChange={event => setAmount(event.target.value)} placeholder="0,00" /></div>
       <Input label="Descripción" value={description} maxLength={300} onChange={event => setDescription(event.target.value)} placeholder="Ej. Fabricación e instalación de armarios" />
       {error && <p role="alert" className="finance-form__error">{error}</p>}
-      <footer className="finance-form__actions"><Button type="button" variant="ghost" onClick={onClose}>Cancelar</Button><Button type="submit">Revisar previsión</Button></footer>
+      <footer className="finance-form__actions"><Button type="button" variant="ghost" onClick={requestClose}>Cancelar</Button><Button type="submit">Revisar previsión</Button></footer>
     </form> : <div className="finance-form">
       <p className="finance-form__intro">Comprueba los datos antes de crear el borrador. Todavía podrás eliminarlo mientras no se apruebe.</p>
       <dl className="finance-review"><div><dt>Obra</dt><dd>{project.nombre}</dd></div><div><dt>Tipo</dt><dd>{kind === "budget" ? "Presupuesto objetivo" : "Compromiso"}</dd></div>{kind === "commitment" && <div><dt>Contraparte</dt><dd>{party?.name}</dd></div>}<div><dt>Categoría</dt><dd>{category.trim()}</dd></div><div><dt>Descripción</dt><dd>{description.trim()}</dd></div><div><dt>Importe sin IVA</dt><dd><strong>{formatMoney((amountCents ?? 0) / 100)}</strong></dd></div></dl>

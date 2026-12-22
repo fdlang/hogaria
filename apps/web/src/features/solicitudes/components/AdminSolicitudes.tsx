@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button, Spinner, EmptyState, Modal, Badge } from "@/shared/ui";
 import { useNotifications } from "@/shared/ui/notifications";
+import { useGuardedClose } from "@/shared/hooks/useGuardedClose";
 import { formatDateTime } from "@/shared/lib/formatters";
 import type { AdminSolicitudesApi, SolicitudDTO } from "../api/admin-solicitudes.api";
 
@@ -24,6 +25,10 @@ export function AdminSolicitudes({ api }: Props) {
   const [rejecting, setRejecting] = useState<SolicitudDTO | null>(null);
   const [rejectionReason, setRejectionReason] = useState("");
   const { push } = useNotifications();
+  const closeDetail = useCallback(() => { setDetail(null); setAddress(""); }, []);
+  const requestDetailClose = useGuardedClose(closeDetail, address.trim() !== "", "la conversión en oportunidad");
+  const closeRejection = useCallback(() => { setRejecting(null); setRejectionReason(""); }, []);
+  const requestRejectionClose = useGuardedClose(closeRejection, rejectionReason.trim() !== "", "el rechazo de la solicitud");
   const copyEmail = async (value: string) => {
     try {
       await navigator.clipboard.writeText(value);
@@ -54,7 +59,7 @@ export function AdminSolicitudes({ api }: Props) {
     const reason = rejectionReason.trim();
     if (!s || reason.length < 3) return;
     if (updatingId !== null) return;
-    try { setUpdatingId(s.id); await api.reject(s.id, reason); push("Solicitud rechazada", "success"); setRejecting(null); setRejectionReason(""); await load(); }
+    try { setUpdatingId(s.id); await api.reject(s.id, reason); push("Solicitud rechazada", "success"); closeRejection(); await load(); }
     catch (e) { push((e as { message?: string }).message ?? "Error", "error"); }
     finally { setUpdatingId(null); }
   };
@@ -110,7 +115,7 @@ export function AdminSolicitudes({ api }: Props) {
         <Button small variant="ghost" disabled={page >= pageInfo.pages || loading} onClick={() => setPage(value => value + 1)}>Siguiente</Button>
       </div>
 
-      <Modal open={!!detail} onClose={() => { setDetail(null); setAddress(""); }} title="Detalle de solicitud" width={600}>
+      <Modal open={!!detail} onClose={converting ? undefined : requestDetailClose} title="Detalle de solicitud" width={600} unclosable={converting}>
         {detail && (
           <div>
             {detail.estado !== "rechazado" && <form onSubmit={async event => {
@@ -140,10 +145,10 @@ export function AdminSolicitudes({ api }: Props) {
           </div>
         )}
       </Modal>
-      <Modal open={rejecting !== null} onClose={() => { if (updatingId === null) { setRejecting(null); setRejectionReason(""); } }} title="Rechazar solicitud" width={520}>
+      <Modal open={rejecting !== null} onClose={updatingId === null ? requestRejectionClose : undefined} title="Rechazar solicitud" width={520} unclosable={updatingId !== null}>
         <p>Indica el motivo. Quedará registrado en el historial de actividad.</p>
         <label style={{ display: "grid", gap: 6, marginTop: 14 }}>Motivo<textarea rows={4} value={rejectionReason} maxLength={500} onChange={event => setRejectionReason(event.target.value)} /></label>
-        <footer style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16 }}><Button variant="ghost" disabled={updatingId !== null} onClick={() => { setRejecting(null); setRejectionReason(""); }}>Cancelar</Button><Button variant="danger" loading={updatingId !== null} disabled={rejectionReason.trim().length < 3} onClick={() => void handleReject()}>Rechazar</Button></footer>
+        <footer style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16 }}><Button variant="ghost" disabled={updatingId !== null} onClick={requestRejectionClose}>Cancelar</Button><Button variant="danger" loading={updatingId !== null} disabled={rejectionReason.trim().length < 3} onClick={() => void handleReject()}>Rechazar</Button></footer>
       </Modal>
     </section>
   );

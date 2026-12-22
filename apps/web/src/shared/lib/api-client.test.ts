@@ -52,6 +52,21 @@ describe("ApiClient", () => {
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
 
+  it("does not expire a newer session because an old request finishes with 401", async () => {
+    const onUnauthorized = vi.fn();
+    let finishRequest!: (response: Response) => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(resolve => { finishRequest = resolve; })));
+    const client = new ApiClient({ baseUrl: "/api", onUnauthorized });
+    client.setToken("old-session");
+
+    const oldRequest = client.get("/projects");
+    client.setToken("new-session");
+    finishRequest(jsonResponse({ code: "UNAUTHORIZED", message: "Sesión anterior caducada" }, 401));
+
+    await expect(oldRequest).rejects.toMatchObject({ status: 401 });
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
   it("aborts requests that exceed the configured timeout", async () => {
     vi.useFakeTimers();
     const fetchMock = vi.fn((_url: string, init?: RequestInit) => new Promise((_resolve, reject) => {

@@ -26,6 +26,7 @@ import { adminNavigation, navigationFor, isNavigationActive } from "./navigation
 import { Button, EmptyState }          from "@/shared/ui";
 import type { UserNotificationsApi } from "@/features/notifications/api/notifications.api";
 import { NotificationBell } from "@/features/notifications/components/NotificationBell";
+import { consumeSessionReturnPath, SESSION_RETURN_PATH_KEY } from "@/features/auth/session-continuity";
 
 const WorkPage = lazy(() => import("@/features/work/WorkPage").then(module => ({ default: module.WorkPage })));
 const AdminSolicitudes = lazy(() => import("@/features/solicitudes/components/AdminSolicitudes").then(module => ({ default: module.AdminSolicitudes })));
@@ -58,16 +59,16 @@ interface AllApis {
 }
 
 export function App({ apis }: { apis: AllApis }) {
-  const { user, signOut, status } = useAuth();
+  const { user, signOut, status, expiresAt, expiringSoon, sessionEndReason } = useAuth();
 
   useEffect(() => {
     const privatePath = window.location.hash.startsWith("#/")
       ? window.location.hash.slice(1)
       : window.location.pathname;
-    if (status === "unauthenticated" && /^\/(admin|cliente|profesional)(?:\/|$)/.test(privatePath)) {
+    if (status === "unauthenticated" && /^\/(admin|cliente|profesional)(?:[/?]|$)/.test(privatePath)) {
       window.location.hash = "#/login";
     }
-  }, [status]);
+  }, [sessionEndReason, status]);
 
   const routes: Route[] = [
     // Public
@@ -109,6 +110,7 @@ export function App({ apis }: { apis: AllApis }) {
     <div className={user ? `app-shell app-shell--private app-shell--${user.rol}` : "app-shell"} style={{ minHeight: "100vh", background: "var(--marble-light)", color: "var(--ink)" }}>
       <Router routes={routes} fallback={fallback} layout={(content) => <>
         {user && <TopBar user={user} onSignOut={signOut} notifications={apis.notifications} />}
+        {user && expiringSoon && expiresAt && <SessionExpiryNotice expiresAt={expiresAt} />}
         <main className={user ? `private-main private-main--${user.rol}` : undefined} style={user ? { maxWidth: 1200, margin: "0 auto", padding: 32 } : undefined}>
           <Suspense fallback={<p role="status" aria-live="polite">Cargando sección…</p>}>
             {content}
@@ -213,10 +215,25 @@ function PublicLandingRoute({ apis }: { apis: AllApis }) {
 }
 
 function LoginRoute() {
+  const returningToPrivateArea = sessionStorage.getItem(SESSION_RETURN_PATH_KEY) !== null;
   return <LoginPage
-    onSuccess={role => { window.location.hash = `#/${role}`; }}
-    onBack={() => { window.location.hash = "#/"; }}
+    returningToPrivateArea={returningToPrivateArea}
+    onSuccess={role => { window.location.hash = consumeSessionReturnPath(sessionStorage, role) ?? `#/${role}`; }}
+    onBack={() => { sessionStorage.removeItem(SESSION_RETURN_PATH_KEY); window.location.hash = "#/"; }}
   />;
+}
+
+function SessionExpiryNotice({ expiresAt }: { expiresAt: number }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const remainingMinutes = Math.max(0, Math.ceil((expiresAt - now) / 60_000));
+  return <aside className="session-expiry-notice" role="status" aria-live="polite">
+    <strong>Tu sesión caducará {remainingMinutes <= 1 ? "en menos de un minuto" : `en ${remainingMinutes} minutos`}.</strong>
+    <span>Termina o guarda los cambios. Si caduca, volverás a esta pantalla después de iniciar sesión.</span>
+  </aside>;
 }
 
 function AdminHome() {

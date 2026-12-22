@@ -10,9 +10,10 @@ import { useAuth } from "../hooks/useAuth";
 interface Props {
   onSuccess: (role: "admin" | "cliente" | "profesional") => void;
   onBack?:   () => void;
+  returningToPrivateArea?: boolean;
 }
 
-export function LoginPage({ onSuccess, onBack }: Props) {
+export function LoginPage({ onSuccess, onBack, returningToPrivateArea = false }: Props) {
   const { signIn, status, error } = useAuth();
   const [email, setEmail]       = useState("");
   const [password, setPassword] = useState("");
@@ -50,6 +51,7 @@ export function LoginPage({ onSuccess, onBack }: Props) {
       </header>
 
       <form onSubmit={submit} noValidate>
+        {returningToPrivateArea && <p className="login-return-notice">Al iniciar sesión volverás a la pantalla en la que estabas trabajando.</p>}
         <Input label="Email" type="email" autoComplete="email" required
           value={email} onChange={e => { setEmail(e.target.value); setFormError(null); }}
           aria-invalid={visibleError ? true : undefined}

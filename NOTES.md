@@ -1,15 +1,15 @@
 - Estado: control económico operativo; resumen, previsión, caja, documentos, contrapartes y plan de costes integrados.
-- Validación: typecheck/build correctos; 342 pruebas API, 111 web y 58 dominio superadas el 20/12/2026.
+- Validación: typecheck/build correctos; 342 pruebas API, 117 web, 58 dominio y 8 E2E críticas superadas el 22/12/2026.
 - Hecho: conciliación devuelve 422/409 accionables, bloquea saldos concurrentes y conserva top-ups e idempotencia.
 - Hecho: el error `amountCents` vuelve al campo accesible; no termina como 500 ni obliga a localizarlo manualmente.
 - Hecho: control económico exige elegir obra, conserva obra/pestaña en URL y separa el ámbito global del ámbito por obra.
 - Decisión: no es contabilidad oficial; criterios fiscales, IVA, facturación y margen deben validarse con el gestor.
-- Hecho: E2E de navegación (10) y financiero (4) en Chromium/WebKit cubren móvil, escritorio, 422/409 y contexto de obra.
-- Siguiente: proteger formularios con cambios y mejorar aviso/continuidad ante caducidad de sesión.
-- Después: `requestId`, eliminar N+1 de proyectos y unificar contratos de paginación.
+- Hecho: E2E financiera (4) y autenticación (4) cubren móvil/escritorio, concurrencia, caducidad y retorno seguro.
+- Hecho: finanzas, costes, usuarios y solicitudes confirman antes de descartar cambios; Escape respeta modales anidados.
+- Hecho: la sesión avisa antes de caducar, conserva la ruta autorizada y descarta 401 tardíos de sesiones anteriores.
+- Siguiente: aislar cargas Blob con timeout y desacoplar el envío de notificaciones de las mutaciones principales.
 - Plan de costes: añadir cantidad, unidad, precio unitario, IVA y fechas con migración solo local e históricos intactos.
 - Documentos: vincular ofertas, pedidos, facturas y justificantes privados sin duplicar registros ni permisos.
 - Análisis: comparativa por obra/categoría, desviaciones, margen y alertas configurables con campana/email idempotentes.
 - Gobierno: definir maker-checker antes de delegar aprobaciones financieras entre varios administradores.
-- Transversal: cookie `HttpOnly`, aviso de expiración, privacidad/retención y validación contable-fiscal profesional.
-- Control por módulo: regla y tests; auditoría frontend/backend/ciberseguridad; correcciones; typecheck, tests y build.
+- Después: `requestId`, eliminar N+1 de proyectos, unificar paginación, cookie `HttpOnly` y privacidad/retención.

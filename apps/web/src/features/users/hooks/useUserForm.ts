@@ -20,20 +20,23 @@ const EMPTY: UserFormState = {
   profesion: null, telefono: "",
 };
 
+const stateFromUser = (user: UserDTO | null): UserFormState => user ? {
+  email: user.email,
+  nombre: user.nombre,
+  rol: user.rol,
+  profesion: (user.profesion ?? null) as Profesion | null,
+  telefono: user.telefono ?? "",
+} : EMPTY;
+
 export type UserFormErrors = Partial<Record<keyof UserFormState, string>>;
 
 export function useUserForm(api: UsersApi, initial: UserDTO | null = null) {
-  const [state, setState]     = useState<UserFormState>(EMPTY);
+  const [state, setState]     = useState<UserFormState>(() => stateFromUser(initial));
   const [errors, setErrors]   = useState<UserFormErrors>({});
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    if (!initial) { setState(EMPTY); return; }
-    setState({
-      email: initial.email, nombre: initial.nombre, rol: initial.rol,
-      profesion: (initial.profesion ?? null) as Profesion | null,
-      telefono:  initial.telefono ?? "",
-    });
+    setState(stateFromUser(initial));
   }, [initial]);
 
   const setField = useCallback(<K extends keyof UserFormState>(k: K, v: UserFormState[K]) => {
@@ -71,5 +74,12 @@ export function useUserForm(api: UsersApi, initial: UserDTO | null = null) {
     } finally { setSubmitting(false); }
   }, [api, initial, state, validate]);
 
-  return { state, setField, errors, submitting, submit, validate };
+  const baseline = stateFromUser(initial);
+  const dirty = state.email !== baseline.email
+    || state.nombre !== baseline.nombre
+    || state.rol !== baseline.rol
+    || state.profesion !== baseline.profesion
+    || state.telefono !== baseline.telefono;
+
+  return { state, setField, errors, submitting, submit, validate, dirty };
 }

@@ -28,7 +28,8 @@ export class ApiClient {
 
   async request<T>(path: string, opts: { method?: HttpMethod; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (this.token) headers.Authorization = `Bearer ${this.token}`;
+    const requestToken = this.token;
+    if (requestToken) headers.Authorization = `Bearer ${requestToken}`;
 
     const request = this.requestSignal(opts.signal, this.timeoutMs);
     let res: Response;
@@ -47,7 +48,7 @@ export class ApiClient {
     try {
       if (res.status === 401) {
         // A failed login is expected form validation, not an expired session.
-        if (this.token && path !== "/auth/login") this.onUnauthorized();
+        if (requestToken && requestToken === this.token && path !== "/auth/login") this.onUnauthorized();
         throw this.mapError(res, await res.json().catch(cause => {
           if (request.signal.aborted) throw cause;
           return {};
@@ -78,7 +79,8 @@ export class ApiClient {
 
   async download(path: string): Promise<Blob> {
     const headers: Record<string, string> = {};
-    if (this.token) headers.Authorization = `Bearer ${this.token}`;
+    const requestToken = this.token;
+    if (requestToken) headers.Authorization = `Bearer ${requestToken}`;
     const request = this.requestSignal(undefined, 45_000);
     let res: Response;
     try {
@@ -88,7 +90,7 @@ export class ApiClient {
       throw this.transportError(cause, request.timedOut());
     }
     try {
-      if (res.status === 401 && this.token) this.onUnauthorized();
+      if (res.status === 401 && requestToken && requestToken === this.token) this.onUnauthorized();
       if (!res.ok) throw this.mapError(res, await res.json().catch(cause => {
         if (request.signal.aborted) throw cause;
         return {};

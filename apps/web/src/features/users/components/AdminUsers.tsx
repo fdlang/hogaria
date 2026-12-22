@@ -5,11 +5,12 @@
  * for a consistent, minimal component. UserFormView inline — tightly coupled.
  */
 
-import { useDeferredValue, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useState } from "react";
 import { UsersApi, UserDTO } from "../api/users.api";
 import { useUserPage, useUserMutations } from "../hooks/useUsers";
 import { useUserForm } from "../hooks/useUserForm";
 import { usePermissions } from "@/shared/hooks/usePermissions";
+import { useGuardedClose } from "@/shared/hooks/useGuardedClose";
 import { useNotifications } from "@/shared/ui/notifications";
 import { useConfirm } from "@/shared/ui/confirm";
 import { Modal, Button, Input, Select } from "@/shared/ui";
@@ -36,6 +37,7 @@ export function AdminUsers({ api }: Props) {
   const confirm   = useConfirm();
 
   const [modal, setModal] = useState<ModalState>({ kind: "closed" });
+  const [userFormDirty, setUserFormDirty] = useState(false);
   const [filterRol, setFilterRol] = useState<UserDTO["rol"] | "all">("all");
   const [filterStatus, setFilterStatus] = useState<AccountStatus | "current" | "all">("current");
   const [search, setSearch] = useState("");
@@ -43,6 +45,11 @@ export function AdminUsers({ api }: Props) {
   const [page, setPage] = useState(1);
   const users = useUserPage(api, page, deferredSearch, filterRol, filterStatus);
   const [reactivatingId, setReactivatingId] = useState<number | null>(null);
+  const closeUserModal = useCallback(() => {
+    setModal({ kind: "closed" });
+    setUserFormDirty(false);
+  }, []);
+  const requestUserModalClose = useGuardedClose(closeUserModal, userFormDirty, "los datos del usuario");
 
   const handleDelete = async (user: UserDTO) => {
     const ok = await confirm({
@@ -173,14 +180,15 @@ export function AdminUsers({ api }: Props) {
         <Button small variant="ghost" disabled={page >= (users.data?.pages ?? 1) || users.loading} onClick={() => setPage(value => value + 1)}>Siguiente</Button>
       </div>
 
-      <Modal open={modal.kind !== "closed"} onClose={() => setModal({ kind: "closed" })}
+      <Modal open={modal.kind !== "closed"} onClose={requestUserModalClose}
         title={modal.kind === "edit" ? "Editar usuario" : "Nuevo usuario"} width={560}>
         {modal.kind !== "closed" && (
           <UserFormView
             api={api}
             initialUser={modal.kind === "edit" ? modal.user : null}
-            onSaved={() => { setModal({ kind: "closed" }); users.refresh(); }}
-            onCancel={() => setModal({ kind: "closed" })}
+            onSaved={() => { closeUserModal(); users.refresh(); }}
+            onCancel={requestUserModalClose}
+            onDirtyChange={setUserFormDirty}
           />
         )}
       </Modal>
@@ -191,12 +199,13 @@ export function AdminUsers({ api }: Props) {
 // ─────────────────────────────────────────────────────────
 // UserFormView — inline form (small + tightly coupled)
 // ─────────────────────────────────────────────────────────
-function UserFormView({ api, initialUser, onSaved, onCancel }: {
+function UserFormView({ api, initialUser, onSaved, onCancel, onDirtyChange }: {
   api: UsersApi; initialUser: UserDTO | null;
-  onSaved: (u: UserDTO) => void; onCancel: () => void;
+  onSaved: (u: UserDTO) => void; onCancel: () => void; onDirtyChange: (dirty: boolean) => void;
 }) {
   const form = useUserForm(api, initialUser);
   const { push } = useNotifications();
+  useEffect(() => onDirtyChange(form.dirty), [form.dirty, onDirtyChange]);
 
   const submit = async () => {
     try {

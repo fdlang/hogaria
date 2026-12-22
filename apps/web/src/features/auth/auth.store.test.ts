@@ -147,9 +147,12 @@ describe("AuthStore", () => {
   it("explains an expired session instead of failing silently", () => {
     const api = createApi();
     const storage = createStorage("expired");
-    const store = new AuthStore(api, storage);
+    const onSessionExpired = vi.fn();
+    const store = new AuthStore(api, storage, onSessionExpired);
+    store.expireSession();
     store.expireSession();
     expect(store.getState()).toMatchObject({ status: "unauthenticated", user: null, error: expect.stringContaining("caducado") });
+    expect(onSessionExpired).toHaveBeenCalledOnce();
   });
 
   it("expires the local session at the server-provided deadline", async () => {
@@ -165,6 +168,23 @@ describe("AuthStore", () => {
 
     expect(store.getState()).toMatchObject({ status: "unauthenticated", user: null, error: expect.stringContaining("caducado") });
     expect(api.setToken).toHaveBeenLastCalledWith(null);
+    vi.useRealTimers();
+  });
+
+  it("warns shortly before the server-provided deadline", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-22T10:00:00Z"));
+    const api = createApi();
+    const storage = createStorage();
+    vi.mocked(api.post).mockResolvedValue({ user, token: "signed-token", expiresAt: Date.now() + 5 * 60_000 });
+    const store = new AuthStore(api, storage);
+
+    await store.signIn(user.email, "contraseña-segura");
+    expect(store.getState()).toMatchObject({ expiringSoon: false, sessionEndReason: null });
+    await vi.advanceTimersByTimeAsync(3 * 60_000 + 1);
+    expect(store.getState()).toMatchObject({ status: "authenticated", expiringSoon: true });
+
+    vi.clearAllTimers();
     vi.useRealTimers();
   });
 });
