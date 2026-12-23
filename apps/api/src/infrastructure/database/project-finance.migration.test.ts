@@ -147,6 +147,10 @@ describe("project finance migration", () => {
       VALUES
         ('00000000-0000-4000-8000-000000000007','supplier','Otra contraparte'),
         ('00000000-0000-4000-8000-000000000019','supplier','Segundo proveedor');
+      INSERT INTO project_files(id,project_id,payload)
+      VALUES
+        (900,1,'{"uploadedBy":1,"nombre":"oferta.pdf","tipo":"application/pdf","tamaño":100,"storageKey":"projects/1/oferta.pdf","sensitive":true,"classification":"reservado","uploadedAt":"2026-12-11T12:00:00.000Z"}'::jsonb),
+        (901,1,'{"uploadedBy":1,"nombre":"publico.pdf","tipo":"application/pdf","tamaño":100,"storageKey":"projects/1/publico.pdf","sensitive":false,"classification":"publico","uploadedAt":"2026-12-11T12:00:00.000Z"}'::jsonb);
       INSERT INTO project_cost_plan_versions(id,project_id,version_number,created_by)
       VALUES('00000000-0000-4000-8000-000000000027',1,1,1);
       INSERT INTO project_cost_plan_entries(id,project_id,plan_version_id,kind,category,description,amount_cents,created_by)
@@ -187,6 +191,10 @@ describe("project finance migration", () => {
     expect(legacyCostPlan.rows[0]).toEqual({
       quantity_milli: 1000, measurement_unit: "global", unit_price_cents: 8000, vat_rate_basis_points: null,
     });
+    await expect(database.query(`INSERT INTO financial_attachments(id,project_id,file_id,kind,cost_plan_entry_id,created_by)
+      VALUES('00000000-0000-4000-8000-000000000092',1,900,'offer','00000000-0000-4000-8000-000000000016',1)`)).resolves.toMatchObject({ rowCount: 1 });
+    await expect(database.query(`INSERT INTO financial_attachments(id,project_id,file_id,kind,cost_plan_entry_id,created_by)
+      VALUES('00000000-0000-4000-8000-000000000093',1,901,'offer','00000000-0000-4000-8000-000000000016',1)`)).rejects.toThrow("privado");
     await expect(database.query(`INSERT INTO project_cost_plan_entries(id,project_id,party_id,kind,category,description,amount_cents,created_by)
       VALUES('00000000-0000-4000-8000-000000000017',1,'00000000-0000-4000-8000-000000000001','commitment','Error','Cliente no válido',1000,1)`)).rejects.toThrow("contraparte de coste");
     await expect(database.query(`
@@ -199,6 +207,11 @@ describe("project finance migration", () => {
     `)).rejects.toThrow("contraparte");
 
     const store = new PostgresProjectFinanceStore(adapter as unknown as Pool);
+    await expect(store.listFinancialAttachments(1)).resolves.toMatchObject([{ fileId: 900, kind: "offer", fileName: "oferta.pdf" }]);
+    await expect(store.removeFinancialAttachment("00000000-0000-4000-8000-000000000092", 1, 1, "2026-12-11T13:00:00.000Z", "Oferta vinculada por error"))
+      .resolves.toMatchObject({ revision: 2, removalReason: "Oferta vinculada por error" });
+    await expect(store.listFinancialAttachments(1)).resolves.toEqual([]);
+    await expect(database.query("DELETE FROM project_files WHERE id=900")).rejects.toThrow();
     await expect(store.transaction(repository => repository.activateCostPlanVersion(
       '00000000-0000-4000-8000-000000000027', 1, '2026-12-11T12:00:00.000Z',
     ))).resolves.toMatchObject({ status: "approved", versionNumber: 1, revision: 2 });

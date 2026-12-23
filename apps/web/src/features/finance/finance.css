@@ -72,6 +72,14 @@
 .finance-allocation-list span, .finance-allocation-list small { color: var(--muted); font-size: 12px; }
 .finance-allocation-list small { color: #a5463e; }
 .finance-form__pager { display: flex; justify-content: center; align-items: center; gap: 10px; margin-top: 14px; font-size: 12px; }
+.finance-attachment-list { display: grid; gap: 10px; }
+.finance-attachment-list article { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 13px; border: 1px solid var(--line); border-radius: 8px; }
+.finance-attachment-list article > div:first-child { display: grid; gap: 3px; min-width: 0; }
+.finance-attachment-list strong { overflow-wrap: anywhere; }
+.finance-attachment-list small { color: var(--muted); font-size: 12px; }
+.finance-attachment-remove { display: grid; grid-template-columns: minmax(12rem, 1fr) auto auto; align-items: end; gap: 8px; flex: 1; }
+.finance-file-picker { display: grid; gap: 6px; font-size: 12px; font-weight: 650; }
+.finance-file-picker input { width: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
 @media (max-width: 760px) {
   .finance-project-picker, .finance-filters { grid-template-columns: 1fr; }
   .finance-project-picker__selection { align-items: stretch; flex-direction: column; gap: 10px; }
@@ -89,4 +97,6 @@
   .finance-review div { grid-template-columns: 1fr; gap: 4px; }
   .finance-review dd { text-align: left; }
   .finance-form__actions .ui-button { flex: 1; }
+  .finance-attachment-list article { align-items: stretch; flex-direction: column; }
+  .finance-attachment-remove { grid-template-columns: 1fr; }
 }

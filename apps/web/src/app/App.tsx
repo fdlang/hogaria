@@ -89,7 +89,7 @@ export function App({ apis }: { apis: AllApis }) {
     { path: "#/admin/profesionales",   roles: ["admin"],        element: <AdminProfesionales apis={apis} /> },
     { path: "#/admin/solicitudes",     roles: ["admin"],        element: <AdminSolicitudes api={apis.adminSolicitudes} /> },
     { path: "#/admin/audit",           roles: ["admin"],        element: <AdminActivity api={apis.audit} /> },
-    { path: "#/admin/finance",         roles: ["admin"],        element: <FinanceDashboard api={apis.finance} projectsApi={apis.projects} usersApi={apis.users} salesApi={apis.sales} /> },
+    { path: "#/admin/finance",         roles: ["admin"],        element: <FinanceDashboard api={apis.finance} projectsApi={apis.projects} usersApi={apis.users} salesApi={apis.sales} filesApi={apis.files} /> },
 
     // Cliente
     { path: "#/cliente",               roles: ["cliente"],      element: <ClientDashboardRoute apis={apis} /> },

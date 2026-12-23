@@ -15,9 +15,17 @@ import {
   canTransitionCostPlanEntry,
   calculateCostPlanLine,
   isCostPlanDateRangeValid,
+  isFinancialAttachmentTargetValid,
 } from "./project-finance.js";
 
 describe("project financial governance", () => {
+  it("maps private financial evidence only to its compatible record", () => {
+    expect(isFinancialAttachmentTargetValid("offer", "cost_plan_entry")).toBe(true);
+    expect(isFinancialAttachmentTargetValid("purchase_order", "obligation")).toBe(false);
+    expect(isFinancialAttachmentTargetValid("supplier_invoice", "obligation")).toBe(true);
+    expect(isFinancialAttachmentTargetValid("expense_receipt", "cost_plan_entry")).toBe(false);
+  });
+
   it("keeps revenue sources with clients and cost sources with non-client parties", () => {
     expect(isFinancialObligationClassificationValid("receivable", "estimate", "client")).toBe(true);
     expect(isFinancialObligationClassificationValid("receivable", "supplier_invoice", "client")).toBe(false);

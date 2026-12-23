@@ -153,6 +153,19 @@ describe("Security and integrity regressions", () => {
     expect(markDeleting).toHaveBeenCalledWith(1);
     expect(removeFile).not.toHaveBeenCalled();
   });
+  it("never deletes a blob that already belongs to the financial history", async () => {
+    const { users, admin } = await setup();
+    const projects = new InMemoryProjectRepository();
+    const project = await projects.save({ id: 0, estimateId: 1, nombre: "Obra", descripcion: "", clienteId: 2, direccion: "Madrid", tipo: "Reforma", estado: "en_curso", progreso: { value: 0 }, presupuesto: { amount: 0 }, fechaInicio: new Date(), fechaFinPrevista: new Date(), profesionalesAsignados: [], hitos: [], createdAt: new Date() } as never);
+    const removeBlob = vi.fn(), markDeleting = vi.fn(), removeMetadata = vi.fn();
+    const files = {
+      findById: async () => ({ id: 1, projectId: project.id, uploadedBy: admin.id, sensitive: true, storageKey: "financial-file" }),
+      isFinanciallyLinked: vi.fn(async () => true), markDeleting, delete: removeMetadata,
+    };
+    const deletion = new DeleteFileUseCase(users, projects, files as never, { delete: removeBlob } as never);
+    await expect(deletion.execute({ actorId: admin.id, fileId: 1 })).rejects.toThrow("histórico económico");
+    expect(removeBlob).not.toHaveBeenCalled(); expect(markDeleting).not.toHaveBeenCalled(); expect(removeMetadata).not.toHaveBeenCalled();
+  });
   it("preserves every document after its project is archived", async () => {
     const { users, admin } = await setup();
     const projects = new InMemoryProjectRepository();

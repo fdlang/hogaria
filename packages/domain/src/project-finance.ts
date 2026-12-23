@@ -16,6 +16,9 @@ export type CostPlanEntryStatus = "draft" | "approved" | "cancelled";
 export type CostPlanVersionStatus = "draft" | "approved" | "superseded" | "cancelled";
 export const COST_PLAN_MEASUREMENT_UNITS = ["m²", "ml", "ud", "h", "global"] as const;
 export type CostPlanMeasurementUnit = typeof COST_PLAN_MEASUREMENT_UNITS[number];
+export const FINANCIAL_ATTACHMENT_KINDS = ["offer", "purchase_order", "supplier_invoice", "expense_receipt"] as const;
+export type FinancialAttachmentKind = typeof FINANCIAL_ATTACHMENT_KINDS[number];
+export type FinancialAttachmentTargetType = "cost_plan_entry" | "obligation";
 
 export function isFinancialObligationClassificationValid(
   direction: FinancialDirection,
@@ -140,6 +143,27 @@ export interface CostPlanVersion {
   createdBy: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface FinancialAttachment {
+  id: string;
+  projectId: number;
+  fileId: number;
+  kind: FinancialAttachmentKind;
+  targetType: FinancialAttachmentTargetType;
+  targetId: string;
+  revision: number;
+  removedAt: string | null;
+  removalReason: string | null;
+  removedBy: number | null;
+  createdBy: number;
+  createdAt: string;
+}
+
+export function isFinancialAttachmentTargetValid(kind: FinancialAttachmentKind, targetType: FinancialAttachmentTargetType): boolean {
+  return (["offer", "purchase_order"] as FinancialAttachmentKind[]).includes(kind)
+    ? targetType === "cost_plan_entry"
+    : targetType === "obligation";
 }
 
 export function isCostPlanClassificationValid(kind: CostPlanEntryKind, partyId: string | null): boolean {

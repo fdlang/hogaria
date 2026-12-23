@@ -1,15 +1,15 @@
-- Estado: desglose del plan de costes terminado; cambios pendientes de commit y migración de producción no ejecutada.
-- Validación: typecheck y build correctos; 365 pruebas API, 120 web y 60 dominio superadas el 23/12/2026.
-- Migración: `project-finance-cost-plan-details.sql` validada con PostgreSQL local efímero; nunca ejecutada contra una base remota.
-- Hecho: cada partida conserva cantidad con tres decimales, unidad, precio unitario, IVA vigente y periodo previsto opcional.
-- Hecho: base, cuota de IVA y total se calculan con enteros y redondeo determinista en dominio, API y base de datos.
+- Estado: plan de costes y archivos financieros privados terminados; cambios pendientes de commit y sin migrar en producción.
+- Validación: typecheck y build correctos; 369 pruebas API, 121 web y 61 dominio superadas el 23/12/2026.
+- Migraciones: `project-finance-cost-plan-details.sql` y `project-finance-attachments.sql` validadas localmente; nunca ejecutadas contra una base remota.
+- Hecho: partidas de coste con cantidad, unidad, precio unitario, IVA vigente, fechas y cálculos enteros deterministas.
 - Compatibilidad: históricos permanecen como `1 global × importe existente`, sin IVA inferido ni cambio de total.
-- Compatibilidad: el trigger de inserción admite temporalmente instancias API antiguas durante un despliegue gradual.
-- Gobierno: `HOG-FIN-005` actualizado; cálculo de margen e IVA siguen pendientes de validación por el gestor.
-- Hecho: peticiones correlacionadas con `X-Request-Id`, listados sin N+1 y paginación v2 base 1 con compatibilidad base 0.
-- Hecho: control económico exige elegir obra, conserva obra/pestaña en URL y separa previsión de caja y caja real.
-- Hecho: formularios críticos protegen cambios, la sesión avisa antes de caducar y Blob aplica timeout configurable.
-- Siguiente: vincular ofertas, pedidos, facturas y justificantes privados sin duplicar registros ni permisos.
-- Después: comparativa por obra/categoría, desviaciones, margen y alertas idempotentes por campana/email.
+- Hecho: ofertas y pedidos se vinculan a compromisos; facturas y justificantes se vinculan a obligaciones compatibles de la misma obra.
+- Seguridad: solo administración puede vincular archivos privados `reservado`; clientes y profesionales no acceden a ellos.
+- Trazabilidad: cada archivo mantiene un único vínculo activo; retirarlo exige motivo y nunca elimina el Blob ni el histórico.
+- UX: el administrador puede reutilizar un archivo reservado, subir uno nuevo, descargarlo o retirar su vínculo desde control económico.
+- Obras archivadas: documentación en solo lectura, con descarga y corrección trazable pero sin nuevas vinculaciones.
+- Gobierno: reglas `HOG-FIN-005` y `HOG-FIN-011` actualizadas; IVA y margen siguen pendientes de validación por gestor.
+- Hecho: control económico conserva obra/pestaña en URL y separa previsión de caja, caja real y documentos.
+- Siguiente: comparativa por obra y categoría, desviaciones entre presupuesto, compromiso y coste real.
+- Después: alertas de desviación idempotentes por campana/email y calendario de vencimientos validado.
 - Pendiente: definir maker-checker antes de delegar aprobaciones financieras entre varios administradores.
-- Decisión: el módulo es control interno; no sustituye contabilidad oficial ni automatiza criterios fiscales no validados.

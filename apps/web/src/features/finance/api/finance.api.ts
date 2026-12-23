@@ -8,6 +8,8 @@ export type CostPlanKind = "budget" | "commitment";
 export type CostPlanStatus = "draft" | "approved" | "cancelled";
 export type CostPlanVersionStatus = "draft" | "approved" | "superseded" | "cancelled";
 export type CostPlanMeasurementUnit = "m²" | "ml" | "ud" | "h" | "global";
+export type FinancialAttachmentKind = "offer" | "purchase_order" | "supplier_invoice" | "expense_receipt";
+export type FinancialAttachmentTargetType = "cost_plan_entry" | "obligation";
 
 export interface FinancialPartyDTO { id: string; kind: PartyKind; userId: number | null; name: string; archivedAt: string | null; revision: number; }
 export interface FinancialObligationDTO {
@@ -50,6 +52,13 @@ export interface CostPlanEntryDTO {
   vatRateBasisPoints: number | null; plannedStartOn: string | null; plannedEndOn: string | null;
   currency: "EUR"; status: CostPlanStatus; approvedAt: string | null;
   cancelledAt: string | null; cancellationReason: string | null; revision: number; createdAt: string; updatedAt: string;
+}
+export interface FinancialAttachmentDTO {
+  id: string; projectId: number; fileId: number; kind: FinancialAttachmentKind; targetType: FinancialAttachmentTargetType;
+  targetId: string; revision: number; fileName: string; mimeType: string; size: number; createdAt: string;
+}
+export interface NewFinancialAttachmentInput {
+  projectId: number; fileId: number; kind: FinancialAttachmentKind; targetType: FinancialAttachmentTargetType; targetId: string;
 }
 export interface NewCostPlanEntryInput {
   projectId: number; kind: CostPlanKind; partyId?: string; category: string; description: string;
@@ -103,6 +112,12 @@ function costPlanEntry(value: unknown): value is CostPlanEntryDTO {
     COST_PLAN_STATUSES.includes(value.status as CostPlanStatus) && nullableString(value.approvedAt) && nullableString(value.cancelledAt) &&
     nullableString(value.cancellationReason) && integer(value.revision) && typeof value.createdAt === "string" && typeof value.updatedAt === "string";
 }
+function financialAttachment(value: unknown): value is FinancialAttachmentDTO {
+  return isRecord(value) && typeof value.id === "string" && integer(value.projectId) && integer(value.fileId) &&
+    ["offer", "purchase_order", "supplier_invoice", "expense_receipt"].includes(String(value.kind)) &&
+    ["cost_plan_entry", "obligation"].includes(String(value.targetType)) && typeof value.targetId === "string" &&
+    integer(value.revision) && typeof value.fileName === "string" && typeof value.mimeType === "string" && integer(value.size) && typeof value.createdAt === "string";
+}
 function summary(value: unknown): ProjectFinancialSummaryDTO {
   const fields = ["contractedRevenueCents", "receivableCents", "customerCreditCents", "committedCostCents", "incurredCostCents", "payableCents", "supplierPrepaymentCents", "currentCashPositionCents"];
   if (!isRecord(value) || !fields.every(field => integer(value[field])) || (value.costBudgetCents !== null && !integer(value.costBudgetCents)) || (value.projectedMarginCents !== null && !integer(value.projectedMarginCents))) throw new ApiContractError("el resumen económico");
@@ -146,6 +161,19 @@ export class FinanceApi {
   }
   async costPlanEntries(query: Query, signal?: AbortSignal): Promise<FinancePage<CostPlanEntryDTO>> {
     return page(await this.http.get(`/finance/cost-plan-entries?${params(query)}`, signal), costPlanEntry, "el plan de costes");
+  }
+  async financialAttachments(projectId: number, signal?: AbortSignal): Promise<FinancialAttachmentDTO[]> {
+    const result = await this.http.get(`/finance/attachments?projectId=${projectId}`, signal);
+    if (!Array.isArray(result) || !result.every(financialAttachment)) throw new ApiContractError("los archivos financieros");
+    return result;
+  }
+  async addFinancialAttachment(input: NewFinancialAttachmentInput): Promise<FinancialAttachmentDTO> {
+    const result = await this.http.post("/finance/attachments", input);
+    if (!financialAttachment(result)) throw new ApiContractError("el archivo financiero vinculado");
+    return result;
+  }
+  async removeFinancialAttachment(id: string, expectedRevision: number, reason: string): Promise<void> {
+    await this.http.post(`/finance/attachments/${id}/remove`, { expectedRevision, reason });
   }
   async createCostPlanEntry(input: NewCostPlanEntryInput): Promise<CostPlanEntryDTO> {
     const result = await this.http.post("/finance/cost-plan-entries", input);

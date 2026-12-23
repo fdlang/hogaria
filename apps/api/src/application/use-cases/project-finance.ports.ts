@@ -4,6 +4,7 @@ import type {
   CostPlanEntry,
   CostPlanVersion,
   FinancialObligation,
+  FinancialAttachment,
   FinancialParty,
   ProjectFinancialSummaryInput,
 } from "@reformapro/domain";
@@ -14,6 +15,7 @@ export type NewCashMovement = Omit<CashMovement, "revision" | "confirmedAt" | "r
 export type NewCashAllocation = Omit<CashAllocation, "createdAt">;
 export type NewCostPlanEntry = Omit<CostPlanEntry, "planVersionNumber" | "planVersionStatus" | "planVersionRevision" | "revision" | "approvedAt" | "cancelledAt" | "cancellationReason" | "createdAt" | "updatedAt">;
 export type NewCostPlanVersion = Omit<CostPlanVersion, "versionNumber" | "status" | "approvedAt" | "supersededAt" | "cancelledAt" | "cancellationReason" | "revision" | "createdAt" | "updatedAt">;
+export type NewFinancialAttachment = Omit<FinancialAttachment, "revision" | "removedAt" | "removalReason" | "removedBy" | "createdAt">;
 export interface FinancePage<T> { items: T[]; total: number; page: number; limit: number; pages: number; }
 export interface FinancialPartyPageQuery { page: number; limit: number; search: string; kind?: FinancialParty["kind"]; status?: "active" | "archived" | "all"; }
 export interface FinancialObligationPageQuery { page: number; limit: number; search: string; projectId?: number; partyId?: string; direction?: FinancialObligation["direction"]; status?: FinancialObligation["status"]; }
@@ -23,6 +25,7 @@ export type FinancialObligationListItem = FinancialObligation & { partyName: str
 export type CashMovementListItem = CashMovement & { partyName: string; allocatedCents: number };
 export type CashAllocationListItem = CashAllocation & { projectId: number; obligationSourceId: string; reversed: boolean; reversalReason: string | null };
 export type CostPlanEntryListItem = CostPlanEntry & { partyName: string | null };
+export type FinancialAttachmentListItem = FinancialAttachment & { fileName: string; mimeType: string; size: number };
 
 export interface ProjectFinanceRepository {
   party(id: string): Promise<FinancialParty | null>;
@@ -40,6 +43,9 @@ export interface ProjectFinanceRepository {
   addCostPlanEntry(entry: NewCostPlanEntry): Promise<CostPlanEntry>;
   transitionCostPlanEntry(id: string, revision: number, status: "approved" | "cancelled", at: string, reason?: string): Promise<CostPlanEntry>;
   deleteDraftCostPlanEntry(id: string, revision: number): Promise<void>;
+  listFinancialAttachments(projectId: number): Promise<FinancialAttachmentListItem[]>;
+  addFinancialAttachment(attachment: NewFinancialAttachment): Promise<FinancialAttachment>;
+  removeFinancialAttachment(id: string, revision: number, removedBy: number, removedAt: string, reason: string): Promise<FinancialAttachment>;
   obligation(id: string): Promise<FinancialObligation | null>;
   obligationBySource(partyId: string, sourceType: FinancialObligation["sourceType"], sourceId: string): Promise<FinancialObligation | null>;
   listObligations(query: FinancialObligationPageQuery): Promise<FinancePage<FinancialObligationListItem>>;

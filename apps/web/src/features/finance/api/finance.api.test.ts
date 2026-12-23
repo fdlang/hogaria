@@ -108,4 +108,17 @@ describe("FinanceApi", () => {
     await api.cancelCostPlanEntry("c1", 2, "Oferta retirada"); expect(post).toHaveBeenCalledWith("/finance/cost-plan-entries/c1/cancel", { expectedRevision: 2, reason: "Oferta retirada" });
     await api.discardCostPlanEntry("c1", 1); expect(remove).toHaveBeenCalledWith("/finance/cost-plan-entries/c1?expectedRevision=1");
   });
+
+  it("validates private financial attachment links", async () => {
+    const row = { id: "a1", projectId: 7, fileId: 9, kind: "offer", targetType: "cost_plan_entry", targetId: "c1", revision: 1,
+      fileName: "oferta.pdf", mimeType: "application/pdf", size: 1200, createdAt: "2026-12-23T10:00:00.000Z" };
+    const get = vi.fn(async () => [row]); const post = vi.fn(async () => row);
+    const api = new FinanceApi({ get, post } as never);
+    await expect(api.financialAttachments(7)).resolves.toEqual([row]);
+    expect(get).toHaveBeenCalledWith("/finance/attachments?projectId=7", undefined);
+    await expect(api.addFinancialAttachment({ projectId: 7, fileId: 9, kind: "offer", targetType: "cost_plan_entry", targetId: "c1" })).resolves.toEqual(row);
+    await api.removeFinancialAttachment("a1", 1, "Vínculo incorrecto");
+    expect(post).toHaveBeenCalledWith("/finance/attachments/a1/remove", { expectedRevision: 1, reason: "Vínculo incorrecto" });
+    await expect(new FinanceApi({ get: vi.fn(async () => [{ id: "broken" }]) } as never).financialAttachments(7)).rejects.toBeInstanceOf(ApiContractError);
+  });
 });

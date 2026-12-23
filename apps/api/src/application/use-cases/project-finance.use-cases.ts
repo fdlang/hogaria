@@ -15,6 +15,8 @@ import {
   COST_PLAN_MEASUREMENT_UNITS,
   isCostPlanDateRangeValid,
   fiscalPolicyAt,
+  FINANCIAL_ATTACHMENT_KINDS,
+  isFinancialAttachmentTargetValid,
   type CashDirection,
   type CashMethod,
   type CostPlanEntryKind,
@@ -22,6 +24,8 @@ import {
   type FinancialDirection,
   type FinancialPartyKind,
   type FinancialSourceType,
+  type FinancialAttachmentKind,
+  type FinancialAttachmentTargetType,
 } from "@reformapro/domain";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@reformapro/domain/errors";
 import type { IProjectRepository, IUserRepository } from "@reformapro/domain/repositories";
@@ -30,6 +34,7 @@ import type { ISignatureCrypto } from "../../infrastructure/crypto/crypto.servic
 import type { ProjectFinanceRepository, ProjectFinanceStore } from "./project-finance.ports.js";
 import { createFiscalSnapshot } from "@reformapro/domain";
 import { verifySignedEstimateVersion } from "./estimate-signature.js";
+import type { IFileRepository } from "./file.use-cases.js";
 
 export interface ClientReceivableInput {
   projectId: number;
@@ -111,6 +116,7 @@ const COST_PLAN_UNITS: readonly CostPlanMeasurementUnit[] = COST_PLAN_MEASUREMEN
 const COST_PLAN_STATUSES = ["draft", "approved", "cancelled"] as const;
 const COST_PLAN_VERSION_STATUSES = ["draft", "approved", "superseded", "cancelled"] as const;
 const PARTY_PAGE_STATUSES = ["active", "archived", "all"] as const;
+const FINANCIAL_ATTACHMENT_TARGETS: readonly FinancialAttachmentTargetType[] = ["cost_plan_entry", "obligation"];
 
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new ValidationError("Datos financieros inválidos");
@@ -195,6 +201,7 @@ export class ProjectFinanceUseCases {
     private readonly estimates?: IEstimateRepository,
     private readonly changes?: IChangeOrderRepository,
     private readonly signatureCrypto?: ISignatureCrypto,
+    private readonly files?: Pick<IFileRepository, "findById">,
   ) {}
 
   private async admin(id: number) {
@@ -468,6 +475,46 @@ export class ProjectFinanceUseCases {
       }
       return saved;
     });
+  }
+
+  async listFinancialAttachments(actorId: number, projectId: number) {
+    await this.admin(actorId);
+    const id = positiveId(projectId, "projectId");
+    if (!await this.projects.findById(id)) throw new NotFoundError("Obra");
+    return this.store.listFinancialAttachments(id);
+  }
+
+  async addFinancialAttachment(actorId: number, input: unknown) {
+    const actor = await this.admin(actorId);
+    const value = record(input);
+    const projectId = positiveId(value.projectId, "projectId");
+    await this.activeProject(projectId);
+    if (!this.files) throw new ConflictError("La documentación privada no está configurada");
+    const fileId = positiveId(value.fileId, "fileId");
+    const kind = enumValue(value.kind, FINANCIAL_ATTACHMENT_KINDS, "kind") as FinancialAttachmentKind;
+    const targetType = enumValue(value.targetType, FINANCIAL_ATTACHMENT_TARGETS, "targetType");
+    const targetId = uuid(value.targetId, "targetId");
+    if (!isFinancialAttachmentTargetValid(kind, targetType)) throw new ValidationError("El tipo de archivo no corresponde al registro seleccionado", "kind");
+    const file = await this.files.findById(fileId);
+    if (!file || file.deleting || file.projectId !== projectId) throw new NotFoundError("Archivo");
+    if (!file.sensitive || (file.classification ?? "reservado") !== "reservado") throw new ValidationError("Selecciona un archivo privado con clasificación reservada", "fileId");
+    if (targetType === "cost_plan_entry") {
+      const target = await this.store.costPlanEntry(targetId);
+      if (!target || target.projectId !== projectId || target.kind !== "commitment") throw new ValidationError("Selecciona un compromiso de la misma obra", "targetId");
+    } else {
+      const target = await this.store.obligation(targetId);
+      if (!target || target.projectId !== projectId || target.sourceType !== kind) throw new ValidationError("Selecciona un documento financiero compatible de la misma obra", "targetId");
+    }
+    const saved = await this.store.addFinancialAttachment({ id: uuid(this.newId()), projectId, fileId, kind, targetType, targetId, createdBy: actor.id });
+    return (await this.store.listFinancialAttachments(projectId)).find(item => item.id === saved.id) ?? saved;
+  }
+
+  async removeFinancialAttachment(actorId: number, id: string, input: unknown) {
+    const actor = await this.admin(actorId);
+    const value = record(input);
+    const expectedRevision = positiveId(value.expectedRevision, "expectedRevision");
+    const reason = text(value.reason, "reason", 500, 5);
+    return this.store.removeFinancialAttachment(uuid(id), expectedRevision, actor.id, this.now(), reason);
   }
 
   async approveCostPlanEntry(actorId: number, id: string, expectedRevision: number) {

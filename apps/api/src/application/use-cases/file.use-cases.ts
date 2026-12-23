@@ -36,6 +36,7 @@ export interface IFileRepository {
   findByProject(projectId: number): Promise<ProjectFile[]>;
   findByStorageKey(storageKey: string): Promise<ProjectFile | null>;
   findDeleting(limit: number): Promise<ProjectFile[]>;
+  isFinanciallyLinked?(id: number): Promise<boolean>;
   markDeleting(id: number): Promise<void>;
   delete(id: number): Promise<void>;
 }
@@ -192,6 +193,7 @@ export class DeleteFileUseCase {
     if (!project) throw new NotFoundError("Proyecto");
     if (!PermissionPolicy.can(actor, "project.read", { project })) throw new NotFoundError("Proyecto");
     if (project.archivedAt) throw new ConflictError("La obra está archivada y su documentación forma parte del histórico");
+    if (this.files.isFinanciallyLinked && await this.files.isFinanciallyLinked(file.id)) throw new ConflictError("El archivo forma parte del histórico económico y no puede eliminarse");
     if (file.sensitive && actor.rol !== "admin") throw new ForbiddenError();
     if (!file.sensitive && actor.rol !== "admin" && file.uploadedBy !== actor.id) throw new ForbiddenError();
 

@@ -26,6 +26,10 @@ describe("versioned migration runner", () => {
       "project-finance-cost-plan-integrity.sql",
       "project-finance-allocation-key-hardening.sql",
       "project-finance-receivable-ownership.sql",
+      "project-finance-cost-plan-details.sql",
+      "project-finance-attachments.sql",
+      "project-finance-cost-plan-details.sql",
+      "project-finance-attachments.sql",
     ]));
   });
 

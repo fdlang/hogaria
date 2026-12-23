@@ -110,6 +110,7 @@ class InMemoryFileRepository implements IFileRepository {
   }
   async findByStorageKey(storageKey: string): Promise<ProjectFile | null> { return this.files.find(file => file.storageKey === storageKey) ?? null; }
   async findDeleting(limit: number): Promise<ProjectFile[]> { return this.files.filter(file => file.deleting).slice(0, limit); }
+  async isFinanciallyLinked(): Promise<boolean> { return false; }
   async markDeleting(id: number): Promise<void> {
     const file = this.files.find(f => f.id === id);
     if (!file) throw new NotFoundError("Archivo");
@@ -327,7 +328,7 @@ export async function buildApp(): Promise<AppDependencies> {
     work: new WorkTrackingUseCases(users, projects, workStore),
     professionalDocuments: new ProfessionalDocumentUseCases(users, professionalDocuments, fileStorage, blobCleanupQueue),
     retryPendingDeletions: new RetryPendingDeletionsUseCase(files, professionalDocuments, fileStorage, projects, blobCleanupQueue),
-    projectFinance: new ProjectFinanceUseCases(users, projects, projectFinanceStore, randomUUID, undefined, estimates, changes, sigCrypto),
+    projectFinance: new ProjectFinanceUseCases(users, projects, projectFinanceStore, randomUUID, undefined, estimates, changes, sigCrypto, files),
   };
 
   return { users, tokens, useCases };

@@ -9,7 +9,8 @@ describe("full database reset", () => {
       "schema_migrations", "notification_event_outbox", "user_notifications",
       "catalog_price_history", "account_access_outbox", "cash_allocations",
       "cash_movements", "financial_obligations", "financial_parties",
-      "project_cost_plan_entries", "project_cost_plan_versions",
+      "project_cost_plan_entries", "project_cost_plan_versions", "financial_attachments",
+      "financial_attachments",
       "blob_cleanup_jobs",
     ])
       expect(sql).toMatch(new RegExp(`\\b${table}\\b`));

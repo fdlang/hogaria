@@ -76,6 +76,19 @@ describe("projectFinanceController", () => {
     expect(cancelCostPlanVersion).toHaveBeenCalledWith(1, "v1", 5, "Revisión sustituida");
   });
 
+  it("forwards private financial attachment commands with project and revision", async () => {
+    const listFinancialAttachments = vi.fn(async () => []);
+    const addFinancialAttachment = vi.fn(async () => ({ id: "a1" }));
+    const removeFinancialAttachment = vi.fn(async () => ({ id: "a1", revision: 2 }));
+    const controller = projectFinanceController({ listFinancialAttachments, addFinancialAttachment, removeFinancialAttachment } as never);
+    expect(await controller.listFinancialAttachments(request({}, {}, { projectId: "7" }))).toMatchObject({ status: 200 });
+    expect(listFinancialAttachments).toHaveBeenCalledWith(1, 7);
+    await controller.addFinancialAttachment(request({ projectId: 7, fileId: 3, kind: "offer", targetType: "cost_plan_entry", targetId: "target" }));
+    expect(addFinancialAttachment).toHaveBeenCalledWith(1, expect.objectContaining({ fileId: 3 }));
+    await controller.removeFinancialAttachment(request({ expectedRevision: 1, reason: "Vínculo incorrecto" }, { id: "a1" }));
+    expect(removeFinancialAttachment).toHaveBeenCalledWith(1, "a1", { expectedRevision: 1, reason: "Vínculo incorrecto" });
+  });
+
   it("keeps contract diagnosis read-only and requires an explicit regularization command", async () => {
     const contractCoverage = vi.fn(async () => ({ status: "incomplete" }));
     const regularizeContract = vi.fn(async () => ({ status: "complete" }));

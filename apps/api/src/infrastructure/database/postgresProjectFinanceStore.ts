@@ -5,6 +5,7 @@ import type {
   CostPlanEntry,
   CostPlanVersion,
   FinancialObligation,
+  FinancialAttachment,
   FinancialParty,
   ProjectFinancialSummaryInput,
 } from "@reformapro/domain";
@@ -16,6 +17,7 @@ import type {
   NewCostPlanVersion,
   NewFinancialObligation,
   NewFinancialParty,
+  NewFinancialAttachment,
   CashMovementListItem,
   CashMovementPageQuery,
   CashAllocationListItem,
@@ -27,6 +29,7 @@ import type {
   ProjectFinanceStore,
   CostPlanEntryListItem,
   CostPlanEntryPageQuery,
+  FinancialAttachmentListItem,
 } from "../../application/use-cases/project-finance.ports.js";
 
 type Queryable = Pick<Pool, "query"> | Pick<PoolClient, "query">;
@@ -91,6 +94,16 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
       approvedAt: nullableIso(row.approved_at), supersededAt: nullableIso(row.superseded_at), cancelledAt: nullableIso(row.cancelled_at),
       cancellationReason: row.cancellation_reason == null ? null : String(row.cancellation_reason), revision: Number(row.revision),
       createdBy: Number(row.created_by), createdAt: iso(row.created_at), updatedAt: iso(row.updated_at),
+    };
+  }
+  private mapFinancialAttachment(row: Row): FinancialAttachment {
+    const costEntryId = row.cost_plan_entry_id == null ? null : String(row.cost_plan_entry_id);
+    return {
+      id: String(row.id), projectId: Number(row.project_id), fileId: Number(row.file_id),
+      kind: row.kind as FinancialAttachment["kind"], targetType: costEntryId ? "cost_plan_entry" : "obligation",
+      targetId: costEntryId ?? String(row.obligation_id), revision: Number(row.revision),
+      removedAt: nullableIso(row.removed_at), removalReason: row.removal_reason == null ? null : String(row.removal_reason),
+      removedBy: row.removed_by == null ? null : Number(row.removed_by), createdBy: Number(row.created_by), createdAt: iso(row.created_at),
     };
   }
   private mapAllocation(row: Row): CashAllocation {
@@ -222,6 +235,27 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
     const row = await this.writeOne("DELETE FROM project_cost_plan_entries WHERE id=$1 AND revision=$2 AND status='draft' RETURNING id", [id, revision], "La previsión no puede eliminarse en su estado actual");
     if (!row) throw new ConflictError("La previsión ha cambiado; actualiza los datos");
     if (current?.plan_version_id) await this.db.query("UPDATE project_cost_plan_versions SET revision=revision+1 WHERE id=$1 AND status='draft'", [current.plan_version_id]);
+  }
+  async listFinancialAttachments(projectId: number) {
+    const result = await this.db.query(`SELECT attachment.*,file.payload->>'nombre' file_name,file.payload->>'tipo' mime_type,
+      (file.payload->>'tamaño')::int file_size FROM financial_attachments attachment
+      JOIN project_files file ON file.id=attachment.file_id
+      WHERE attachment.project_id=$1 AND attachment.removed_at IS NULL ORDER BY attachment.created_at DESC,attachment.id DESC`, [projectId]) as QueryResult<Row>;
+    return result.rows.map(row => ({ ...this.mapFinancialAttachment(row), fileName: String(row.file_name), mimeType: String(row.mime_type), size: Number(row.file_size) } satisfies FinancialAttachmentListItem));
+  }
+  async addFinancialAttachment(value: NewFinancialAttachment) {
+    const costPlanEntryId = value.targetType === "cost_plan_entry" ? value.targetId : null;
+    const obligationId = value.targetType === "obligation" ? value.targetId : null;
+    const row = await this.writeOne(`INSERT INTO financial_attachments(id,project_id,file_id,kind,cost_plan_entry_id,obligation_id,created_by)
+      VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *`, [value.id, value.projectId, value.fileId, value.kind, costPlanEntryId, obligationId, value.createdBy], "El archivo ya está vinculado o no corresponde al registro financiero");
+    if (!row) throw new ConflictError("No se pudo vincular el archivo financiero");
+    return this.mapFinancialAttachment(row);
+  }
+  async removeFinancialAttachment(id: string, revision: number, removedBy: number, removedAt: string, reason: string) {
+    const row = await this.writeOne(`UPDATE financial_attachments SET removed_at=$4,removal_reason=$5,removed_by=$3,revision=revision+1
+      WHERE id=$1 AND revision=$2 AND removed_at IS NULL RETURNING *`, [id, revision, removedBy, removedAt, reason], "El vínculo documental ha cambiado");
+    if (!row) throw new ConflictError("El vínculo documental ha cambiado; actualiza los datos");
+    return this.mapFinancialAttachment(row);
   }
   async obligation(id: string) { const row = await this.one("SELECT * FROM financial_obligations WHERE id=$1", [id]); return row ? this.mapObligation(row) : null; }
   async obligationBySource(partyId: string, sourceType: FinancialObligation["sourceType"], sourceId: string) { const row = await this.one("SELECT * FROM financial_obligations WHERE party_id=$1 AND source_type=$2 AND source_id=$3", [partyId, sourceType, sourceId]); return row ? this.mapObligation(row) : null; }
@@ -396,6 +430,7 @@ export class MemoryProjectFinanceStore implements ProjectFinanceStore {
   private parties = new Map<string, FinancialParty>();
   private costPlanVersions = new Map<string, CostPlanVersion>();
   private costPlanEntries = new Map<string, CostPlanEntry>();
+  private financialAttachments = new Map<string, FinancialAttachment>();
   private obligations = new Map<string, FinancialObligation>();
   private movements = new Map<string, CashMovement>();
   private allocations = new Map<string, CashAllocation>();
@@ -492,6 +527,22 @@ export class MemoryProjectFinanceStore implements ProjectFinanceStore {
       if (!version || version.status !== "draft") throw new ConflictError("La versión del presupuesto ha cambiado; actualiza los datos");
       this.costPlanVersions.set(version.id, { ...version, revision: version.revision + 1, updatedAt: this.now() });
     }
+  }
+  async listFinancialAttachments(projectId: number) {
+    return [...this.financialAttachments.values()].filter(item => item.projectId === projectId && !item.removedAt)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+      .map(item => ({ ...item, fileName: `Archivo ${item.fileId}`, mimeType: "application/octet-stream", size: 0 }));
+  }
+  async addFinancialAttachment(value: NewFinancialAttachment) {
+    if ([...this.financialAttachments.values()].some(item => item.fileId === value.fileId && !item.removedAt)) throw new ConflictError("El archivo ya está vinculado");
+    const saved: FinancialAttachment = { ...value, revision: 1, removedAt: null, removalReason: null, removedBy: null, createdAt: this.now() };
+    this.financialAttachments.set(saved.id, saved); return saved;
+  }
+  async removeFinancialAttachment(id: string, revision: number, removedBy: number, removedAt: string, reason: string) {
+    const current = this.financialAttachments.get(id);
+    if (!current || current.revision !== revision || current.removedAt) throw new ConflictError("El vínculo documental ha cambiado; actualiza los datos");
+    const saved = { ...current, revision: revision + 1, removedBy, removedAt, removalReason: reason };
+    this.financialAttachments.set(id, saved); return saved;
   }
   async obligation(id: string) { return this.obligations.get(id) ?? null; }
   async obligationBySource(partyId: string, sourceType: FinancialObligation["sourceType"], sourceId: string) {

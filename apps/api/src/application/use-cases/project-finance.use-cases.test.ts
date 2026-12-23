@@ -13,13 +13,14 @@ const client = { ...admin, id: 2, email: Email.of("client@test.invalid"), rol: "
 const project = { id: 7, clienteId: 2, archivedAt: null } as unknown as Project;
 const party = { id: "00000000-0000-4000-8000-000000000001", kind: "client", userId: 2, name: "Cliente", revision: 1, archivedAt: null, createdAt: now, updatedAt: now } as const;
 
-function setup(actor: User = admin) {
+function setup(actor: User = admin, files?: { findById(id: number): Promise<unknown> }) {
   const users = { findById: vi.fn(async (id: number) => id === actor.id ? actor : id === client.id ? client : null) } as unknown as IUserRepository;
   const projects = { findById: vi.fn(async (id: number) => id === project.id ? project : null) } as unknown as IProjectRepository;
   const store = {
     party: vi.fn(async () => party), partyByUser: vi.fn(async () => null), listParties: vi.fn(), addParty: vi.fn(),
     draftCostPlanVersion: vi.fn(async () => null), costPlanVersion: vi.fn(), addCostPlanVersion: vi.fn(async value => ({ ...value, versionNumber: 1, status: "draft", approvedAt: null, supersededAt: null, cancelledAt: null, cancellationReason: null, revision: 1, createdAt: now, updatedAt: now })),
     activateCostPlanVersion: vi.fn(), cancelCostPlanVersion: vi.fn(), costPlanEntry: vi.fn(), costPlanEntryByIdempotencyKey: vi.fn(async () => null), listCostPlanEntries: vi.fn(), addCostPlanEntry: vi.fn(), transitionCostPlanEntry: vi.fn(), deleteDraftCostPlanEntry: vi.fn(),
+    listFinancialAttachments: vi.fn(async () => []), addFinancialAttachment: vi.fn(), removeFinancialAttachment: vi.fn(),
     obligation: vi.fn(), obligationBySource: vi.fn(async () => null), listObligations: vi.fn(), addObligation: vi.fn(), transitionObligation: vi.fn(), deleteDraftObligation: vi.fn(),
     movement: vi.fn(), movementByIdempotencyKey: vi.fn(async () => null), listMovements: vi.fn(), addMovement: vi.fn(), transitionMovement: vi.fn(), deleteDraftMovement: vi.fn(),
     allocation: vi.fn(), allocationByIdempotencyKey: vi.fn(async () => null), lockAllocationBalances: vi.fn(async () => undefined), reversalFor: vi.fn(async () => null), listAllocations: vi.fn(), addAllocation: vi.fn(),
@@ -28,7 +29,7 @@ function setup(actor: User = admin) {
     transaction: vi.fn(async (operation) => operation(store)),
   } as unknown as ProjectFinanceStore;
   let sequence = 10;
-  const service = new ProjectFinanceUseCases(users, projects, store, () => `00000000-0000-4000-8000-${String(sequence++).padStart(12, "0")}`, () => new Date(now));
+  const service = new ProjectFinanceUseCases(users, projects, store, () => `00000000-0000-4000-8000-${String(sequence++).padStart(12, "0")}`, () => new Date(now), undefined, undefined, undefined, files as never);
   return { service, store, projects };
 }
 
@@ -96,11 +97,39 @@ describe("ProjectFinanceUseCases", () => {
     await expect(service.listMovements(client.id, {})).rejects.toBeInstanceOf(ForbiddenError);
     await expect(service.listCostPlanEntries(client.id, { projectId: 7 })).rejects.toBeInstanceOf(ForbiddenError);
     await expect(service.createCostPlanEntry(client.id, {})).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(service.listFinancialAttachments(client.id, 7)).rejects.toBeInstanceOf(ForbiddenError);
     await expect(service.approveCostPlanVersion(client.id, "00000000-0000-4000-8000-000000000031", 1)).rejects.toBeInstanceOf(ForbiddenError);
     await expect(service.cancelCostPlanEntry(client.id, "00000000-0000-4000-8000-000000000032", 1, "No procede")).rejects.toBeInstanceOf(ForbiddenError);
     await expect(service.discardCostPlanEntry(client.id, "00000000-0000-4000-8000-000000000032", 1)).rejects.toBeInstanceOf(ForbiddenError);
     expect(store.addParty).not.toHaveBeenCalled();
     expect(store.listParties).not.toHaveBeenCalled();
+  });
+
+  it("links only reserved private files to compatible records in the same project", async () => {
+    const reservedFile = { id: 8, projectId: 7, uploadedBy: admin.id, nombre: "oferta.pdf", tipo: "application/pdf", tamaño: 100,
+      storageKey: "projects/7/oferta.pdf", sensitive: true, classification: "reservado", uploadedAt: new Date(now) };
+    const files = { findById: vi.fn(async () => reservedFile) };
+    const { service, store } = setup(admin, files);
+    const targetId = "00000000-0000-4000-8000-000000000090";
+    store.costPlanEntry = vi.fn(async () => ({ id: targetId, projectId: 7, kind: "commitment" } as never));
+    store.addFinancialAttachment = vi.fn(async value => ({ ...value, revision: 1, removedAt: null, removalReason: null, removedBy: null, createdAt: now }));
+    await expect(service.addFinancialAttachment(admin.id, { projectId: 7, fileId: 8, kind: "offer", targetType: "cost_plan_entry", targetId }))
+      .resolves.toMatchObject({ fileId: 8, kind: "offer", targetId });
+
+    files.findById.mockResolvedValueOnce({ ...reservedFile, sensitive: false, classification: "publico" });
+    await expect(service.addFinancialAttachment(admin.id, { projectId: 7, fileId: 8, kind: "offer", targetType: "cost_plan_entry", targetId }))
+      .rejects.toBeInstanceOf(ValidationError);
+    await expect(service.addFinancialAttachment(admin.id, { projectId: 7, fileId: 8, kind: "supplier_invoice", targetType: "cost_plan_entry", targetId }))
+      .rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it("removes a financial link only with revision and an auditable reason", async () => {
+    const { service, store } = setup();
+    store.removeFinancialAttachment = vi.fn(async (id, revision, removedBy, removedAt, reason) => ({ id, revision: revision + 1, removedBy, removedAt, removalReason: reason } as never));
+    await expect(service.removeFinancialAttachment(admin.id, "00000000-0000-4000-8000-000000000091", { expectedRevision: 1, reason: "Archivo vinculado por error" }))
+      .resolves.toMatchObject({ revision: 2, removalReason: "Archivo vinculado por error" });
+    await expect(service.removeFinancialAttachment(admin.id, "00000000-0000-4000-8000-000000000091", { expectedRevision: 1, reason: "mal" }))
+      .rejects.toBeInstanceOf(ValidationError);
   });
 
   it("links client and professional parties only to users with the matching role", async () => {
