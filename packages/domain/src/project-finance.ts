@@ -14,6 +14,8 @@ export type CashMethod = "transfer" | "cash" | "card" | "direct_debit" | "other"
 export type CostPlanEntryKind = "budget" | "commitment";
 export type CostPlanEntryStatus = "draft" | "approved" | "cancelled";
 export type CostPlanVersionStatus = "draft" | "approved" | "superseded" | "cancelled";
+export const COST_PLAN_MEASUREMENT_UNITS = ["m²", "ml", "ud", "h", "global"] as const;
+export type CostPlanMeasurementUnit = typeof COST_PLAN_MEASUREMENT_UNITS[number];
 
 export function isFinancialObligationClassificationValid(
   direction: FinancialDirection,
@@ -107,7 +109,13 @@ export interface CostPlanEntry {
   kind: CostPlanEntryKind;
   category: string;
   description: string;
+  quantityMilli: number;
+  measurementUnit: CostPlanMeasurementUnit;
+  unitPriceCents: number;
   amountCents: number;
+  vatRateBasisPoints: number | null;
+  plannedStartOn: string | null;
+  plannedEndOn: string | null;
   currency: "EUR";
   status: CostPlanEntryStatus;
   approvedAt: string | null;
@@ -136,6 +144,28 @@ export interface CostPlanVersion {
 
 export function isCostPlanClassificationValid(kind: CostPlanEntryKind, partyId: string | null): boolean {
   return kind === "budget" ? partyId === null : partyId !== null;
+}
+
+export function calculateCostPlanLine(quantityMilli: number, unitPriceCents: number, vatRateBasisPoints: number) {
+  if (!Number.isSafeInteger(quantityMilli) || quantityMilli < 1 || quantityMilli > 10_000_000) throw new RangeError("Cantidad de coste inválida");
+  if (!Number.isSafeInteger(unitPriceCents) || unitPriceCents < 1 || unitPriceCents > 900_000_000) throw new RangeError("Precio unitario de coste inválido");
+  if (!Number.isSafeInteger(vatRateBasisPoints) || vatRateBasisPoints < 0 || vatRateBasisPoints > 10_000) throw new RangeError("IVA de coste inválido");
+  const amount = (BigInt(quantityMilli) * BigInt(unitPriceCents) + 500n) / 1000n;
+  const tax = (amount * BigInt(vatRateBasisPoints) + 5000n) / 10_000n;
+  const gross = amount + tax;
+  if (gross > BigInt(Number.MAX_SAFE_INTEGER)) throw new RangeError("Importe de coste fuera del rango seguro");
+  return { amountCents: Number(amount), taxCents: Number(tax), grossCents: Number(gross) };
+}
+
+export function isCostPlanDateRangeValid(startOn: string | null, endOn: string | null): boolean {
+  const valid = (value: string | null) => {
+    if (value === null) return true;
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    if (!match) return false;
+    const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+    return date.toISOString().slice(0, 10) === value;
+  };
+  return valid(startOn) && valid(endOn) && (!startOn || !endOn || startOn <= endOn);
 }
 
 export const canDiscardCostPlanEntry = (status: CostPlanEntryStatus): boolean => status === "draft";

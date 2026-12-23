@@ -35,6 +35,7 @@ type Row = Record<string, unknown>;
 const iso = (value: unknown): string => value instanceof Date ? value.toISOString() : new Date(String(value)).toISOString();
 const nullableIso = (value: unknown): string | null => value == null ? null : iso(value);
 const dateOnly = (value: unknown): string => value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10);
+const nullableDateOnly = (value: unknown): string | null => value == null ? null : dateOnly(value);
 function safeCents(value: unknown): number {
   const parsed = Number(value);
   if (!Number.isSafeInteger(parsed)) throw new RangeError("Importe financiero fuera del rango seguro");
@@ -74,7 +75,11 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
       planVersionStatus: row.plan_version_status == null ? null : row.plan_version_status as CostPlanEntry["planVersionStatus"],
       planVersionRevision: row.plan_version_revision == null ? null : Number(row.plan_version_revision),
       kind: row.kind as CostPlanEntry["kind"], category: String(row.category), description: String(row.description),
-      amountCents: safeCents(row.amount_cents), currency: "EUR", status: row.status as CostPlanEntry["status"],
+      quantityMilli: safeCents(row.quantity_milli), measurementUnit: row.measurement_unit as CostPlanEntry["measurementUnit"],
+      unitPriceCents: safeCents(row.unit_price_cents), amountCents: safeCents(row.amount_cents),
+      vatRateBasisPoints: row.vat_rate_basis_points == null ? null : Number(row.vat_rate_basis_points),
+      plannedStartOn: nullableDateOnly(row.planned_start_on), plannedEndOn: nullableDateOnly(row.planned_end_on),
+      currency: "EUR", status: row.status as CostPlanEntry["status"],
       approvedAt: nullableIso(row.approved_at), cancelledAt: nullableIso(row.cancelled_at),
       cancellationReason: row.cancellation_reason == null ? null : String(row.cancellation_reason), revision: Number(row.revision),
       createdBy: Number(row.created_by), createdAt: iso(row.created_at), updatedAt: iso(row.updated_at),
@@ -167,8 +172,8 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
       const version = await this.one("SELECT status FROM project_cost_plan_versions WHERE id=$1 FOR UPDATE", [value.planVersionId]);
       if (!version || version.status !== "draft") throw new ConflictError("La versión del presupuesto ha cambiado; actualiza los datos");
     }
-    const row = await this.writeOne(`INSERT INTO project_cost_plan_entries(id,idempotency_key,project_id,party_id,plan_version_id,kind,category,description,amount_cents,currency,status,created_by)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT(created_by,idempotency_key) DO NOTHING RETURNING id`, [value.id, value.idempotencyKey, value.projectId, value.partyId, value.planVersionId, value.kind, value.category, value.description, value.amountCents, value.currency, value.status, value.createdBy], "La previsión de coste no es válida");
+    const row = await this.writeOne(`INSERT INTO project_cost_plan_entries(id,idempotency_key,project_id,party_id,plan_version_id,kind,category,description,quantity_milli,measurement_unit,unit_price_cents,amount_cents,vat_rate_basis_points,planned_start_on,planned_end_on,currency,status,created_by)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) ON CONFLICT(created_by,idempotency_key) DO NOTHING RETURNING id`, [value.id, value.idempotencyKey, value.projectId, value.partyId, value.planVersionId, value.kind, value.category, value.description, value.quantityMilli, value.measurementUnit, value.unitPriceCents, value.amountCents, value.vatRateBasisPoints, value.plannedStartOn, value.plannedEndOn, value.currency, value.status, value.createdBy], "La previsión de coste no es válida");
     if (row) {
       if (value.planVersionId) await this.db.query("UPDATE project_cost_plan_versions SET revision=revision+1 WHERE id=$1 AND status='draft'", [value.planVersionId]);
       return (await this.costPlanEntry(String(row.id)))!;

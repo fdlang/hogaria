@@ -355,6 +355,34 @@ describe("ProjectFinanceUseCases", () => {
     await expect(service.createCostPlanEntry(admin.id, { projectId: 7, kind: "budget", partyId: supplier.id, category: "Error", description: "No válido", amountCents: 1_000, idempotencyKey: "cost-plan-test-3" })).rejects.toBeInstanceOf(ValidationError);
   });
 
+  it("calculates detailed cost lines and validates their fiscal rate and schedule", async () => {
+    const { service, store } = setup();
+    store.addCostPlanEntry = vi.fn(async value => ({
+      ...value, planVersionNumber: 1, planVersionStatus: "draft", planVersionRevision: 1,
+      revision: 1, approvedAt: null, cancelledAt: null, cancellationReason: null, createdAt: now, updatedAt: now,
+    }));
+
+    await expect(service.createCostPlanEntry(admin.id, {
+      projectId: 7, kind: "budget", category: "Albañilería", description: "Tabique",
+      quantityMilli: 1500, measurementUnit: "m²", unitPriceCents: 1001, vatRate: 21,
+      plannedStartOn: "2027-01-10", plannedEndOn: "2027-01-12", idempotencyKey: "cost-plan-detailed-1",
+    })).resolves.toMatchObject({
+      quantityMilli: 1500, measurementUnit: "m²", unitPriceCents: 1001, amountCents: 1502,
+      vatRateBasisPoints: 2100, plannedStartOn: "2027-01-10", plannedEndOn: "2027-01-12",
+    });
+
+    await expect(service.createCostPlanEntry(admin.id, {
+      projectId: 7, kind: "budget", category: "Albañilería", description: "Tabique",
+      quantityMilli: 1500, measurementUnit: "m²", unitPriceCents: 1001, vatRate: 17,
+      idempotencyKey: "cost-plan-detailed-2",
+    })).rejects.toBeInstanceOf(ValidationError);
+    await expect(service.createCostPlanEntry(admin.id, {
+      projectId: 7, kind: "budget", category: "Albañilería", description: "Tabique",
+      quantityMilli: 1500, measurementUnit: "m²", unitPriceCents: 1001, vatRate: 21,
+      plannedStartOn: "2027-01-12", plannedEndOn: "2027-01-10", idempotencyKey: "cost-plan-detailed-3",
+    })).rejects.toBeInstanceOf(ValidationError);
+  });
+
   it("returns the original cost entry for an identical retry and rejects key reuse with different data", async () => {
     const { service, store } = setup();
     const existing = {

@@ -222,9 +222,9 @@ function CostPlanPanel({ api, project, refreshVersion, onCreate }: { api: Financ
   const draftVersion = draftBudget.data?.items[0] ?? null; const approvedVersion = approvedBudget.data?.items[0] ?? null;
   useEffect(() => { setPage(1); setSearch(""); setKind(""); setStatus(""); }, [project.id]);
   const columns: ColumnDef<CostPlanEntryDTO>[] = [
-    { key: "description", header: "Previsión", render: row => <><strong>{row.description}</strong><small className="finance-cell-note">{row.category}</small></> },
+    { key: "description", header: "Previsión", render: row => <><strong>{row.description}</strong><small className="finance-cell-note">{row.category}{row.plannedStartOn || row.plannedEndOn ? ` · ${row.plannedStartOn ?? "sin inicio"} — ${row.plannedEndOn ?? "sin fin"}` : ""}</small></> },
     { key: "kind", header: "Tipo", render: row => row.kind === "budget" ? <>Presupuesto<small className="finance-cell-note">Versión {row.planVersionNumber}</small></> : <>Compromiso<small className="finance-cell-note">{row.partyName}</small></> },
-    { key: "amount", header: "Importe sin IVA", align: "right", render: row => cents(row.amountCents) },
+    { key: "amount", header: "Base sin IVA", align: "right", render: row => <>{cents(row.amountCents)}<small className="finance-cell-note">{(row.quantityMilli / 1000).toLocaleString("es-ES", { maximumFractionDigits: 3 })} {row.measurementUnit} × {cents(row.unitPriceCents)} · IVA {row.vatRateBasisPoints === null ? "sin informar" : `${row.vatRateBasisPoints / 100} %`}</small></> },
     { key: "status", header: "Estado", render: row => <Badge color={costPlanStatus[row.status].color}>{costPlanStatus[row.status].label}</Badge> },
   ];
   const approveVersion = async () => {

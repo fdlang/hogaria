@@ -13,6 +13,8 @@ import {
   isCostPlanClassificationValid,
   canDiscardCostPlanEntry,
   canTransitionCostPlanEntry,
+  calculateCostPlanLine,
+  isCostPlanDateRangeValid,
 } from "./project-finance.js";
 
 describe("project financial governance", () => {
@@ -56,6 +58,19 @@ describe("project financial governance", () => {
     expect(canTransitionCostPlanEntry("draft", "approved")).toBe(true);
     expect(canTransitionCostPlanEntry("approved", "cancelled")).toBe(true);
     expect(canTransitionCostPlanEntry("cancelled", "approved")).toBe(false);
+  });
+
+  it("calculates cost-plan quantities and VAT with integer half-up rounding", () => {
+    expect(calculateCostPlanLine(1_500, 1_001, 2_100)).toEqual({ amountCents: 1_502, taxCents: 315, grossCents: 1_817 });
+    expect(() => calculateCostPlanLine(0, 1_000, 2_100)).toThrow("Cantidad de coste inválida");
+    expect(() => calculateCostPlanLine(1_000, 1_000, 10_001)).toThrow("IVA de coste inválido");
+  });
+
+  it("keeps optional cost-plan dates ordered and date-only", () => {
+    expect(isCostPlanDateRangeValid(null, null)).toBe(true);
+    expect(isCostPlanDateRangeValid("2027-01-10", "2027-01-31")).toBe(true);
+    expect(isCostPlanDateRangeValid("2027-02-01", "2027-01-31")).toBe(false);
+    expect(isCostPlanDateRangeValid("01/02/2027", null)).toBe(false);
   });
 
   it("requires explicit allocations and never distributes a payment proportionally", () => {

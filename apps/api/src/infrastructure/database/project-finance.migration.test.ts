@@ -180,6 +180,13 @@ describe("project finance migration", () => {
         500,0,500,'posted',now(),1
       );
     `);
+    const legacyCostPlan = await database.query<{
+      quantity_milli: number; measurement_unit: string; unit_price_cents: number; vat_rate_basis_points: number | null;
+    }>(`SELECT quantity_milli,measurement_unit,unit_price_cents,vat_rate_basis_points
+        FROM project_cost_plan_entries WHERE id='00000000-0000-4000-8000-000000000015'`);
+    expect(legacyCostPlan.rows[0]).toEqual({
+      quantity_milli: 1000, measurement_unit: "global", unit_price_cents: 8000, vat_rate_basis_points: null,
+    });
     await expect(database.query(`INSERT INTO project_cost_plan_entries(id,project_id,party_id,kind,category,description,amount_cents,created_by)
       VALUES('00000000-0000-4000-8000-000000000017',1,'00000000-0000-4000-8000-000000000001','commitment','Error','Cliente no válido',1000,1)`)).rejects.toThrow("contraparte de coste");
     await expect(database.query(`
@@ -267,7 +274,9 @@ describe("project finance migration", () => {
     const revisedCostPlan = {
       id: '00000000-0000-4000-8000-000000000029', idempotencyKey: 'cost-plan-integration-00029', projectId: 1, partyId: null,
       planVersionId: '00000000-0000-4000-8000-000000000028', kind: "budget", category: "General",
-      description: "Presupuesto revisado", amountCents: 9_000, currency: "EUR", status: "draft", createdBy: 1,
+      description: "Presupuesto revisado", quantityMilli: 3000, measurementUnit: "m²", unitPriceCents: 3_000,
+      amountCents: 9_000, vatRateBasisPoints: 2100, plannedStartOn: "2026-12-15", plannedEndOn: "2026-12-20",
+      currency: "EUR", status: "draft", createdBy: 1,
     } as const;
     await expect(store.addCostPlanEntry(revisedCostPlan)).resolves.toMatchObject({ planVersionNumber: 2, planVersionStatus: "draft" });
     await expect(store.addCostPlanEntry({ ...revisedCostPlan, id: '00000000-0000-4000-8000-000000000039' })).resolves.toMatchObject({ id: revisedCostPlan.id });

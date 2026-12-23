@@ -7,6 +7,7 @@ export type MovementStatus = "draft" | "confirmed" | "reversed";
 export type CostPlanKind = "budget" | "commitment";
 export type CostPlanStatus = "draft" | "approved" | "cancelled";
 export type CostPlanVersionStatus = "draft" | "approved" | "superseded" | "cancelled";
+export type CostPlanMeasurementUnit = "m²" | "ml" | "ud" | "h" | "global";
 
 export interface FinancialPartyDTO { id: string; kind: PartyKind; userId: number | null; name: string; archivedAt: string | null; revision: number; }
 export interface FinancialObligationDTO {
@@ -45,12 +46,15 @@ export interface CostPlanEntryDTO {
   id: string; idempotencyKey: string; projectId: number; partyId: string | null; partyName: string | null;
   planVersionId: string | null; planVersionNumber: number | null; planVersionStatus: CostPlanVersionStatus | null;
   planVersionRevision: number | null; kind: CostPlanKind; category: string; description: string;
-  amountCents: number; currency: "EUR"; status: CostPlanStatus; approvedAt: string | null;
+  quantityMilli: number; measurementUnit: CostPlanMeasurementUnit; unitPriceCents: number; amountCents: number;
+  vatRateBasisPoints: number | null; plannedStartOn: string | null; plannedEndOn: string | null;
+  currency: "EUR"; status: CostPlanStatus; approvedAt: string | null;
   cancelledAt: string | null; cancellationReason: string | null; revision: number; createdAt: string; updatedAt: string;
 }
 export interface NewCostPlanEntryInput {
   projectId: number; kind: CostPlanKind; partyId?: string; category: string; description: string;
-  amountCents: number; idempotencyKey: string;
+  quantityMilli: number; measurementUnit: CostPlanMeasurementUnit; unitPriceCents: number; vatRate: number;
+  plannedStartOn?: string; plannedEndOn?: string; idempotencyKey: string;
 }
 
 type Query = Record<string, string | number | boolean | null | undefined>;
@@ -93,7 +97,9 @@ function costPlanEntry(value: unknown): value is CostPlanEntryDTO {
     nullableString(value.partyId) && nullableString(value.partyName) && nullableString(value.planVersionId) && nullableInteger(value.planVersionNumber) &&
     (value.planVersionStatus === null || COST_PLAN_VERSION_STATUSES.includes(value.planVersionStatus as CostPlanVersionStatus)) &&
     nullableInteger(value.planVersionRevision) && COST_PLAN_KINDS.includes(value.kind as CostPlanKind) && typeof value.category === "string" &&
-    typeof value.description === "string" && integer(value.amountCents) && value.currency === "EUR" &&
+    typeof value.description === "string" && integer(value.quantityMilli) && ["m²", "ml", "ud", "h", "global"].includes(String(value.measurementUnit)) &&
+    integer(value.unitPriceCents) && integer(value.amountCents) && nullableInteger(value.vatRateBasisPoints) &&
+    nullableString(value.plannedStartOn) && nullableString(value.plannedEndOn) && value.currency === "EUR" &&
     COST_PLAN_STATUSES.includes(value.status as CostPlanStatus) && nullableString(value.approvedAt) && nullableString(value.cancelledAt) &&
     nullableString(value.cancellationReason) && integer(value.revision) && typeof value.createdAt === "string" && typeof value.updatedAt === "string";
 }

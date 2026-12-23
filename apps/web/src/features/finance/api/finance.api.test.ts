@@ -89,7 +89,7 @@ describe("FinanceApi", () => {
   });
 
   it("validates cost plan pages and forwards cancellation signals", async () => {
-    const row = { id: "c1", idempotencyKey: "cost-1", projectId: 7, partyId: null, partyName: null, planVersionId: "v1", planVersionNumber: 1, planVersionStatus: "draft", planVersionRevision: 2, kind: "budget", category: "Carpintería", description: "Armarios", amountCents: 25_000, currency: "EUR", status: "draft", approvedAt: null, cancelledAt: null, cancellationReason: null, revision: 1, createdAt: "2026-12-12T10:00:00.000Z", updatedAt: "2026-12-12T10:00:00.000Z" };
+    const row = { id: "c1", idempotencyKey: "cost-1", projectId: 7, partyId: null, partyName: null, planVersionId: "v1", planVersionNumber: 1, planVersionStatus: "draft", planVersionRevision: 2, kind: "budget", category: "Carpintería", description: "Armarios", quantityMilli: 2500, measurementUnit: "ml", unitPriceCents: 10_000, amountCents: 25_000, vatRateBasisPoints: 2100, plannedStartOn: "2027-01-10", plannedEndOn: "2027-01-12", currency: "EUR", status: "draft", approvedAt: null, cancelledAt: null, cancellationReason: null, revision: 1, createdAt: "2026-12-12T10:00:00.000Z", updatedAt: "2026-12-12T10:00:00.000Z" };
     const get = vi.fn(async () => ({ items: [row], total: 1, page: 1, limit: 20, pages: 1 }));
     const signal = new AbortController().signal;
     const result = await new FinanceApi({ get } as never).costPlanEntries({ projectId: 7, kind: "budget" }, signal);
@@ -99,10 +99,10 @@ describe("FinanceApi", () => {
   });
 
   it("creates and transitions cost planning records with explicit revisions", async () => {
-    const base = { id: "c1", idempotencyKey: "cost-1", projectId: 7, partyId: null, planVersionId: "v1", planVersionNumber: 1, planVersionStatus: "draft", planVersionRevision: 2, kind: "budget", category: "Carpintería", description: "Armarios", amountCents: 25_000, currency: "EUR", status: "draft", approvedAt: null, cancelledAt: null, cancellationReason: null, revision: 1, createdAt: "2026-12-12T10:00:00.000Z", updatedAt: "2026-12-12T10:00:00.000Z" };
+    const base = { id: "c1", idempotencyKey: "cost-1", projectId: 7, partyId: null, planVersionId: "v1", planVersionNumber: 1, planVersionStatus: "draft", planVersionRevision: 2, kind: "budget", category: "Carpintería", description: "Armarios", quantityMilli: 2500, measurementUnit: "ml", unitPriceCents: 10_000, amountCents: 25_000, vatRateBasisPoints: 2100, plannedStartOn: null, plannedEndOn: null, currency: "EUR", status: "draft", approvedAt: null, cancelledAt: null, cancellationReason: null, revision: 1, createdAt: "2026-12-12T10:00:00.000Z", updatedAt: "2026-12-12T10:00:00.000Z" };
     const post = vi.fn(async (path: string) => path === "/finance/cost-plan-entries" ? base : { id: path.includes("versions") ? "v1" : "c1", status: path.endsWith("approve") ? "approved" : "cancelled", revision: 3 });
     const remove = vi.fn(async () => undefined); const api = new FinanceApi({ post, delete: remove } as never);
-    const input = { projectId: 7, kind: "budget" as const, category: "Carpintería", description: "Armarios", amountCents: 25_000, idempotencyKey: "cost-1" };
+    const input = { projectId: 7, kind: "budget" as const, category: "Carpintería", description: "Armarios", quantityMilli: 2500, measurementUnit: "ml" as const, unitPriceCents: 10_000, vatRate: 21, plannedStartOn: null, plannedEndOn: null, idempotencyKey: "cost-1" };
     await expect(api.createCostPlanEntry(input)).resolves.toMatchObject({ id: "c1", partyName: null });
     await api.approveCostPlanVersion("v1", 2); expect(post).toHaveBeenCalledWith("/finance/cost-plan-versions/v1/approve", { expectedRevision: 2 });
     await api.cancelCostPlanEntry("c1", 2, "Oferta retirada"); expect(post).toHaveBeenCalledWith("/finance/cost-plan-entries/c1/cancel", { expectedRevision: 2, reason: "Oferta retirada" });

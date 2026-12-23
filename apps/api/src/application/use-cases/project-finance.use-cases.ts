@@ -11,9 +11,14 @@ import {
   isFinancialObligationClassificationValid,
   isCashDirectionValidForParty,
   isCostPlanClassificationValid,
+  calculateCostPlanLine,
+  COST_PLAN_MEASUREMENT_UNITS,
+  isCostPlanDateRangeValid,
+  fiscalPolicyAt,
   type CashDirection,
   type CashMethod,
   type CostPlanEntryKind,
+  type CostPlanMeasurementUnit,
   type FinancialDirection,
   type FinancialPartyKind,
   type FinancialSourceType,
@@ -102,6 +107,7 @@ const CASH_METHODS: readonly CashMethod[] = ["transfer", "cash", "card", "direct
 const DOCUMENT_STATUSES = ["draft", "posted", "voided"] as const;
 const MOVEMENT_STATUSES = ["draft", "confirmed", "reversed"] as const;
 const COST_PLAN_KINDS: readonly CostPlanEntryKind[] = ["budget", "commitment"];
+const COST_PLAN_UNITS: readonly CostPlanMeasurementUnit[] = COST_PLAN_MEASUREMENT_UNITS;
 const COST_PLAN_STATUSES = ["draft", "approved", "cancelled"] as const;
 const COST_PLAN_VERSION_STATUSES = ["draft", "approved", "superseded", "cancelled"] as const;
 const PARTY_PAGE_STATUSES = ["active", "archived", "all"] as const;
@@ -130,6 +136,11 @@ function text(value: unknown, field: string, max: number, min = 1): string {
   const normalized = value.trim();
   if (normalized.length < min || normalized.length > max) throw new ValidationError("Texto inválido", field);
   return normalized;
+}
+function optionalDateOnly(value: unknown, field: string): string | null {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string") throw new ValidationError("Fecha prevista inválida", field);
+  return value.trim();
 }
 function optionalText(value: unknown, field: string, max: number): string | null {
   if (value == null || value === "") return null;
@@ -388,12 +399,40 @@ export class ProjectFinanceUseCases {
     if (!isCostPlanClassificationValid(kind, partyId)) throw new ValidationError("El presupuesto no lleva contraparte y el compromiso sí la requiere", "partyId");
     const category = text(value.category, "category", 120);
     const description = text(value.description, "description", 500);
-    const amountCents = cents(value.amountCents, "amountCents", false);
+    const usesDetailedComposition = value.quantityMilli !== undefined || value.measurementUnit !== undefined || value.unitPriceCents !== undefined || value.vatRate !== undefined;
+    let quantityMilli: number;
+    let measurementUnit: CostPlanMeasurementUnit;
+    let unitPriceCents: number;
+    let vatRateBasisPoints: number | null;
+    let amountCents: number;
+    if (usesDetailedComposition) {
+      quantityMilli = positiveId(value.quantityMilli, "quantityMilli");
+      measurementUnit = enumValue(value.measurementUnit, COST_PLAN_UNITS, "measurementUnit");
+      unitPriceCents = cents(value.unitPriceCents, "unitPriceCents", false);
+      const vatRate = value.vatRate;
+      const fiscalPolicy = fiscalPolicyAt(this.clock());
+      if (typeof vatRate !== "number" || !fiscalPolicy.selectableVatRates.includes(vatRate)) throw new ValidationError("Selecciona un IVA vigente", "vatRate");
+      vatRateBasisPoints = vatRate * 100;
+      try { amountCents = calculateCostPlanLine(quantityMilli, unitPriceCents, vatRateBasisPoints).amountCents; }
+      catch { throw new ValidationError("Cantidad o precio unitario inválidos", "quantityMilli"); }
+      if (value.amountCents !== undefined && value.amountCents !== amountCents) throw new ValidationError("El importe no coincide con cantidad y precio unitario", "amountCents");
+    } else {
+      amountCents = cents(value.amountCents, "amountCents", false);
+      quantityMilli = 1000;
+      measurementUnit = "global";
+      unitPriceCents = amountCents;
+      vatRateBasisPoints = null;
+    }
+    const plannedStartOn = optionalDateOnly(value.plannedStartOn, "plannedStartOn");
+    const plannedEndOn = optionalDateOnly(value.plannedEndOn, "plannedEndOn");
+    if (!isCostPlanDateRangeValid(plannedStartOn, plannedEndOn)) throw new ValidationError("Las fechas previstas no son coherentes", "plannedEndOn");
     const idempotencyKey = text(value.idempotencyKey, "idempotencyKey", 200, 8);
     const prior = await this.store.costPlanEntryByIdempotencyKey(idempotencyKey, actor.id);
     if (prior) {
       if (prior.projectId === projectId && prior.partyId === partyId && prior.kind === kind && prior.category === category &&
-        prior.description === description && prior.amountCents === amountCents && prior.createdBy === actor.id) return prior;
+        prior.description === description && (prior.quantityMilli ?? 1000) === quantityMilli && (prior.measurementUnit ?? "global") === measurementUnit &&
+        (prior.unitPriceCents ?? prior.amountCents) === unitPriceCents && prior.amountCents === amountCents && (prior.vatRateBasisPoints ?? null) === vatRateBasisPoints &&
+        (prior.plannedStartOn ?? null) === plannedStartOn && (prior.plannedEndOn ?? null) === plannedEndOn && prior.createdBy === actor.id) return prior;
       throw new ConflictError("La clave de reintento ya pertenece a otra previsión de coste");
     }
     await this.activeProject(projectId);
@@ -405,7 +444,9 @@ export class ProjectFinanceUseCases {
       const existing = await repository.costPlanEntryByIdempotencyKey(idempotencyKey, actor.id);
       if (existing) {
         if (existing.projectId === projectId && existing.partyId === partyId && existing.kind === kind &&
-          existing.category === category && existing.description === description && existing.amountCents === amountCents &&
+          existing.category === category && existing.description === description && (existing.quantityMilli ?? 1000) === quantityMilli &&
+          (existing.measurementUnit ?? "global") === measurementUnit && (existing.unitPriceCents ?? existing.amountCents) === unitPriceCents && existing.amountCents === amountCents &&
+          (existing.vatRateBasisPoints ?? null) === vatRateBasisPoints && (existing.plannedStartOn ?? null) === plannedStartOn && (existing.plannedEndOn ?? null) === plannedEndOn &&
           existing.createdBy === actor.id) return existing;
         throw new ConflictError("La clave de reintento ya pertenece a otra previsión de coste");
       }
@@ -416,10 +457,13 @@ export class ProjectFinanceUseCases {
       }
       const saved = await repository.addCostPlanEntry({
         id: uuid(this.newId()), idempotencyKey, projectId, partyId, planVersionId, kind, category, description,
-        amountCents, currency: "EUR", status: "draft", createdBy: actor.id,
+        quantityMilli, measurementUnit, unitPriceCents, amountCents, vatRateBasisPoints, plannedStartOn, plannedEndOn,
+        currency: "EUR", status: "draft", createdBy: actor.id,
       });
       if (saved.idempotencyKey !== idempotencyKey || saved.projectId !== projectId || saved.partyId !== partyId || saved.kind !== kind ||
-        saved.category !== category || saved.description !== description || saved.amountCents !== amountCents || saved.createdBy !== actor.id) {
+        saved.category !== category || saved.description !== description || saved.quantityMilli !== quantityMilli ||
+        saved.measurementUnit !== measurementUnit || saved.unitPriceCents !== unitPriceCents || saved.amountCents !== amountCents ||
+        saved.vatRateBasisPoints !== vatRateBasisPoints || saved.plannedStartOn !== plannedStartOn || saved.plannedEndOn !== plannedEndOn || saved.createdBy !== actor.id) {
         throw new ConflictError("La clave de reintento ya pertenece a otra previsión de coste");
       }
       return saved;

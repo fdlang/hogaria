@@ -1,15 +1,15 @@
-- Estado: trazabilidad, listado de obras y paginación v2 terminados; cambios pendientes de commit y sin migración.
-- Validación: typecheck/build y bundle serverless correctos; 364 pruebas API, 119 web y 58 dominio superadas el 23/12/2026.
-- Hecho: cada petición devuelve `X-Request-Id`; arranque y errores inesperados conservan correlación sin filtrar detalles.
-- Hecho: el listado de obras resuelve la audiencia una vez por petición y elimina la consulta repetida por proyecto.
-- Hecho: catálogo, presupuestos, auditoría y fichajes usan en red paginación v2 base 1 con límites acotados.
-- Compatibilidad: la API mantiene temporalmente las llamadas base 0; retirar solo tras confirmar que no quedan consumidores antiguos.
-- Hecho: Blob aborta a los 15 s configurables y notificaciones usan `waitUntil` sin retrasar mutaciones.
-- Hecho: conciliación devuelve 422/409 accionables, bloquea saldos concurrentes y conserva top-ups e idempotencia.
-- Hecho: control económico exige elegir obra, conserva obra/pestaña en URL y separa ámbito global y por obra.
-- Hecho: formularios críticos protegen cambios; sesión avisa antes de caducar y descarta 401 tardíos.
-- Decisión: no es contabilidad oficial; criterios fiscales, IVA, facturación y margen deben validarse con el gestor.
-- Siguiente: plan de costes con cantidad, unidad, precio unitario, IVA y fechas; migración exclusivamente local e históricos intactos.
-- Documentos: vincular ofertas, pedidos, facturas y justificantes privados sin duplicar registros ni permisos.
-- Análisis: comparativa por obra/categoría, desviaciones, margen y alertas con campana/email idempotentes.
-- Gobierno: definir maker-checker antes de delegar aprobaciones financieras entre varios administradores.
+- Estado: desglose del plan de costes terminado; cambios pendientes de commit y migración de producción no ejecutada.
+- Validación: typecheck y build correctos; 365 pruebas API, 120 web y 60 dominio superadas el 23/12/2026.
+- Migración: `project-finance-cost-plan-details.sql` validada con PostgreSQL local efímero; nunca ejecutada contra una base remota.
+- Hecho: cada partida conserva cantidad con tres decimales, unidad, precio unitario, IVA vigente y periodo previsto opcional.
+- Hecho: base, cuota de IVA y total se calculan con enteros y redondeo determinista en dominio, API y base de datos.
+- Compatibilidad: históricos permanecen como `1 global × importe existente`, sin IVA inferido ni cambio de total.
+- Compatibilidad: el trigger de inserción admite temporalmente instancias API antiguas durante un despliegue gradual.
+- Gobierno: `HOG-FIN-005` actualizado; cálculo de margen e IVA siguen pendientes de validación por el gestor.
+- Hecho: peticiones correlacionadas con `X-Request-Id`, listados sin N+1 y paginación v2 base 1 con compatibilidad base 0.
+- Hecho: control económico exige elegir obra, conserva obra/pestaña en URL y separa previsión de caja y caja real.
+- Hecho: formularios críticos protegen cambios, la sesión avisa antes de caducar y Blob aplica timeout configurable.
+- Siguiente: vincular ofertas, pedidos, facturas y justificantes privados sin duplicar registros ni permisos.
+- Después: comparativa por obra/categoría, desviaciones, margen y alertas idempotentes por campana/email.
+- Pendiente: definir maker-checker antes de delegar aprobaciones financieras entre varios administradores.
+- Decisión: el módulo es control interno; no sustituye contabilidad oficial ni automatiza criterios fiscales no validados.
