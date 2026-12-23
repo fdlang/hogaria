@@ -38,15 +38,15 @@ describe("SalesApi", () => {
 
   it("uses the public catalogue endpoint for the estimate wizard", async () => {
     const http = createHttp();
-    vi.mocked(http.get).mockResolvedValue({ items: [], total: 0, page: 0, limit: 20, pages: 1 });
+    vi.mocked(http.get).mockResolvedValue({ items: [], total: 0, page: 1, limit: 20, pages: 1, pageBase: 1 });
     const api = new SalesApi(http);
     await api.catalogPage();
-    expect(http.get).toHaveBeenCalledWith("/catalog?page=0&limit=20&search=&category=");
+    expect(http.get).toHaveBeenCalledWith("/catalog?pagination=2&page=1&limit=20&search=&category=");
   });
 
   it("rejects malformed catalogue responses instead of trusting a TypeScript cast", async () => {
     const http = createHttp();
-    vi.mocked(http.get).mockResolvedValue({ items: [{ id: "invalid" }], total: 1, page: 0, limit: 20, pages: 1 });
+    vi.mocked(http.get).mockResolvedValue({ items: [{ id: "invalid" }], total: 1, page: 1, limit: 20, pages: 1, pageBase: 1 });
     const api = new SalesApi(http);
 
     await expect(api.catalogPage()).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
@@ -178,7 +178,7 @@ describe("SalesApi", () => {
     const result = await api.estimatesPage(2, "cocina", "enviado");
     expect(result.items).toHaveLength(20);
     expect(result.hasNext).toBe(true);
-    expect(http.get).toHaveBeenCalledWith("/estimates?page=2&limit=21&search=cocina&status=enviado");
+    expect(http.get).toHaveBeenCalledWith("/estimates?pagination=2&page=3&limit=21&search=cocina&status=enviado");
   });
 
   it("paginates opportunities and sends their expected revision when updating", async () => {

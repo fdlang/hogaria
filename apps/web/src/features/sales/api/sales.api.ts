@@ -101,24 +101,25 @@ export class SalesApi {
   }
   updateOpportunity(id: number, input: Partial<OpportunityDTO>, expectedUpdatedAt: string) { return this.http.patch<OpportunityDTO>(`/opportunities/${id}`, { ...input, expectedUpdatedAt }); }
   catalogPage(query: { page?: number; limit?: number; search?: string; category?: string; includeInactive?: boolean; includeArchived?: boolean } = {}) {
-    const params = new URLSearchParams({ page: String(query.page ?? 0), limit: String(query.limit ?? 20), search: query.search ?? "", category: query.category ?? "" });
+    const page = query.page ?? 0;
+    const params = new URLSearchParams({ pagination: "2", page: String(page + 1), limit: String(query.limit ?? 20), search: query.search ?? "", category: query.category ?? "" });
     if (query.includeInactive) params.set("includeInactive", "true");
     if (query.includeArchived) params.set("includeArchived", "true");
-    return this.http.get<unknown>(`/catalog?${params.toString()}`).then(parseCatalogPage);
+    return this.http.get<unknown>(`/catalog?${params.toString()}`).then(parseCatalogPage).then(result => ({ ...result, page: result.page - 1 }));
   }
   catalogSearch(search: string, references: string[] = [], page = 0, limit = 12) {
-    const params = new URLSearchParams({ picker: "true", search, page: String(page), limit: String(limit) });
+    const params = new URLSearchParams({ picker: "true", pagination: "2", search, page: String(page + 1), limit: String(limit) });
     if (references.length) params.set("references", references.join(","));
-    return this.http.get<unknown>(`/catalog?${params.toString()}`).then(parseCatalogPickerPage);
+    return this.http.get<unknown>(`/catalog?${params.toString()}`).then(parseCatalogPickerPage).then(result => ({ ...result, page: result.page - 1 }));
   }
   createCatalogItem(input: CatalogWriteDTO) { return this.http.post<CatalogItemDTO>("/catalog", input); }
   updateCatalogItem(id: number, input: Partial<CatalogWriteDTO>) { return this.http.patch<CatalogItemDTO>(`/catalog/${id}`, input); }
     archiveCatalogItem(id: number, expectedUpdatedAt: string) { return this.http.delete<CatalogItemDTO>(`/catalog/${id}?expectedUpdatedAt=${encodeURIComponent(expectedUpdatedAt)}`); }
   createOpportunity(input: Omit<OpportunityDTO, "id" | "createdAt" | "updatedAt">) { return this.http.post<OpportunityDTO>("/opportunities", input); }
-  async estimates(page = 0, search = "", status = "") { return parseEstimateList(await this.http.get<unknown>(`/estimates?page=${page}&search=${encodeURIComponent(search)}&status=${encodeURIComponent(status)}`)); }
+  async estimates(page = 0, search = "", status = "") { return parseEstimateList(await this.http.get<unknown>(`/estimates?pagination=2&page=${page + 1}&search=${encodeURIComponent(search)}&status=${encodeURIComponent(status)}`)); }
   async estimate(id: number, signal?: AbortSignal) { return parseEstimate(await this.http.get<unknown>(`/estimates/${id}`, signal)); }
   async estimatesPage(page = 0, search = "", status = "") {
-    const result = parseEstimateList(await this.http.get<unknown>(`/estimates?page=${page}&limit=21&search=${encodeURIComponent(search)}&status=${encodeURIComponent(status)}`));
+    const result = parseEstimateList(await this.http.get<unknown>(`/estimates?pagination=2&page=${page + 1}&limit=21&search=${encodeURIComponent(search)}&status=${encodeURIComponent(status)}`));
     return { items: result.slice(0, 20), hasNext: result.length > 20 };
   }
   async history(id: number) { return parseEstimateList(await this.http.get<unknown>(`/estimates/${id}/history`)); }

@@ -24,7 +24,7 @@ export class WorkApi {
     return this.http.get("/work/current");
   }
   audit(page: number): Promise<{ items: WorkEvent[]; total: number }> {
-    return this.http.get(`/work/audit?page=${page}`);
+    return this.http.get(`/work/audit?pagination=2&page=${page + 1}`);
   }
   list(
     filters: WorkFilters,
@@ -35,10 +35,12 @@ export class WorkApi {
     pageSize: number;
   }> {
     const query = new URLSearchParams();
+    query.set("pagination", "2");
     Object.entries(filters).forEach(([k, v]) => {
       if (v !== undefined) query.set(k, String(v));
     });
-    return this.http.get(`/work/entries?${query}`);
+    query.set("page", String((filters.page ?? 0) + 1));
+    return this.http.get<{ items: Entry[]; total: number; page: number; pageSize: number }>(`/work/entries?${query}`).then(result => ({ ...result, page: result.page - 1 }));
   }
   start(input: Record<string, unknown>): Promise<Entry> {
     return this.http.post("/work/start", input);

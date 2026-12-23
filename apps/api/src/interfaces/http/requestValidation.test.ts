@@ -1,17 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { optionalDateInput, pageIndex, positiveId, validDate } from "./requestValidation.js";
+import { optionalDateInput, positiveId, validDate } from "./requestValidation.js";
 
 describe("HTTP request validation", () => {
   it("rejects malformed identifiers before they reach persistence", () => {
     expect(() => positiveId("not-a-number")).toThrow("Identificador no válido");
     expect(() => positiveId(0)).toThrow("Identificador no válido");
     expect(positiveId("12")).toBe(12);
-  });
-
-  it("accepts only non-negative integer pages", () => {
-    expect(pageIndex(undefined)).toBe(0);
-    expect(pageIndex("2")).toBe(2);
-    expect(() => pageIndex("1.5")).toThrow("Página no válida");
   });
 
   it("rejects invalid dates with their field", () => {

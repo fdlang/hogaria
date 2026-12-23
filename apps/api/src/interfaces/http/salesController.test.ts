@@ -47,6 +47,22 @@ describe("salesController opportunities", () => {
 });
 
 describe("salesController estimate drafts", () => {
+  it("translates v2 estimate pages to the zero-based repository index", async () => {
+    const publicList = vi.fn(async () => []);
+    const controller = salesController({ opportunities: {} as never, estimates: { publicList } as never, changes: {} as never });
+    const response = await controller.listEstimates({ ...request, query: { pagination: "2", page: "3", limit: "21" } });
+    expect(response.status).toBe(200);
+    expect(publicList).toHaveBeenCalledWith(1, { page: 2, limit: 21, search: "", status: "" });
+  });
+
+  it("translates v2 estimate pages to the zero-based repository index", async () => {
+    const publicList = vi.fn(async () => []);
+    const controller = salesController({ opportunities: {} as never, estimates: { publicList } as never, changes: {} as never });
+    const response = await controller.listEstimates({ ...request, query: { pagination: "2", page: "3", limit: "21" } });
+    expect(response.status).toBe(200);
+    expect(publicList).toHaveBeenCalledWith(1, { page: 2, limit: 21, search: "", status: "" });
+  });
+
   it("requires and forwards the expected estimate version", async () => {
     const update = vi.fn(async () => ({ id: 9 }));
     const publicGet = vi.fn(async () => ({ id: 9, updatedAt: "2026-10-11T10:00:00.001Z" }));

@@ -26,14 +26,14 @@ export interface AuditQuery {
 export class AuditApi {
   constructor(private readonly http: ApiClient) {}
   query(q: AuditQuery = {}): Promise<AuditPage> {
-    const params = new URLSearchParams();
-    if (q.page   != null) params.set("page",   String(q.page));
+    const params = new URLSearchParams({ pagination: "2" });
+    params.set("page", String((q.page ?? 0) + 1));
     if (q.limit  != null) params.set("limit",  String(q.limit));
     if (q.action)         params.set("action", q.action);
     if (q.userId != null) params.set("userId", String(q.userId));
     if (q.from)           params.set("from",   q.from);
     if (q.to)             params.set("to",     q.to);
-    return this.http.get(`/audit?${params.toString()}`);
+    return this.http.get<AuditPage>(`/audit?${params.toString()}`).then(result => ({ ...result, page: result.page - 1 }));
   }
 }
 

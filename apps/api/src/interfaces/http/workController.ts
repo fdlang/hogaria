@@ -1,6 +1,7 @@
 import { ValidationError } from "@reformapro/domain";
 import type { WorkTrackingUseCases } from "../../application/use-cases/work-tracking.use-cases.js";
 import type { HttpRequest, HttpResponse } from "./authController.js";
+import { parseOffsetPagination } from "./pagination.js";
 type Request = HttpRequest & {
   actorId?: number;
   params: Record<string, string>;
@@ -21,12 +22,24 @@ export function workController(work: WorkTrackingUseCases) {
     });
   return {
     current: wrap((r) => work.current(r.actorId!)),
-    audit: wrap((r) => work.auditLog(r.actorId!, Number(r.query.page ?? 0))),
-    list: wrap((r) => {
+    audit: wrap(async (r) => {
+      const pagination = parseOffsetPagination(r.query, { defaultLimit: 50, maxLimit: 50 });
+      const result = await work.auditLog(r.actorId!, pagination.index);
+      return pagination.version === 2
+        ? { ...result, page: pagination.page, limit: 50, pages: Math.max(1, Math.ceil(result.total / 50)), pageBase: 1 }
+        : result;
+    }),
+    list: wrap(async (r) => {
       const input: Record<string, unknown> = { ...r.query };
-      for (const key of ["projectId", "professionalId", "page"])
+      const pagination = parseOffsetPagination(r.query, { defaultLimit: 50, maxLimit: 50 });
+      delete input.pagination;
+      input.page = pagination.index;
+      for (const key of ["projectId", "professionalId"])
         if (key in input) input[key] = Number(input[key]);
-      return work.list(r.actorId!, input);
+      const result = await work.list(r.actorId!, input);
+      return pagination.version === 2
+        ? { ...result, page: pagination.page, limit: result.pageSize, pages: Math.max(1, Math.ceil(result.total / result.pageSize)), pageBase: 1 }
+        : result;
     }),
     start: wrap((r) => work.start(r.actorId!, body(r))),
     part: wrap((r) => work.part(r.actorId!, body(r))),

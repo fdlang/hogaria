@@ -11,8 +11,8 @@ import { ValidationError } from "@reformapro/domain/errors";
 import { toHttpError } from "./errorMiddleware.js";
 import { HttpRequest, HttpResponse } from "./authController.js";
 import { ProfessionalDocumentUseCases, type ProfessionalDocument } from "../../application/use-cases/professional-document.use-cases.js";
-import { pageIndex, positiveId, validDate } from "./requestValidation.js";
-import { parsePagination, wantsPagination } from "./pagination.js";
+import { positiveId, validDate } from "./requestValidation.js";
+import { offsetPageResponse, parseOffsetPagination, parsePagination, wantsPagination } from "./pagination.js";
 
 // ─────────────────────────────────────────────────────────────
 // Audit
@@ -32,10 +32,11 @@ export function auditController(deps: { query: QueryAuditLogUseCase }) {
     // GET /audit?page=0&limit=50&action=...&userId=...&from=...&to=...
     async query(req: HttpRequest & { actorId: number; query: Record<string, string> }): Promise<HttpResponse> {
       try {
+        const pagination = parseOffsetPagination(req.query, { defaultLimit: 50, maxLimit: 200 });
         const result = await deps.query.execute({
           actorId: req.actorId,
-          page:   pageIndex(req.query.page),
-          limit:  req.query.limit ? positiveId(req.query.limit, "limit") : undefined,
+          page:   pagination.index,
+          limit:  pagination.limit,
           action: req.query.action ?? null,
           userId: req.query.userId ? positiveId(req.query.userId, "userId") : null,
           from:   validDate(req.query.from, "from"),
@@ -43,10 +44,10 @@ export function auditController(deps: { query: QueryAuditLogUseCase }) {
         });
         return {
           status: 200,
-          body: {
+          body: offsetPageResponse({
             items: result.items.map(toAuditDTO),
             total: result.total, page: result.page, limit: result.limit, pages: result.pages,
-          },
+          }, pagination),
         };
       } catch (e) { return toHttpError(e); }
     },

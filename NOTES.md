@@ -1,15 +1,15 @@
-- Estado: trazabilidad HTTP y optimización del listado de obras terminadas; cambios pendientes de commit y sin migración.
-- Validación: typecheck/build y bundle serverless correctos; 356 pruebas API, 117 web y 58 dominio superadas el 23/12/2026.
-- Hecho: cada petición devuelve `X-Request-Id`; el arranque serverless y los errores inesperados conservan la correlación sin filtrar detalles.
-- Hecho: el listado de obras resuelve la audiencia una vez por petición y elimina la consulta repetida por cada proyecto.
-- Hecho: Blob aborta a los 15 s configurables y las notificaciones se procesan con `waitUntil` sin retrasar mutaciones.
+- Estado: trazabilidad, listado de obras y paginación v2 terminados; cambios pendientes de commit y sin migración.
+- Validación: typecheck/build y bundle serverless correctos; 364 pruebas API, 119 web y 58 dominio superadas el 23/12/2026.
+- Hecho: cada petición devuelve `X-Request-Id`; arranque y errores inesperados conservan correlación sin filtrar detalles.
+- Hecho: el listado de obras resuelve la audiencia una vez por petición y elimina la consulta repetida por proyecto.
+- Hecho: catálogo, presupuestos, auditoría y fichajes usan en red paginación v2 base 1 con límites acotados.
+- Compatibilidad: la API mantiene temporalmente las llamadas base 0; retirar solo tras confirmar que no quedan consumidores antiguos.
+- Hecho: Blob aborta a los 15 s configurables y notificaciones usan `waitUntil` sin retrasar mutaciones.
 - Hecho: conciliación devuelve 422/409 accionables, bloquea saldos concurrentes y conserva top-ups e idempotencia.
-- Hecho: control económico exige elegir obra, conserva obra/pestaña en URL y separa el ámbito global del ámbito por obra.
-- Hecho: formularios críticos protegen cambios; sesión avisa antes de caducar y descarta 401 tardíos de sesiones anteriores.
+- Hecho: control económico exige elegir obra, conserva obra/pestaña en URL y separa ámbito global y por obra.
+- Hecho: formularios críticos protegen cambios; sesión avisa antes de caducar y descarta 401 tardíos.
 - Decisión: no es contabilidad oficial; criterios fiscales, IVA, facturación y margen deben validarse con el gestor.
-- Paginación: catálogo, presupuestos, auditoría y fichajes usan base 0; proyectos, usuarios, finanzas y solicitudes usan base 1.
-- Pendiente: aprobar una transición compatible de paginación antes de modificar el contrato público de API y sus consumidores.
-- Plan de costes: añadir cantidad, unidad, precio unitario, IVA y fechas con migración solo local e históricos intactos.
+- Siguiente: plan de costes con cantidad, unidad, precio unitario, IVA y fechas; migración exclusivamente local e históricos intactos.
 - Documentos: vincular ofertas, pedidos, facturas y justificantes privados sin duplicar registros ni permisos.
-- Análisis: comparativa por obra/categoría, desviaciones, margen y alertas configurables con campana/email idempotentes.
+- Análisis: comparativa por obra/categoría, desviaciones, margen y alertas con campana/email idempotentes.
 - Gobierno: definir maker-checker antes de delegar aprobaciones financieras entre varios administradores.

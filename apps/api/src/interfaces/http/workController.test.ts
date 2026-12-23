@@ -36,4 +36,11 @@ describe("work HTTP boundary", () => {
     });
     expect(list).toHaveBeenCalledWith(2, { page: 1, projectId: 2 });
   });
+  it("translates v2 pages and returns a self-describing page", async () => {
+    const list = vi.fn().mockResolvedValue({ items: [], total: 70, page: 1, pageSize: 50 });
+    const c = workController({ list } as unknown as WorkTrackingUseCases);
+    const response = await c.list({ actorId: 2, body: {}, params: {}, query: { pagination: "2", page: "2" }, headers: {} });
+    expect(list).toHaveBeenCalledWith(2, { page: 1 });
+    expect(response.body).toMatchObject({ page: 2, limit: 50, pages: 2, pageBase: 1 });
+  });
 });

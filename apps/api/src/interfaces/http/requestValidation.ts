@@ -6,12 +6,6 @@ export const positiveId = (value: unknown, field = "id") => {
   return id;
 };
 
-export const pageIndex = (value: unknown, field = "page") => {
-  const page = value === undefined || value === "" ? 0 : Number(value);
-  if (!Number.isSafeInteger(page) || page < 0) throw new ValidationError("Página no válida", field);
-  return page;
-};
-
 export const validDate = (value: string | undefined, field: string) => {
   if (!value) return null;
   const date = new Date(value);

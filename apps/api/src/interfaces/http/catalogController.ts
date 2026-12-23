@@ -4,24 +4,21 @@ import type { HttpRequest, HttpResponse } from "./authController.js";
 import { positiveId } from "./requestValidation.js";
 import type { CatalogItem } from "@reformapro/domain/entities";
 import { calculateCatalogPrice } from "@reformapro/domain";
-import { ValidationError } from "@reformapro/domain/errors";
+import { offsetPageResponse, parseOffsetPagination } from "./pagination.js";
 
 export function catalogController(deps: { catalog: CatalogUseCases }) {
   return {
-    async list(req: HttpRequest & { actorId: number; query?: { includeInactive?: string; includeArchived?: string; picker?: string; search?: string; category?: string; page?: string; limit?: string; references?: string } }): Promise<HttpResponse> {
+    async list(req: HttpRequest & { actorId: number; query?: { includeInactive?: string; includeArchived?: string; picker?: string; search?: string; category?: string; page?: string; limit?: string; references?: string; pagination?: string } }): Promise<HttpResponse> {
       try {
         const hasPagination = req.query?.page !== undefined || req.query?.limit !== undefined || req.query?.picker === "true";
         if (!hasPagination) {
           const includeInactive = req.query?.includeInactive === "true";
           return { status: 200, body: (await deps.catalog.list(req.actorId, includeInactive)).map(dto) };
         }
-        const page = Number(req.query?.page ?? 0);
-        const limit = Number(req.query?.limit ?? 20);
-        if (!Number.isSafeInteger(page) || page < 0) throw new ValidationError("Página no válida", "page");
-        if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50) throw new ValidationError("Tamaño de página no válido", "limit");
+        const pagination = parseOffsetPagination(req.query ?? {}, { maxLimit: 50 });
         const includeInactive = req.query?.includeInactive === "true";
         const result = await deps.catalog.search(req.actorId, {
-          page, limit,
+          page: pagination.index, limit: pagination.limit,
           search: (req.query?.search ?? "").trim().slice(0, 100),
           category: req.query?.category ?? "",
           references: req.query?.references?.split(",").filter(Boolean) ?? [],
@@ -29,7 +26,7 @@ export function catalogController(deps: { catalog: CatalogUseCases }) {
           includeArchived: includeInactive && req.query?.includeArchived === "true",
         });
         const items = req.query?.picker === "true" ? result.items.map(pickerDto) : result.items.map(dto);
-        return { status: 200, body: { ...result, items } };
+        return { status: 200, body: offsetPageResponse({ ...result, items }, pagination) };
       } catch (error) {
         return toHttpError(error);
       }
