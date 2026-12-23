@@ -9,6 +9,9 @@ ALTER TABLE project_cost_plan_entries
   ADD COLUMN IF NOT EXISTS planned_end_on DATE;
 
 -- Historical totals remain unchanged and explicitly represent one global unit.
+-- The existing history guard protects user edits, so it must be removed only
+-- for this deterministic backfill and restored with the expanded identity.
+DROP TRIGGER IF EXISTS cost_plan_entry_history_guard ON project_cost_plan_entries;
 UPDATE project_cost_plan_entries
 SET quantity_milli = 1000,
     measurement_unit = 'global',
@@ -42,22 +45,6 @@ CREATE TRIGGER project_cost_plan_entries_normalize_legacy
 BEFORE INSERT ON project_cost_plan_entries
 FOR EACH ROW EXECUTE FUNCTION normalize_legacy_cost_plan_entry();
 
--- Keep rolling deployments compatible with the previous API until every instance
--- sends the detailed composition. Historical rows mean one global unit whose
--- unit price equals the already stored net amount.
-CREATE OR REPLACE FUNCTION normalize_legacy_cost_plan_entry() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-  NEW.quantity_milli := COALESCE(NEW.quantity_milli, 1000);
-  NEW.measurement_unit := COALESCE(NEW.measurement_unit, 'global');
-  NEW.unit_price_cents := COALESCE(NEW.unit_price_cents, NEW.amount_cents);
-  RETURN NEW;
-END $$;
-
-DROP TRIGGER IF EXISTS project_cost_plan_entries_normalize_legacy ON project_cost_plan_entries;
-CREATE TRIGGER project_cost_plan_entries_normalize_legacy
-BEFORE INSERT ON project_cost_plan_entries
-FOR EACH ROW EXECUTE FUNCTION normalize_legacy_cost_plan_entry();
-
 CREATE OR REPLACE FUNCTION guard_cost_plan_entry_history() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF TG_OP = 'DELETE' THEN
@@ -78,5 +65,10 @@ BEGIN
   NEW.updated_at := clock_timestamp();
   RETURN NEW;
 END $$;
+
+DROP TRIGGER IF EXISTS cost_plan_entry_history_guard ON project_cost_plan_entries;
+CREATE TRIGGER cost_plan_entry_history_guard
+  BEFORE UPDATE OR DELETE ON project_cost_plan_entries
+  FOR EACH ROW EXECUTE FUNCTION guard_cost_plan_entry_history();
 
 COMMIT;

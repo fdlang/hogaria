@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { PGlite } from "@electric-sql/pglite";
+import { readFile } from "node:fs/promises";
 import type { Pool } from "pg";
 import { ConflictError } from "@reformapro/domain/errors";
 import { applyMigrations, MIGRATIONS } from "../../../scripts/migrations.mjs";
@@ -13,6 +14,34 @@ afterEach(async () => {
 });
 
 describe("project finance migration", () => {
+  it("backfills approved historical cost entries without weakening their history guard", async () => {
+    database = new PGlite();
+    const executeMigration = async (name: string) => database!.exec(await readFile(new URL(`../../../database/${name}`, import.meta.url), "utf8"));
+    await executeMigration("schema.sql");
+    await executeMigration("durable-audit.sql");
+    await executeMigration("project-finance.sql");
+    await executeMigration("project-finance-cost-plan-integrity.sql");
+    await database.exec(`
+      INSERT INTO users(id,email,nombre,rol,password_hash)
+      VALUES(1,'admin-history@test.invalid','Admin','admin','hash'),(2,'client-history@test.invalid','Client','cliente','hash');
+      INSERT INTO opportunities(id,cliente_id,nombre,direccion,tipo) VALUES(1,2,'Obra histórica','Madrid','Reforma');
+      INSERT INTO estimates(id,oportunidad_id,cliente_id,numero,titulo,estado,borrador) VALUES(1,1,2,'HOG-HISTORY','Obra','aceptado','{}');
+      INSERT INTO projects(id,cliente_id,estimate_id,payload) VALUES(1,2,1,'{"id":1,"revision":1,"progreso":0,"profesionalesAsignados":[]}');
+      INSERT INTO financial_parties(id,kind,name) VALUES('00000000-0000-4000-8000-000000000099','supplier','Proveedor');
+      INSERT INTO project_cost_plan_entries(id,idempotency_key,project_id,party_id,kind,category,description,amount_cents,status,approved_at,created_by)
+      VALUES('00000000-0000-4000-8000-000000000098','historical-approved-entry',1,'00000000-0000-4000-8000-000000000099','commitment','General','Compromiso histórico',12345,'approved',now(),1);
+    `);
+
+    await executeMigration("project-finance-cost-plan-details.sql");
+    const result = await database.query<{ quantity_milli: number; measurement_unit: string; unit_price_cents: number; amount_cents: number; revision: number }>(`
+      SELECT quantity_milli,measurement_unit,unit_price_cents,amount_cents,revision FROM project_cost_plan_entries
+      WHERE id='00000000-0000-4000-8000-000000000098'
+    `);
+    expect(result.rows[0]).toEqual({ quantity_milli: 1000, measurement_unit: "global", unit_price_cents: 12345, amount_cents: 12345, revision: 1 });
+    await expect(database.query(`UPDATE project_cost_plan_entries SET amount_cents=13000,unit_price_cents=13000,revision=2
+      WHERE id='00000000-0000-4000-8000-000000000098'`)).rejects.toThrow("inmutable");
+  });
+
   it("scopes cost-plan idempotency keys to the administrator", async () => {
     const store = new MemoryProjectFinanceStore();
     const common = { idempotencyKey: "shared-browser-intention", projectId: 1, partyId: "00000000-0000-4000-8000-000000000001", planVersionId: null, kind: "commitment", category: "General", description: "Oferta", amountCents: 1_000, currency: "EUR", status: "draft" } as const;
