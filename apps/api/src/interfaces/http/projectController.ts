@@ -65,6 +65,11 @@ export function projectController(deps: {
     if (!actor?.activo) throw new ForbiddenError();
     return toProjectDTO(project, actor.rol === "profesional" ? "professional" : actor.rol === "cliente" ? "client" : "full");
   };
+  const audienceFor = async (actorId: number): Promise<"full" | "professional" | "client"> => {
+    const actor = await deps.users.findById(actorId);
+    if (!actor?.activo) throw new ForbiddenError();
+    return actor.rol === "profesional" ? "professional" : actor.rol === "cliente" ? "client" : "full";
+  };
 
   return {
     // PATCH /projects/:id
@@ -129,14 +134,15 @@ export function projectController(deps: {
     // GET /projects
     async list(req: HttpRequest & { actorId: number; query: { page?: string; limit?: string; search?: string; status?: string } }): Promise<HttpResponse> {
       try {
+        const audience = await audienceFor(req.actorId);
         if (wantsPagination(req.query)) {
           const status = req.query.status ?? "all";
           if (!["all","planificacion","en_curso","pausado","finalizado","archivado"].includes(status)) throw new ValidationError("Estado no válido", "status");
           const page = await deps.list.executePage({ actorId: req.actorId, ...parsePagination(req.query), search: (req.query.search ?? "").trim().slice(0, 100), status: status as Project["estado"] | "archivado" | "all" });
-          return { status: 200, body: { ...page, items: await Promise.all(page.items.map(project => dtoFor(req.actorId, project))) } };
+          return { status: 200, body: { ...page, items: page.items.map(project => toProjectDTO(project, audience)) } };
         }
         const projects = await deps.list.execute({ actorId: req.actorId });
-        return { status: 200, body: await Promise.all(projects.map(project => dtoFor(req.actorId, project))) };
+        return { status: 200, body: projects.map(project => toProjectDTO(project, audience)) };
       } catch (e) { return toHttpError(e); }
     },
   };

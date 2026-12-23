@@ -12,7 +12,7 @@
  */
 
 import http from "node:http";
-import { requestAudit } from "./infrastructure/audit/request-audit.js";
+import { requestContext, type RequestContext } from "./request-context.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { URL } from "node:url";
 import { trustedClientIp } from "./interfaces/http/trusted-client-ip.js";
@@ -33,6 +33,7 @@ import { authenticateBeforeBody } from "./interfaces/http/requestPipeline.js";
 import { isApiMaintenanceModeEnabled, maintenanceResponse } from "./interfaces/http/maintenance.js";
 import { projectFinanceController } from "./interfaces/http/projectFinanceController.js";
 import { scheduleNotificationFastPath, type NotificationBackgroundScheduler } from "./interfaces/http/notificationFastPath.js";
+import { resolveRequestId } from "./interfaces/http/request-id.js";
 
 const PORT = Number(process.env.PORT ?? 3001);
 const isProduction = process.env.NODE_ENV === "production" || process.env.VERCEL === "1";
@@ -255,6 +256,19 @@ export async function dispatchPendingAccountAccess(): Promise<void> {
 
 // ── HTTP server ────────────────────────────────────────────────
 export async function apiHandler(req: IncomingMessage, res: ServerResponse, scheduleBackground: BackgroundScheduler = runInBackground): Promise<void> {
+  const requestId = resolveRequestId(req.headers["x-request-id"]);
+  req.headers["x-request-id"] = requestId;
+  res.setHeader("X-Request-Id", requestId);
+  const context: RequestContext = {
+    actorId: 0,
+    ip: getClientIP(req),
+    userAgent: String(req.headers["user-agent"] ?? "unknown"),
+    requestId,
+  };
+  return requestContext.run(context, () => handleApiRequest(req, res, scheduleBackground, context));
+}
+
+async function handleApiRequest(req: IncomingMessage, res: ServerResponse, scheduleBackground: BackgroundScheduler, context: RequestContext): Promise<void> {
   try {
     const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
     const requestHost = typeof req.headers["x-forwarded-host"] === "string" ? req.headers["x-forwarded-host"] : req.headers.host;
@@ -271,7 +285,8 @@ export async function apiHandler(req: IncomingMessage, res: ServerResponse, sche
       res.setHeader("Vary", "Origin");
     }
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Request-Id");
+    res.setHeader("Access-Control-Expose-Headers", "X-Request-Id");
     if (req.method === "OPTIONS") { res.writeHead(204).end(); return; }
 
     const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
@@ -306,10 +321,11 @@ export async function apiHandler(req: IncomingMessage, res: ServerResponse, sche
       res.writeHead(authFailure.status, { "Content-Type": "application/json" }).end(JSON.stringify(authFailure.body));
       return;
     }
+    context.actorId = httpReq.actorId ?? 0;
 
     if (match.protected || pathname.startsWith("/auth/")) res.setHeader("Cache-Control", "private, no-store");
 
-    const result = await requestAudit.run({ actorId: httpReq.actorId ?? 0, ip: httpReq.ip, userAgent: String(httpReq.headers["user-agent"] ?? "unknown") }, () => match.handler(httpReq));
+    const result = await match.handler(httpReq);
     scheduleNotificationFastPath({ method: req.method, pathname, status: result.status, flush: flushNotifications, schedule: scheduleBackground });
     const headers = result.headers ?? {};
     if (result.body instanceof Uint8Array) {

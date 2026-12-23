@@ -1,7 +1,8 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import type { Pool, PoolClient } from "pg";
+import { requestContext } from "../../request-context.js";
 
-export const requestAudit = new AsyncLocalStorage<{ actorId: number; ip: string; userAgent: string }>();
+// Compatibility name retained for infrastructure tests and transaction wiring.
+export const requestAudit = requestContext;
 
 /** Attach authenticated request metadata transaction-locally, never to a pooled session. */
 export function auditedPool(pool: Pool): Pool {

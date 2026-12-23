@@ -9,6 +9,7 @@ import {
   DomainError, NotFoundError, UnauthorizedError, ForbiddenError,
   ValidationError, ConflictError, RateLimitError, ServiceUnavailableError,
 } from "@reformapro/domain/errors";
+import { requestContext } from "../../request-context.js";
 
 interface HttpErrorResponse {
   status: number;
@@ -32,6 +33,7 @@ export function toHttpError(err: unknown): HttpErrorResponse {
   // Unknown error — never leak internals in production
   console.error(JSON.stringify({
     event: "UNHANDLED_ERROR",
+    requestId: requestContext.getStore()?.requestId ?? "unavailable",
     errorType: err instanceof Error ? err.name : typeof err,
   }));
   return { status: 500, body: { code: "INTERNAL", message: "Error interno" } };

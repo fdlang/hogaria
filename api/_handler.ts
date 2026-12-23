@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { randomUUID } from "node:crypto";
 
 type ApiModule = {
   apiHandler: (req: IncomingMessage, res: ServerResponse, scheduleBackground?: (task: Promise<void>) => void) => Promise<void>;
@@ -28,11 +29,21 @@ function loadApplication(): Promise<ApiModule> {
  * returned as JSON rather than becoming an opaque Vercel invocation failure.
  */
 export async function runApi(req: IncomingMessage, res: ServerResponse, scheduleBackground?: (task: Promise<void>) => void): Promise<void> {
+  const suppliedRequestId = req.headers["x-request-id"];
+  const requestId = typeof suppliedRequestId === "string" && /^[A-Za-z0-9._:-]{8,128}$/.test(suppliedRequestId)
+    ? suppliedRequestId
+    : randomUUID();
+  req.headers["x-request-id"] = requestId;
+  res.setHeader("X-Request-Id", requestId);
   try {
     const { apiHandler } = await loadApplication();
     await apiHandler(req, res, scheduleBackground);
   } catch (error) {
-    console.error("[api bootstrap failed]", error);
+    console.error(JSON.stringify({
+      event: "API_BOOTSTRAP_FAILED",
+      requestId,
+      errorType: error instanceof Error ? error.name : typeof error,
+    }));
     if (!res.headersSent) {
       res.writeHead(500, { "Content-Type": "application/json" }).end(JSON.stringify({
         code: "API_STARTUP_FAILED",

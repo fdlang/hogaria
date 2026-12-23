@@ -266,6 +266,20 @@ describe("Security and integrity regressions", () => {
     expect((response.body as Array<Record<string, unknown>>)[0]).not.toHaveProperty("estimateId");
     expect((response.body as Array<Record<string, unknown>>)[0]).not.toHaveProperty("clienteId");
   });
+  it("resolves the project-list audience once instead of once per project", async () => {
+    const { users } = await setup();
+    const admin = await users.save({ id: 0, email: Email.of("project-list-admin@test.es"), nombre: "Admin", rol: "admin", activo: true, createdAt: new Date() });
+    const project = {
+      id: 7, revision: 1, estimateId: 91, nombre: "Obra", descripcion: "", clienteId: 12, direccion: "Madrid", tipo: "Reforma",
+      estado: "en_curso", progreso: { value: 30 }, presupuesto: { amount: 48500 }, fechaInicio: new Date(), fechaFinPrevista: new Date(),
+      profesionalesAsignados: [], hitos: [], createdAt: new Date(),
+    } as never;
+    const findById = vi.spyOn(users, "findById");
+    const controller = projectController({ users, list: { execute: vi.fn(async () => [project, { ...project, id: 8 }]) } } as never);
+    const response = await controller.list({ actorId: admin.id, query: {} } as never);
+    expect(response.status).toBe(200);
+    expect(findById).toHaveBeenCalledTimes(1);
+  });
   it("never exposes professional assignments in a client project response", async () => {
     const { users } = await setup();
     const client = await users.save({ id: 0, email: Email.of("project-owner@test.es"), nombre: "Owner", rol: "cliente", activo: true, createdAt: new Date() });

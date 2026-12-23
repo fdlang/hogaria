@@ -398,6 +398,12 @@ const RULE_DEFINITIONS = [
     implementation: ["apps/api/scripts/database-safety.mjs", "apps/api/scripts/reset-all.mjs", "apps/api/scripts/migrations.mjs", "apps/api/scripts/migrate.mjs"], tests: ["apps/api/src/infrastructure/database/reset-all.test.ts", "apps/api/src/infrastructure/database/migration-runner.test.ts"],
   },
   {
+    id: "HOG-OPS-004", description: "Cada petición API recibe un identificador de correlación acotado que se conserva en la respuesta y en los errores técnicos sin registrar datos sensibles.", origin: "technical", owner: "operaciones", reviewedAt: "2026-12-22",
+    assumption: "Un identificador opaco permite relacionar una incidencia del usuario con el fallo operativo sin exponer el cuerpo, credenciales ni detalles internos.", validScale: "Una función serverless y un proceso local; revisar al incorporar varios servicios, colas distribuidas o trazas entre regiones.", validFrom: "2026-12-22", validUntil: null, nextReview: "2027-03-22",
+    metrics: [metric("uncorrelated_api_error_rate", "Errores técnicos sin identificador de petición"), metric("invalid_inbound_request_id_count", "Identificadores externos descartados por formato no seguro")],
+    implementation: ["api/_handler.ts", "apps/api/src/main.ts", "apps/api/src/request-context.ts", "apps/api/src/interfaces/http/request-id.ts", "apps/api/src/interfaces/http/errorMiddleware.ts"], tests: ["apps/api/src/interfaces/http/request-id.test.ts", "apps/api/src/interfaces/http/errorMiddleware.test.ts"],
+  },
+  {
     id: "HOG-SLA-001", description: "No se comunica un plazo de respuesta comercial que no esté medido y alertado.", origin: "business", owner: "comercial",
     assumption: "Una promesa de servicio solo es válida si existe responsable, reloj y alerta.", validScale: "Cualquier volumen de solicitudes.", validFrom: "2026-09-20", validUntil: null, nextReview: "2026-12-20",
     metrics: [metric("lead_first_response_minutes", "Minutos hasta el primer contacto"), metric("lead_sla_breach_rate", "Solicitudes fuera del SLA")],
