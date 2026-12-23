@@ -1,6 +1,6 @@
 - Estado: plan de costes y archivos financieros privados terminados; cambios pendientes de commit y sin migrar en producción.
 - Validación: typecheck y build correctos; 369 pruebas API, 121 web y 61 dominio superadas el 23/12/2026.
-- Migraciones: `project-finance-cost-plan-details.sql` y `project-finance-attachments.sql` validadas localmente; nunca ejecutadas contra una base remota.
+- Migraciones: `project-finance-cost-plan-details.sql` y `project-finance-attachments.sql` aplicadas e idempotentes en PostgreSQL local; nunca ejecutadas contra una base remota.
 - Hecho: partidas de coste con cantidad, unidad, precio unitario, IVA vigente, fechas y cálculos enteros deterministas.
 - Compatibilidad: históricos permanecen como `1 global × importe existente`, sin IVA inferido ni cambio de total.
 - Hecho: ofertas y pedidos se vinculan a compromisos; facturas y justificantes se vinculan a obligaciones compatibles de la misma obra.
