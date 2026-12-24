@@ -1,8 +1,9 @@
 import { EXPENSE_CAPTURE_STATUSES, expenseReviewTotal, isExpenseCaptureHash, type ExpenseCaptureStatus, type ExpenseReviewLine } from "@reformapro/domain";
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@reformapro/domain/errors";
+import { ConflictError, ForbiddenError, NotFoundError, RateLimitError, ValidationError } from "@reformapro/domain/errors";
 import type { IProjectRepository, IUserRepository } from "@reformapro/domain/repositories";
-import type { IFileRepository } from "./file.use-cases.js";
-import type { ExpenseCaptureStore } from "./expense-capture.ports.js";
+import type { IFileRepository, IFileStorage } from "./file.use-cases.js";
+import type { ExpenseAnalyzer, ExpenseCaptureStore } from "./expense-capture.ports.js";
+import type { ICooldownGate } from "./solicitud.use-cases.js";
 
 const SUPPORTED_DOCUMENT_MIMES = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
 
@@ -19,12 +20,47 @@ export class ExpenseCaptureUseCases {
     private readonly files: Pick<IFileRepository, "findById">,
     private readonly store: ExpenseCaptureStore,
     private readonly newId: () => string,
+    private readonly analysis?: { analyzer: ExpenseAnalyzer; storage: Pick<IFileStorage, "get">; gate: ICooldownGate },
   ) {}
 
   private async admin(actorId: number) {
     const actor = await this.users.findById(positiveInteger(actorId, "actorId"));
     if (!actor?.activo || actor.rol !== "admin") throw new ForbiddenError();
     return actor;
+  }
+
+  async analysisAvailability(actorId: number) {
+    await this.admin(actorId);
+    return { enabled: Boolean(this.analysis) };
+  }
+
+  async suggest(actorId: number, projectId: number, id: string, input: Record<string, unknown>) {
+    await this.admin(actorId);
+    if (!this.analysis) throw new ConflictError("La lectura con IA no está habilitada. Puedes completar el desglose manualmente.");
+    if (input.confirm !== true) throw new ValidationError("Confirma el envío del justificante al servicio de IA");
+    const revision = positiveInteger(input.expectedRevision, "expectedRevision");
+    if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id)) throw new ValidationError("Justificante inválido");
+    const project = await this.projects.findById(projectId);
+    if (!project) throw new NotFoundError("Obra");
+    if (project.archivedAt) throw new ConflictError("La obra está archivada");
+    const capture = await this.store.find(projectId, id);
+    if (!capture) throw new NotFoundError("Justificante");
+    if (capture.revision !== revision || !["pending_analysis", "review_required"].includes(capture.status)) {
+      throw new ConflictError("El justificante ha cambiado. Cierra y vuelve a abrir la revisión.");
+    }
+    const file = await this.files.findById(capture.fileId);
+    if (!file || file.projectId !== projectId || file.deleting || !file.sensitive || file.classification !== "reservado" ||
+      file.contentSha256 !== capture.contentSha256 || !SUPPORTED_DOCUMENT_MIMES.has(file.tipo)) throw new NotFoundError("Archivo reservado");
+    const { analyzer, storage, gate } = this.analysis;
+    if (!await gate.check(`expense-analysis:actor:${actorId}`, 10, 60_000) ||
+      !await gate.check(`expense-analysis:capture:${id}`, 1, 45_000)) throw new RateLimitError();
+    try {
+      const bytes = await storage.get(file.storageKey);
+      if (bytes.length < 1 || bytes.length > 3 * 1024 * 1024) throw new Error("Invalid file length");
+      return await analyzer.analyze(bytes, file.tipo);
+    } catch {
+      throw new ConflictError("No se pudo leer el justificante con IA. Puedes completar el desglose manualmente o reintentar en un minuto.");
+    }
   }
 
   async list(actorId: number, input: Record<string, unknown>) {

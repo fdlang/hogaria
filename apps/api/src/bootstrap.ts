@@ -71,6 +71,7 @@ import { MemoryProjectFinanceStore, PgProjectFinanceRepository, PostgresProjectF
 import { postClientCredit, postClientReceivable } from "./application/use-cases/project-finance.use-cases.js";
 import { randomUUID } from "node:crypto";
 import { ExpenseCaptureUseCases } from "./application/use-cases/expense-capture.use-cases.js";
+import { OpenAiExpenseAnalyzer } from "./infrastructure/documents/openAiExpenseAnalyzer.js";
 import { MemoryExpenseCaptureStore, PostgresExpenseCaptureStore } from "./infrastructure/database/postgresExpenseCaptureStore.js";
 
 // ─────────────────────────────────────────────────────────────
@@ -240,6 +241,11 @@ export async function buildApp(): Promise<AppDependencies> {
   const expenseCaptureStore = pool ? new PostgresExpenseCaptureStore(pool) : new MemoryExpenseCaptureStore(projectFinanceStore);
   const files: IFileRepository = pool ? new PostgresFileRepository(pool) : new InMemoryFileRepository(id => expenseCaptureStore.hasFile(id));
   const fileStorage: IFileStorage = new VercelBlobFileStorage();
+  const expenseAiKey = process.env.OPENAI_API_KEY?.trim();
+  const expenseAnalysis = process.env.EXPENSE_AI_ENABLED === "true" && expenseAiKey ? {
+    analyzer: new OpenAiExpenseAnalyzer(expenseAiKey, process.env.EXPENSE_AI_MODEL?.trim() || "gpt-4.1-mini"),
+    storage: fileStorage, gate: cooldown,
+  } : undefined;
   const blobCleanupQueue = pool ? new PostgresBlobCleanupQueue(pool) : new InMemoryBlobCleanupQueue();
   const professionalDocuments = pool ? new PostgresProfessionalDocumentRepository(pool) : new InMemoryProfessionalDocumentRepository();
   const solicitudes: ISolicitudRepository = pool ? new PostgresSolicitudRepository(pool) : new InMemorySolicitudRepository();
@@ -334,7 +340,7 @@ export async function buildApp(): Promise<AppDependencies> {
     professionalDocuments: new ProfessionalDocumentUseCases(users, professionalDocuments, fileStorage, blobCleanupQueue),
     retryPendingDeletions: new RetryPendingDeletionsUseCase(files, professionalDocuments, fileStorage, projects, blobCleanupQueue),
     projectFinance: new ProjectFinanceUseCases(users, projects, projectFinanceStore, randomUUID, undefined, estimates, changes, sigCrypto, files),
-    expenseCaptures: new ExpenseCaptureUseCases(users, projects, files, expenseCaptureStore, randomUUID),
+    expenseCaptures: new ExpenseCaptureUseCases(users, projects, files, expenseCaptureStore, randomUUID, expenseAnalysis),
   };
 
   return { users, tokens, useCases };

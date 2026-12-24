@@ -26,12 +26,12 @@ export class ApiClient {
 
   setToken(token: string | null): void { this.token = token; }
 
-  async request<T>(path: string, opts: { method?: HttpMethod; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
+  async request<T>(path: string, opts: { method?: HttpMethod; body?: unknown; signal?: AbortSignal; timeoutMs?: number } = {}): Promise<T> {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     const requestToken = this.token;
     if (requestToken) headers.Authorization = `Bearer ${requestToken}`;
 
-    const request = this.requestSignal(opts.signal, this.timeoutMs);
+    const request = this.requestSignal(opts.signal, opts.timeoutMs ?? this.timeoutMs);
     let res: Response;
     try {
       res = await fetch(`${this.baseUrl}${path}`, {

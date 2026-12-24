@@ -123,16 +123,41 @@ function ExpenseReviewModal({ item, filesApi, api, archived, onClose, onSaved }:
   item: ExpenseCaptureDTO; filesApi: FilesApi; api: FinanceApi; archived: boolean; onClose: () => void; onSaved: () => void;
 }) {
   const [supplier, setSupplier] = useState(item.supplierName ?? "");
-  const [kind, setKind] = useState(item.documentKind ?? "expense_receipt");
+  const [kind, setKind] = useState(item.documentKind ?? (item.status === "pending_analysis" ? "expense_receipt" : ""));
   const [base, setBase] = useState(euros(item.baseCents));
   const [tax, setTax] = useState(euros(item.taxCents));
   const [lines, setLines] = useState(item.reviewLines.length ? item.reviewLines.map(line => ({
     description: line.description, category: line.category, amount: euros(line.grossCents),
   })) : [emptyLine()]);
   const [saving, setSaving] = useState(false);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [suggested, setSuggested] = useState(false);
+  const [detectedTotal, setDetectedTotal] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const readOnly = archived || !["pending_analysis", "review_required"].includes(item.status);
+  const analysis = useResource(signal => readOnly ? Promise.resolve(false) : api.expenseAnalysisAvailable(signal), [api, readOnly]);
+  const confirm = useConfirm();
+  const analyze = async () => {
+    if (analyzing || saving) return;
+    setAnalyzing(true); setError("");
+    try {
+      if (!await confirm({ title: "Leer justificante con OpenAI", message: "Se enviará el archivo original a la API de OpenAI. La propuesta rellenará este formulario. Revisa cada importe antes de guardar.", confirmLabel: "Enviar y analizar" })) return;
+      const proposal = await api.suggestExpense(item.projectId, item.id, item.revision);
+      if (!proposal.supplierName && proposal.grossCents === null && !proposal.lines.length) {
+        setError("La lectura no encontró datos suficientes. Puedes introducirlos manualmente.");
+        return;
+      }
+      setSupplier(proposal.supplierName ?? "");
+      setKind(proposal.documentKind ?? "");
+      setBase(euros(proposal.baseCents)); setTax(euros(proposal.taxCents));
+      setLines(proposal.lines.length ? proposal.lines.map(line => ({
+        description: line.description, category: line.category, amount: euros(line.grossCents),
+      })) : [emptyLine()]);
+      setDetectedTotal(proposal.grossCents); setSuggested(true);
+    } catch (cause) { setError((cause as Error).message); }
+    finally { setAnalyzing(false); }
+  };
   useEffect(() => {
     if (!["image/jpeg", "image/png", "image/webp"].includes(item.mimeType)) return;
     let active = true;
@@ -157,10 +182,10 @@ function ExpenseReviewModal({ item, filesApi, api, archived, onClose, onSaved }:
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (cause) { setError((cause as Error).message); }
   };
-  return <Modal open onClose={() => { if (!saving) onClose(); }} title="Revisar justificante" width={720}>
+  return <Modal open onClose={() => { if (!saving && !analyzing) onClose(); }} title="Revisar justificante" width={720}>
     <form className="finance-form" onSubmit={async event => {
       event.preventDefault();
-      if (saving || readOnly) return;
+      if (saving || analyzing || readOnly) return;
       const baseCents = eurosToCents(base);
       const taxCents = eurosToCents(tax);
       const amounts = lines.map(line => eurosToCents(line.amount));
@@ -170,6 +195,10 @@ function ExpenseReviewModal({ item, filesApi, api, archived, onClose, onSaved }:
       }
       setSaving(true); setError("");
       try {
+        if (detectedTotal !== null && baseCents + taxCents !== detectedTotal) {
+          const accepted = await confirm({ title: "Revisar diferencia de importes", message: "El total indicado difiere del detectado por la IA. Compruébalo con el original antes de guardar.", confirmLabel: "Guardar importe comprobado" });
+          if (!accepted) return;
+        }
         await api.saveExpenseReview(item.projectId, item.id, { expectedRevision: item.revision, supplierName: supplier,
           documentKind: kind, baseCents, taxCents, lines: lines.map((line, index) => ({
             description: line.description, category: line.category, grossCents: amounts[index]!,
@@ -179,10 +208,13 @@ function ExpenseReviewModal({ item, filesApi, api, archived, onClose, onSaved }:
       finally { setSaving(false); }
     }}>
       <Button type="button" variant="ghost" onClick={() => void download()}>Descargar original</Button>
+      {analysis.data && <Button type="button" variant="ghost" disabled={saving || analyzing} loading={analyzing} onClick={() => void analyze()}>Leer con IA</Button>}
+      {suggested && <p role="status">Propuesta de IA. Comprueba los campos con el original.{detectedTotal !== null && ` Total detectado: ${formatMoney(detectedTotal / 100)}.`}</p>}
       {previewUrl && <img className="finance-expense-preview" src={previewUrl} alt="Justificante original" />}
-      <fieldset disabled={readOnly || saving} className="finance-expense-fields">
+      <fieldset disabled={readOnly || saving || analyzing} className="finance-expense-fields">
         <label>Proveedor o profesional<input required maxLength={160} value={supplier} onChange={event => setSupplier(event.target.value)} /></label>
-        <label>Tipo de documento<select value={kind} onChange={event => setKind(event.target.value as typeof kind)}>
+        <label>Tipo de documento<select required value={kind} onChange={event => setKind(event.target.value as typeof kind)}>
+          <option value="">Selecciona el tipo</option>
           <option value="expense_receipt">Ticket o justificante</option><option value="supplier_invoice">Factura</option>
         </select></label>
         <label>Base (€)<input required inputMode="decimal" value={base} onChange={event => setBase(event.target.value)} /></label>
@@ -199,7 +231,7 @@ function ExpenseReviewModal({ item, filesApi, api, archived, onClose, onSaved }:
         {!readOnly && <Button type="button" variant="ghost" disabled={lines.length >= 100} onClick={() => setLines(current => [...current, emptyLine()])}>Añadir concepto</Button>}
       </fieldset>
       {error && <p role="alert">{error}</p>}
-      {!readOnly && <Button type="submit" loading={saving} disabled={saving}>Guardar desglose</Button>}
+      {!readOnly && <Button type="submit" loading={saving} disabled={saving || analyzing}>Guardar desglose</Button>}
     </form>
   </Modal>;
 }

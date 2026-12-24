@@ -25,6 +25,14 @@ export interface ExpenseReviewLine {
   category: ExpenseCategory;
   grossCents: number;
 }
+export interface ExpenseSuggestion {
+  supplierName: string | null;
+  documentKind: "supplier_invoice" | "expense_receipt" | null;
+  baseCents: number | null;
+  taxCents: number | null;
+  grossCents: number | null;
+  lines: Array<Omit<ExpenseReviewLine, "grossCents"> & { grossCents: number | null }>;
+}
 
 /** HOG-FIN-012. Reviewed line amounts must reconcile with the original total. */
 export function expenseReviewTotal(lines: readonly ExpenseReviewLine[]): number {

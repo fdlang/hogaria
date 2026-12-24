@@ -1,4 +1,8 @@
-import type { ExpenseCapture, ExpenseCaptureStatus } from "@reformapro/domain";
+import type { ExpenseCapture, ExpenseCaptureStatus, ExpenseSuggestion } from "@reformapro/domain";
+
+export interface ExpenseAnalyzer {
+  analyze(bytes: Uint8Array, mime: string): Promise<ExpenseSuggestion>;
+}
 
 export type NewExpenseCapture = Pick<ExpenseCapture, "id" | "projectId" | "fileId" | "contentSha256" | "status" | "createdBy">;
 export type ExpenseCaptureListItem = ExpenseCapture & { fileName: string; mimeType: string };
@@ -6,6 +10,7 @@ export interface ExpenseCapturePage { items: ExpenseCaptureListItem[]; total: nu
 export interface ExpenseCapturePageQuery { projectId: number; page: number; limit: number; status?: ExpenseCaptureStatus; }
 
 export interface ExpenseCaptureStore {
+  find(projectId: number, id: string): Promise<ExpenseCapture | null>;
   confirm(input: ConfirmExpense): Promise<string>;
   hasFile(fileId: number): Promise<boolean>;
   saveReview(projectId: number, id: string, revision: number, actorId: number, review: ExpenseReview): Promise<void>;

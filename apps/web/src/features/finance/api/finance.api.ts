@@ -1,6 +1,6 @@
 import { ApiClient } from "@/shared/lib/api-client";
 import { ApiContractError, isRecord } from "@/shared/lib/contracts";
-import { EXPENSE_CATEGORIES, type ExpenseReviewLine } from "@reformapro/domain";
+import { EXPENSE_CATEGORIES, type ExpenseReviewLine, type ExpenseSuggestion } from "@reformapro/domain";
 
 export type PartyKind = "client" | "supplier" | "professional" | "other";
 export type ObligationStatus = "draft" | "posted" | "voided";
@@ -172,6 +172,24 @@ function allocationHistory(value: unknown): value is CashAllocationHistoryDTO {
 
 export class FinanceApi {
   constructor(private readonly http: ApiClient) {}
+  async expenseAnalysisAvailable(signal?: AbortSignal): Promise<boolean> {
+    const result = await this.http.get("/finance/expense-captures/analysis-availability", signal);
+    if (!isRecord(result) || typeof result.enabled !== "boolean") throw new ApiContractError("la disponibilidad de lectura");
+    return result.enabled;
+  }
+  async suggestExpense(projectId: number, id: string, expectedRevision: number): Promise<ExpenseSuggestion> {
+    const result = await this.http.request<unknown>(`/finance/projects/${projectId}/expense-captures/${encodeURIComponent(id)}/suggestion`, {
+      method: "POST", body: { expectedRevision, confirm: true }, timeoutMs: 55_000,
+    });
+    if (!isRecord(result) || !nullableString(result.supplierName) ||
+      ![null, "supplier_invoice", "expense_receipt"].includes(result.documentKind as ExpenseSuggestion["documentKind"]) ||
+      ![result.baseCents, result.taxCents, result.grossCents].every(nullableInteger) ||
+      !Array.isArray(result.lines) || result.lines.length > 100 || !result.lines.every(line => isRecord(line) &&
+        typeof line.description === "string" && EXPENSE_CATEGORIES.some(category => category === line.category) && nullableInteger(line.grossCents))) {
+      throw new ApiContractError("la propuesta de desglose");
+    }
+    return result as unknown as ExpenseSuggestion;
+  }
   async parties(query: Query, signal?: AbortSignal): Promise<FinancePage<FinancialPartyDTO>> { return page(await this.http.get(`/finance/parties?${params(query)}`, signal), party, "las contrapartes"); }
   async obligations(query: Query, signal?: AbortSignal): Promise<FinancePage<FinancialObligationDTO>> { return page(await this.http.get(`/finance/obligations?${params(query)}`, signal), obligation, "las obligaciones financieras"); }
   async movements(query: Query, signal?: AbortSignal): Promise<FinancePage<CashMovementDTO>> { return page(await this.http.get(`/finance/movements?${params(query)}`, signal), movement, "los movimientos de caja"); }

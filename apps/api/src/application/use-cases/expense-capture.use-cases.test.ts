@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { ExpenseSuggestion } from "@reformapro/domain";
 import { Email } from "@reformapro/domain/value-objects";
 import { ForbiddenError, ValidationError } from "@reformapro/domain/errors";
 import type { User } from "@reformapro/domain/entities";
@@ -16,17 +17,36 @@ function setup(actor: User = admin, file: ProjectFile = {
   id: 9, projectId: 7, uploadedBy: 1, nombre: "ticket.jpg", tipo: "image/jpeg", tamaño: 100,
   storageKey: "projects/7/ticket.jpg", sensitive: true, classification: "reservado" as const,
   contentSha256: fingerprint, uploadedAt: new Date(),
-}) {
+}, analysis?: ConstructorParameters<typeof ExpenseCaptureUseCases>[5]) {
   const users = { findById: vi.fn(async () => actor) } as unknown as IUserRepository;
   const projects = { findById: vi.fn(async (id: number) => id === 7 ? project : null) } as unknown as IProjectRepository;
   const files = { findById: vi.fn(async (id: number) => id === 9 ? file : null) };
   const store = new MemoryExpenseCaptureStore();
   let sequence = 1;
-  const useCases = new ExpenseCaptureUseCases(users, projects, files, store, () => `00000000-0000-4000-8000-${String(sequence++).padStart(12, "0")}`);
+  const useCases = new ExpenseCaptureUseCases(users, projects, files, store, () => `00000000-0000-4000-8000-${String(sequence++).padStart(12, "0")}`, analysis);
   return { useCases, store, files };
 }
 
 describe("ExpenseCaptureUseCases", () => {
+  it("returns an explicit private analysis as an unpersisted suggestion", async () => {
+    const proposal: ExpenseSuggestion = { supplierName: "Proveedor", documentKind: "expense_receipt", baseCents: null, taxCents: null, grossCents: 121,
+      lines: [{ description: "Broca", category: "tools", grossCents: 121 }] };
+    const analyze = vi.fn(async () => proposal);
+    const bytes = new Uint8Array([1, 2]);
+    const storage = { get: vi.fn(async () => bytes) };
+    const check = vi.fn(async () => true);
+    const { useCases, store } = setup(admin, undefined, { analyzer: { analyze }, storage, gate: { check } });
+    const capture = await useCases.create(admin.id, { projectId: 7, fileId: 9 });
+    await expect(useCases.suggest(admin.id, 7, capture.id, { expectedRevision: 1 })).rejects.toBeInstanceOf(ValidationError);
+    await expect(useCases.suggest(admin.id, 7, capture.id, { expectedRevision: 99, confirm: true })).rejects.toThrow("ha cambiado");
+    expect(storage.get).not.toHaveBeenCalled();
+    await expect(useCases.suggest(admin.id, 7, capture.id, { expectedRevision: 1, confirm: true })).resolves.toEqual(proposal);
+    expect(analyze).toHaveBeenCalledWith(bytes, "image/jpeg");
+    await expect(store.find(7, capture.id)).resolves.toMatchObject({ status: "pending_analysis", revision: 1, reviewLines: [], obligationId: null });
+    check.mockResolvedValueOnce(false);
+    await expect(useCases.suggest(admin.id, 7, capture.id, { expectedRevision: 1, confirm: true })).rejects.toMatchObject({ code: "RATE_LIMIT" });
+    expect(analyze).toHaveBeenCalledTimes(1);
+  });
   it("saves categorized review lines only when the amounts reconcile and the revision matches", async () => {
     const { useCases } = setup();
     const capture = await useCases.create(admin.id, { projectId: 7, fileId: 9 });

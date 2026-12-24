@@ -8,6 +8,18 @@ type Request = HttpRequest & { actorId: number; query: Record<string, string>; p
 
 export function expenseCaptureController(useCases: ExpenseCaptureUseCases) {
   return {
+    analysisAvailability: async (request: Request): Promise<HttpResponse> => {
+      try {
+        return { status: 200, headers: { "Cache-Control": "no-store" }, body: await useCases.analysisAvailability(request.actorId) };
+      } catch (error) { return toHttpError(error); }
+    },
+    suggest: async (request: Request): Promise<HttpResponse> => {
+      try {
+        if (!request.body || typeof request.body !== "object" || Array.isArray(request.body)) throw new ValidationError("Objeto JSON obligatorio");
+        const result = await useCases.suggest(request.actorId, positiveId(request.params.projectId), request.params.id!, request.body as Record<string, unknown>);
+        return { status: 200, headers: { "Cache-Control": "no-store" }, body: result };
+      } catch (error) { return toHttpError(error); }
+    },
     confirm: async (request: Request): Promise<HttpResponse> => {
       try {
         if (!request.body || typeof request.body !== "object" || Array.isArray(request.body)) throw new ValidationError("Objeto JSON obligatorio");

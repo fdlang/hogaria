@@ -62,6 +62,10 @@ async function confirmedRetry(capture: ExpenseCapture, input: ConfirmExpense, fi
 
 export class PostgresExpenseCaptureStore implements ExpenseCaptureStore {
   constructor(private readonly pool: Pool) {}
+  async find(projectId: number, id: string) {
+    const row = (await this.pool.query("SELECT * FROM expense_captures WHERE project_id=$1 AND id=$2", [projectId, id])).rows[0];
+    return row ? map(row) : null;
+  }
   async confirm(input: ConfirmExpense) {
     const client = await this.pool.connect();
     try {
@@ -140,6 +144,10 @@ export class MemoryExpenseCaptureStore implements ExpenseCaptureStore {
   private readonly items = new Map<string, ExpenseCapture>();
   private confirmationQueue: Promise<unknown> = Promise.resolve();
   constructor(private readonly finance?: ProjectFinanceStore) {}
+  async find(projectId: number, id: string) {
+    const capture = this.items.get(id);
+    return capture?.projectId === projectId ? capture : null;
+  }
   confirm(input: ConfirmExpense): Promise<string> {
     const result = this.confirmationQueue.then(() => this.confirmInMemory(input));
     this.confirmationQueue = result.catch(() => undefined);
