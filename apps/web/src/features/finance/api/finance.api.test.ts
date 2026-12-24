@@ -121,4 +121,18 @@ describe("FinanceApi", () => {
     expect(post).toHaveBeenCalledWith("/finance/attachments/a1/remove", { expectedRevision: 1, reason: "Vínculo incorrecto" });
     await expect(new FinanceApi({ get: vi.fn(async () => [{ id: "broken" }]) } as never).financialAttachments(7)).rejects.toBeInstanceOf(ApiContractError);
   });
+
+  it("keeps uploaded expense evidence pending until human review", async () => {
+    const row = { id: "e1", projectId: 7, fileId: 12, fileName: "ticket.jpg", mimeType: "image/jpeg", status: "pending_analysis",
+      category: null, documentKind: null, supplierName: null, documentNumber: null, issuedOn: null, baseCents: null, taxCents: null,
+      grossCents: null, confidenceBasisPoints: null, obligationId: null, revision: 1, reviewLines: [],
+      createdAt: "2026-12-23T10:00:00.000Z", updatedAt: "2026-12-23T10:00:00.000Z" };
+    const get = vi.fn(async () => ({ items: [row], total: 1, page: 1, limit: 20, pages: 1 }));
+    const post = vi.fn(async () => row);
+    const api = new FinanceApi({ get, post } as never);
+    await expect(api.expenseCaptures(7)).resolves.toMatchObject({ total: 1, items: [{ status: "pending_analysis" }] });
+    expect(get).toHaveBeenCalledWith("/finance/expense-captures?projectId=7&page=1&limit=20", undefined);
+    await expect(api.createExpenseCapture(7, 12)).resolves.toMatchObject({ fileId: 12, status: "pending_analysis" });
+    expect(post).toHaveBeenCalledWith("/finance/expense-captures", { projectId: 7, fileId: 12 });
+  });
 });

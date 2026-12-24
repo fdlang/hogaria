@@ -1,0 +1,205 @@
+import { useEffect, useState } from "react";
+import { EXPENSE_CATEGORIES, type ExpenseCategory } from "@reformapro/domain";
+import type { ProjectDTO } from "@/features/projects/api/projects.api";
+import type { FilesApi } from "@/features/files/api/files.api";
+import { useResource } from "@/shared/hooks/useResource";
+import { Badge, Button, Modal } from "@/shared/ui";
+import { useNotifications } from "@/shared/ui/notifications";
+import { useConfirm } from "@/shared/ui/confirm";
+import { formatMoney } from "@/shared/lib/formatters";
+import type { ExpenseCaptureDTO, ExpenseCaptureStatus, FinanceApi } from "../api/finance.api";
+import { eurosToCents } from "../finance-form";
+
+const status: Record<ExpenseCaptureStatus, { label: string; color: string }> = {
+  pending_analysis: { label: "Pendiente de revisión", color: "#8b674f" },
+  processing: { label: "Analizando", color: "#a36a42" },
+  review_required: { label: "Desglose guardado", color: "#a36a42" },
+  approved: { label: "Confirmado", color: "#47715c" },
+  rejected: { label: "Descartado", color: "#71685e" },
+  failed: { label: "No se pudo analizar", color: "#a5463e" },
+};
+
+export function ExpenseCapturePanel({ api, filesApi, project }: { api: FinanceApi; filesApi: FilesApi; project: ProjectDTO }) {
+  const [open, setOpen] = useState(false); const [file, setFile] = useState<File | null>(null); const [saving, setSaving] = useState(false);
+  const [uploadedId, setUploadedId] = useState<number | null>(null);
+  const [page, setPage] = useState(1);
+  const [review, setReview] = useState<ExpenseCaptureDTO | null>(null);
+  const [posting, setPosting] = useState<ExpenseCaptureDTO | null>(null);
+  const [version, setVersion] = useState(0); const { push } = useNotifications();
+  const captures = useResource(signal => api.expenseCaptures(project.id, signal, page), [api, project.id, version, page]);
+  const submit = async () => {
+    if (!file) return;
+    setSaving(true);
+    try {
+      const fileId = uploadedId ?? (await filesApi.upload(project.id, file, true, "reservado")).id;
+      setUploadedId(fileId);
+      const capture = await api.createExpenseCapture(project.id, fileId);
+      setOpen(false); setFile(null); setUploadedId(null); setPage(1); setVersion(value => value + 1);
+      push(capture.fileId === fileId ? "Justificante guardado para revisión." : "Este justificante ya está en la bandeja.", "success");
+    } catch (cause) { push((cause as { message?: string }).message ?? "No se pudo guardar el justificante.", "error"); }
+    finally { setSaving(false); }
+  };
+  return <section className="finance-capture-panel">
+    <div className="finance-section-heading"><div><h3>Justificantes de gasto</h3><p>Adjunta tickets y facturas de esta obra y prepara su desglose.</p></div><Button small disabled={Boolean(project.archivedAt)} onClick={() => setOpen(true)}>Subir justificante</Button></div>
+    {captures.loading && <p role="status">Cargando justificantes…</p>}
+    {captures.error && <p role="alert" className="finance-form__notice">{captures.error} <Button small variant="ghost" onClick={() => void captures.refresh()}>Reintentar</Button></p>}
+    {!captures.loading && !captures.error && captures.data?.items.length === 0 && <p className="finance-capture-panel__empty">Todavía no hay tickets ni facturas pendientes.</p>}
+    {captures.data && captures.data.items.length > 0 && <ul className="finance-capture-list">{captures.data.items.map(item => <li key={item.id}>
+      <span><strong>{item.fileName}</strong><Badge color={status[item.status].color}>{status[item.status].label}</Badge></span>
+      <div className="finance-row-actions">
+        <Button small variant="ghost" onClick={() => setReview(item)}>Ver justificante</Button>
+        {!project.archivedAt && item.status === "review_required" && item.reviewLines.length > 0 &&
+          <Button small onClick={() => setPosting(item)}>Registrar gasto</Button>}
+      </div>
+    </li>)}</ul>}
+    {captures.data && captures.data.pages > 1 && <nav className="private-pagination finance-pagination" aria-label="Páginas de justificantes">
+      <Button small variant="ghost" disabled={page <= 1 || captures.loading} onClick={() => setPage(page - 1)}>Anterior</Button>
+      <span>Página {page} de {captures.data.pages}</span>
+      <Button small variant="ghost" disabled={page >= captures.data.pages || captures.loading} onClick={() => setPage(page + 1)}>Siguiente</Button>
+    </nav>}
+    {review && <ExpenseReviewModal item={review} filesApi={filesApi} api={api} archived={Boolean(project.archivedAt)}
+      onClose={() => setReview(null)} onSaved={() => { setReview(null); void captures.refresh(); push("Desglose guardado para revisión contable.", "success"); }} />}
+    {posting && <ConfirmExpenseModal item={posting} api={api} onClose={() => setPosting(null)}
+      onPosted={() => { setPosting(null); void captures.refresh(); push("Gasto registrado en los documentos de la obra.", "success"); }} />}
+    {open && <Modal open onClose={() => !saving && setOpen(false)} title="Digitalizar ticket o factura" width={560}>
+      <div className="finance-form"><p className="finance-form__intro">Selecciona una imagen nítida o un PDF. El original quedará reservado y solo será visible para administración.</p>
+        <label className="finance-upload-field"><span>Archivo privado (hasta 3 MB)</span><input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" disabled={saving} onChange={event => { setFile(event.target.files?.[0] ?? null); setUploadedId(null); }} /></label>
+        <div className="finance-form__actions"><Button variant="ghost" disabled={saving} onClick={() => setOpen(false)}>Cancelar</Button><Button loading={saving} disabled={!file || saving} onClick={() => void submit()}>Guardar justificante</Button></div>
+      </div>
+    </Modal>}
+  </section>;
+}
+
+function ConfirmExpenseModal({ item, api, onClose, onPosted }: {
+  item: ExpenseCaptureDTO; api: FinanceApi; onClose: () => void; onPosted: () => void;
+}) {
+  const [search, setSearch] = useState(item.supplierName ?? "");
+  const [partyId, setPartyId] = useState("");
+  const [reference, setReference] = useState(item.documentNumber ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const confirm = useConfirm();
+  const parties = useResource(signal => api.parties({ page: 1, limit: 20, search: search.trim(), status: "active" }, signal), [api, search]);
+  const eligible = parties.data?.items.filter(party => party.kind !== "client") ?? [];
+  return <Modal open onClose={() => { if (!busy) onClose(); }} title="Registrar gasto de la obra" width={560}>
+    <form className="finance-form" onSubmit={async event => {
+      event.preventDefault();
+      if (busy || !eligible.some(party => party.id === partyId) || !reference.trim()) return;
+      setBusy(true); setError("");
+      try {
+        const accepted = await confirm({ title: "Confirmar gasto", message: "El documento se incorporará al coste real de la obra. El pago se registra por separado.", confirmLabel: "Registrar gasto" });
+        if (!accepted) return;
+        await api.confirmExpense(item.projectId, item.id, { expectedRevision: item.revision, partyId, reference: reference.trim() });
+        onPosted();
+      } catch (cause) { setError((cause as Error).message); }
+      finally { setBusy(false); }
+    }}>
+      <p><strong>{formatMoney((item.grossCents ?? 0) / 100)}</strong> · {item.fileName}</p>
+      <fieldset disabled={busy} className="finance-expense-fields">
+        <label>Buscar contraparte<input value={search} onChange={event => { setSearch(event.target.value); setPartyId(""); }} /></label>
+        <label>Contraparte financiera<select required value={partyId} onChange={event => setPartyId(event.target.value)} disabled={parties.loading}>
+          <option value="">{parties.loading ? "Buscando…" : "Selecciona un proveedor o profesional"}</option>
+          {eligible.map(party => <option key={party.id} value={party.id}>{party.name}</option>)}
+        </select></label>
+        {parties.error && <p role="alert">{parties.error} <Button type="button" small variant="ghost" onClick={() => void parties.refresh()}>Reintentar</Button></p>}
+        {!parties.loading && !parties.error && !eligible.length && <p>Prueba con otro nombre o crea la contraparte en Control económico.</p>}
+        {parties.data && parties.data.pages > 1 && <p>Afina la búsqueda para encontrar la contraparte.</p>}
+        <label>Referencia del ticket o factura<input required maxLength={160} value={reference} onChange={event => setReference(event.target.value)} /></label>
+      </fieldset>
+      {error && <p role="alert">{error}</p>}
+      <Button type="submit" loading={busy} disabled={busy || parties.loading || !partyId || !reference.trim()}>Registrar gasto</Button>
+    </form>
+  </Modal>;
+}
+
+const categoryLabels: Record<ExpenseCategory, string> = {
+  materials: "Materiales", tools: "Herramientas", fuel: "Combustible",
+  professional_services: "Profesionales", transport: "Transporte", other: "Otros",
+};
+const euros = (cents: number | null) => cents === null ? "" : (cents / 100).toFixed(2);
+const emptyLine = () => ({ description: "", category: "materials" as ExpenseCategory, amount: "" });
+
+function ExpenseReviewModal({ item, filesApi, api, archived, onClose, onSaved }: {
+  item: ExpenseCaptureDTO; filesApi: FilesApi; api: FinanceApi; archived: boolean; onClose: () => void; onSaved: () => void;
+}) {
+  const [supplier, setSupplier] = useState(item.supplierName ?? "");
+  const [kind, setKind] = useState(item.documentKind ?? "expense_receipt");
+  const [base, setBase] = useState(euros(item.baseCents));
+  const [tax, setTax] = useState(euros(item.taxCents));
+  const [lines, setLines] = useState(item.reviewLines.length ? item.reviewLines.map(line => ({
+    description: line.description, category: line.category, amount: euros(line.grossCents),
+  })) : [emptyLine()]);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const readOnly = archived || !["pending_analysis", "review_required"].includes(item.status);
+  useEffect(() => {
+    if (!["image/jpeg", "image/png", "image/webp"].includes(item.mimeType)) return;
+    let active = true;
+    let objectUrl: string | undefined;
+    void filesApi.download(item.fileId).then(blob => {
+      if (!active) return;
+      objectUrl = URL.createObjectURL(blob);
+      setPreviewUrl(objectUrl);
+    }).catch(() => { if (active) setError("No se pudo mostrar la imagen. Puedes reintentar con «Descargar original»."); });
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [filesApi, item.fileId, item.mimeType]);
+  const updateLine = (index: number, patch: Partial<ReturnType<typeof emptyLine>>) =>
+    setLines(current => current.map((line, position) => position === index ? { ...line, ...patch } : line));
+  const download = async () => {
+    try {
+      const url = URL.createObjectURL(await filesApi.download(item.fileId));
+      const link = document.createElement("a");
+      link.href = url; link.download = item.fileName; link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (cause) { setError((cause as Error).message); }
+  };
+  return <Modal open onClose={() => { if (!saving) onClose(); }} title="Revisar justificante" width={720}>
+    <form className="finance-form" onSubmit={async event => {
+      event.preventDefault();
+      if (saving || readOnly) return;
+      const baseCents = eurosToCents(base);
+      const taxCents = eurosToCents(tax);
+      const amounts = lines.map(line => eurosToCents(line.amount));
+      if (baseCents === null || taxCents === null || amounts.some(amount => amount === null)) {
+        setError("Introduce los importes en euros con hasta dos decimales.");
+        return;
+      }
+      setSaving(true); setError("");
+      try {
+        await api.saveExpenseReview(item.projectId, item.id, { expectedRevision: item.revision, supplierName: supplier,
+          documentKind: kind, baseCents, taxCents, lines: lines.map((line, index) => ({
+            description: line.description, category: line.category, grossCents: amounts[index]!,
+          })) });
+        onSaved();
+      } catch (cause) { setError((cause as Error).message); }
+      finally { setSaving(false); }
+    }}>
+      <Button type="button" variant="ghost" onClick={() => void download()}>Descargar original</Button>
+      {previewUrl && <img className="finance-expense-preview" src={previewUrl} alt="Justificante original" />}
+      <fieldset disabled={readOnly || saving} className="finance-expense-fields">
+        <label>Proveedor o profesional<input required maxLength={160} value={supplier} onChange={event => setSupplier(event.target.value)} /></label>
+        <label>Tipo de documento<select value={kind} onChange={event => setKind(event.target.value as typeof kind)}>
+          <option value="expense_receipt">Ticket o justificante</option><option value="supplier_invoice">Factura</option>
+        </select></label>
+        <label>Base (€)<input required inputMode="decimal" value={base} onChange={event => setBase(event.target.value)} /></label>
+        <label>IVA (€)<input required inputMode="decimal" value={tax} onChange={event => setTax(event.target.value)} /></label>
+        {lines.map((line, index) => <fieldset key={index} className="finance-expense-fields">
+          <legend>Concepto {index + 1}</legend>
+          <label>Descripción<input required maxLength={240} value={line.description} onChange={event => updateLine(index, { description: event.target.value })} /></label>
+          <label>Categoría<select value={line.category} onChange={event => updateLine(index, { category: event.target.value as ExpenseCategory })}>
+            {EXPENSE_CATEGORIES.map(value => <option key={value} value={value}>{categoryLabels[value]}</option>)}
+          </select></label>
+          <label>Importe con IVA (€)<input required inputMode="decimal" value={line.amount} onChange={event => updateLine(index, { amount: event.target.value })} /></label>
+          {!readOnly && lines.length > 1 && <Button type="button" small variant="ghost" onClick={() => setLines(current => current.filter((_, position) => position !== index))}>Quitar concepto</Button>}
+        </fieldset>)}
+        {!readOnly && <Button type="button" variant="ghost" disabled={lines.length >= 100} onClick={() => setLines(current => [...current, emptyLine()])}>Añadir concepto</Button>}
+      </fieldset>
+      {error && <p role="alert">{error}</p>}
+      {!readOnly && <Button type="submit" loading={saving} disabled={saving}>Guardar desglose</Button>}
+    </form>
+  </Modal>;
+}

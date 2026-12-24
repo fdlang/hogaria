@@ -5,6 +5,7 @@ import type { Pool } from "pg";
 import { ConflictError } from "@reformapro/domain/errors";
 import { applyMigrations, MIGRATIONS } from "../../../scripts/migrations.mjs";
 import { MemoryProjectFinanceStore, PostgresProjectFinanceStore } from "./postgresProjectFinanceStore.js";
+import { PostgresExpenseCaptureStore } from "./postgresExpenseCaptureStore.js";
 
 let database: PGlite | undefined;
 
@@ -236,6 +237,23 @@ describe("project finance migration", () => {
     `)).rejects.toThrow("contraparte");
 
     const store = new PostgresProjectFinanceStore(adapter as unknown as Pool);
+    const captures = new PostgresExpenseCaptureStore(adapter as unknown as Pool);
+    const fingerprint = "a".repeat(64);
+    await database.query("INSERT INTO project_files(id,project_id,payload) VALUES(902,1,$1)", [{
+      nombre: "ticket.jpg", tipo: "image/jpeg", sensitive: true, classification: "reservado", contentSha256: fingerprint,
+    }]);
+    const capture = { id: "00000000-0000-4000-8000-000000000095", projectId: 1, fileId: 902, contentSha256: fingerprint,
+      status: "pending_analysis", createdBy: 1 } as const;
+    await expect(captures.add({ ...capture, fileId: 901 })).rejects.toBeInstanceOf(ConflictError);
+    await captures.add(capture);
+    await expect(captures.add({ ...capture, id: "00000000-0000-4000-8000-000000000096" })).resolves.toMatchObject({ id: capture.id });
+    const review = { supplierName: "Proveedor", documentKind: "expense_receipt", baseCents: 100, taxCents: 21, grossCents: 121,
+      reviewLines: [{ description: "Broca", category: "tools", grossCents: 121 }] } as const;
+    await captures.saveReview(1, capture.id, 1, 1, { ...review, reviewLines: [...review.reviewLines] });
+    await expect(captures.list({ projectId: 1, page: 1, limit: 20 })).resolves.toMatchObject({
+      items: [{ fileName: "ticket.jpg", reviewLines: review.reviewLines, revision: 2, obligationId: null }],
+    });
+    await expect(database.query("UPDATE project_files SET payload=payload || '{\"deleting\":true}' WHERE id=902")).rejects.toThrow("histórico");
     await expect(store.listFinancialAttachments(1)).resolves.toMatchObject([{ fileId: 900, kind: "offer", fileName: "oferta.pdf" }]);
     await expect(store.removeFinancialAttachment("00000000-0000-4000-8000-000000000092", 1, 1, "2026-12-11T13:00:00.000Z", "Oferta vinculada por error"))
       .resolves.toMatchObject({ revision: 2, removalReason: "Oferta vinculada por error" });
@@ -392,6 +410,27 @@ describe("project finance migration", () => {
       SET status='voided',voided_at=now(),void_reason='Contrato corregido',revision=revision+1
       WHERE id='00000000-0000-4000-8000-000000000002'
     `);
+    const expenseConfirmation = {
+      projectId: 1, id: capture.id, revision: 2, actorId: 1,
+      partyId: "00000000-0000-4000-8000-000000000007",
+      reference: "TICKET-902", obligationId: "00000000-0000-4000-8000-000000000097",
+      attachmentId: "00000000-0000-4000-8000-000000000098", at: "2026-12-24T10:00:00.000Z",
+    };
+    const beforeExpense = await store.summaryInput(1);
+    await expect(captures.confirm({ ...expenseConfirmation, revision: 1 })).rejects.toBeInstanceOf(ConflictError);
+    await expect(captures.confirm({ ...expenseConfirmation, partyId: "00000000-0000-4000-8000-000000000001" })).rejects.toBeInstanceOf(ConflictError);
+    await expect(captures.confirm(expenseConfirmation)).resolves.toBe(expenseConfirmation.obligationId);
+    await expect(captures.confirm(expenseConfirmation)).resolves.toBe(expenseConfirmation.obligationId);
+    await expect(captures.confirm({ ...expenseConfirmation, reference: "OTRA" })).rejects.toBeInstanceOf(ConflictError);
+    await expect(store.obligation(expenseConfirmation.obligationId)).resolves.toMatchObject({ status: "posted", grossCents: 121 });
+    await expect(store.listFinancialAttachments(1)).resolves.toMatchObject([
+      { fileId: 902, targetId: expenseConfirmation.obligationId, kind: "expense_receipt" },
+    ]);
+    await expect(store.summaryInput(1)).resolves.toMatchObject({
+      incurredCostNetCents: beforeExpense.incurredCostNetCents + 100,
+      supplierObligationsGrossCents: beforeExpense.supplierObligationsGrossCents + 121,
+      supplierPaymentsCents: beforeExpense.supplierPaymentsCents,
+    });
     await database.query("UPDATE projects SET payload=jsonb_set(payload,'{archivedAt}',to_jsonb('2026-12-12T13:00:00.000Z'::text)) WHERE id=1");
     await expect(store.transaction(repository => repository.cancelCostPlanVersion(
       '00000000-0000-4000-8000-000000000028', 4, '2026-12-12T13:01:00.000Z', 'Corrección posterior al archivo',

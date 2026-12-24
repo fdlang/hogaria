@@ -39,6 +39,7 @@ export const MIGRATIONS = [
   "project-finance-client-credits.sql",
   "project-finance-cost-plan-details.sql",
   "project-finance-attachments.sql",
+  "project-finance-expense-captures.sql",
 ];
 
 const sha256 = (sql) => createHash("sha256").update(sql).digest("hex");

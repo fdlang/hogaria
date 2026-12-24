@@ -1,0 +1,105 @@
+import { EXPENSE_CAPTURE_STATUSES, expenseReviewTotal, isExpenseCaptureHash, type ExpenseCaptureStatus, type ExpenseReviewLine } from "@reformapro/domain";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@reformapro/domain/errors";
+import type { IProjectRepository, IUserRepository } from "@reformapro/domain/repositories";
+import type { IFileRepository } from "./file.use-cases.js";
+import type { ExpenseCaptureStore } from "./expense-capture.ports.js";
+
+const SUPPORTED_DOCUMENT_MIMES = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
+
+function positiveInteger(value: unknown, field: string, maximum = Number.MAX_SAFE_INTEGER): number {
+  const parsed = typeof value === "string" && value.trim() ? Number(value) : value;
+  if (!Number.isSafeInteger(parsed) || Number(parsed) < 1 || Number(parsed) > maximum) throw new ValidationError("Valor no válido", field);
+  return Number(parsed);
+}
+
+export class ExpenseCaptureUseCases {
+  constructor(
+    private readonly users: IUserRepository,
+    private readonly projects: IProjectRepository,
+    private readonly files: Pick<IFileRepository, "findById">,
+    private readonly store: ExpenseCaptureStore,
+    private readonly newId: () => string,
+  ) {}
+
+  private async admin(actorId: number) {
+    const actor = await this.users.findById(positiveInteger(actorId, "actorId"));
+    if (!actor?.activo || actor.rol !== "admin") throw new ForbiddenError();
+    return actor;
+  }
+
+  async list(actorId: number, input: Record<string, unknown>) {
+    await this.admin(actorId);
+    const projectId = positiveInteger(input.projectId, "projectId");
+    if (!await this.projects.findById(projectId)) throw new NotFoundError("Obra");
+    const page = input.page == null || input.page === "" ? 1 : positiveInteger(input.page, "page", 100_000);
+    const limit = input.limit == null || input.limit === "" ? 20 : positiveInteger(input.limit, "limit", 100);
+    let status: ExpenseCaptureStatus | undefined;
+    if (input.status != null && input.status !== "") {
+      if (typeof input.status !== "string" || !EXPENSE_CAPTURE_STATUSES.includes(input.status as ExpenseCaptureStatus)) throw new ValidationError("Estado no válido", "status");
+      status = input.status as ExpenseCaptureStatus;
+    }
+    return this.store.list({ projectId, page, limit, ...(status ? { status } : {}) });
+  }
+
+  async create(actorId: number, input: Record<string, unknown>) {
+    const actor = await this.admin(actorId);
+    const projectId = positiveInteger(input.projectId, "projectId");
+    const project = await this.projects.findById(projectId);
+    if (!project) throw new NotFoundError("Obra");
+    if (project.archivedAt) throw new ConflictError("La obra está archivada");
+    const fileId = positiveInteger(input.fileId, "fileId");
+    const file = await this.files.findById(fileId);
+    if (!file || file.projectId !== projectId || file.deleting) throw new NotFoundError("Archivo");
+    if (!file.sensitive || file.classification !== "reservado") throw new ValidationError("El justificante debe ser un archivo privado reservado", "fileId");
+    if (!SUPPORTED_DOCUMENT_MIMES.has(file.tipo)) throw new ValidationError("Formato de justificante no compatible", "fileId");
+    const contentSha256 = file.contentSha256 ?? "";
+    if (!isExpenseCaptureHash(contentSha256)) throw new ValidationError("Vuelve a subir el archivo para generar su huella de seguridad", "fileId");
+    const existing = await this.store.findActiveByHash(projectId, contentSha256);
+    if (existing) return existing;
+    return this.store.add({ id: this.newId(), projectId, fileId, contentSha256, status: "pending_analysis", createdBy: actor.id });
+  }
+
+  async saveReview(actorId: number, projectId: number, id: string, input: Record<string, unknown>) {
+    await this.admin(actorId);
+    const project = await this.projects.findById(projectId);
+    if (!project) throw new NotFoundError("Obra");
+    if (project.archivedAt) throw new ConflictError("La obra está archivada");
+    if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id)) throw new ValidationError("Justificante inválido");
+    const revision = positiveInteger(input.expectedRevision, "expectedRevision");
+    const supplierName = typeof input.supplierName === "string" ? input.supplierName.trim() : "";
+    const { documentKind, baseCents, taxCents, lines } = input;
+    if (!supplierName || supplierName.length > 160 || (documentKind !== "supplier_invoice" && documentKind !== "expense_receipt")) {
+      throw new ValidationError("Indica el proveedor y el tipo de documento");
+    }
+    if (typeof baseCents !== "number" || !Number.isSafeInteger(baseCents) || baseCents < 0 ||
+      typeof taxCents !== "number" || !Number.isSafeInteger(taxCents) || taxCents < 0 || !Array.isArray(lines) || lines.length > 100) {
+      throw new ValidationError("Revisa los importes y los conceptos");
+    }
+    const reviewLines = lines.map((line: unknown) => {
+      if (!line || typeof line !== "object") throw new ValidationError("Concepto inválido");
+      const { description, category, grossCents } = line as ExpenseReviewLine;
+      if (typeof description !== "string") throw new ValidationError("Descripción inválida");
+      return { description: description.trim(), category, grossCents };
+    });
+    let grossCents: number;
+    try { grossCents = expenseReviewTotal(reviewLines); }
+    catch (error) { throw new ValidationError((error as Error).message); }
+    if (baseCents + taxCents !== grossCents) throw new ValidationError("Los conceptos deben sumar la base más el IVA del documento");
+    await this.store.saveReview(projectId, id, revision, actorId, { supplierName, documentKind, baseCents, taxCents, grossCents, reviewLines });
+  }
+
+  async confirm(actorId: number, projectId: number, id: string, input: Record<string, unknown>) {
+    await this.admin(actorId);
+    const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
+    const partyId = typeof input.partyId === "string" ? input.partyId : "";
+    const reference = typeof input.reference === "string" ? input.reference.trim() : "";
+    if (!uuid.test(id) || !uuid.test(partyId)) throw new ValidationError("Selecciona una contraparte válida");
+    if (input.confirm !== true || !reference || reference.length > 160) throw new ValidationError("Indica la referencia y confirma el gasto");
+    const project = await this.projects.findById(projectId);
+    if (!project) throw new NotFoundError("Obra");
+    if (project.archivedAt) throw new ConflictError("La obra está archivada");
+    const revision = positiveInteger(input.expectedRevision, "expectedRevision");
+    return { obligationId: await this.store.confirm({ projectId, id, revision, actorId, partyId, reference,
+      obligationId: this.newId(), attachmentId: this.newId(), at: new Date().toISOString() }) };
+  }
+}

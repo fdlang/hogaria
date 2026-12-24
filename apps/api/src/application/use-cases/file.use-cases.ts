@@ -15,6 +15,7 @@ import { PermissionPolicy, Profesion } from "@reformapro/domain/services";
 import type { UserRole } from "@reformapro/domain/entities";
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRef, PDFStream, type PDFObject } from "pdf-lib";
 import { ClientContext } from "./auth.use-cases.js";
+import { createHash } from "node:crypto";
 
 export interface ProjectFile {
   id: number;
@@ -26,6 +27,7 @@ export interface ProjectFile {
   storageKey: string;  // S3 key
   sensitive: boolean;
   classification?: "publico" | "tecnico" | "contrato" | "factura" | "reservado";
+  contentSha256?: string;
   deleting?: boolean;
   uploadedAt: Date;
 }
@@ -137,6 +139,7 @@ export class UploadFileUseCase {
 
     // Metadata alone is never accepted: persist exactly the bytes selected in the browser.
     const bytes = await validateUploadedFile(cmd.contenidoBase64, cmd.nombre, cmd.tipo, cmd.tamaño);
+    const contentSha256 = createHash("sha256").update(bytes).digest("hex");
     const storageKey = createStorageKey("projects", cmd.projectId, cmd.nombre.trim());
     await this.cleanupQueue.stage(storageKey);
     let stored: { key: string };
@@ -157,6 +160,7 @@ export class UploadFileUseCase {
       storageKey: stored.key,
       sensitive: cmd.sensitive,
       classification: classification as ProjectFile["classification"] & string,
+      contentSha256,
       uploadedAt: new Date(),
       });
     } catch (error) {

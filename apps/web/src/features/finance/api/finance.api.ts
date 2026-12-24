@@ -1,5 +1,6 @@
 import { ApiClient } from "@/shared/lib/api-client";
 import { ApiContractError, isRecord } from "@/shared/lib/contracts";
+import { EXPENSE_CATEGORIES, type ExpenseReviewLine } from "@reformapro/domain";
 
 export type PartyKind = "client" | "supplier" | "professional" | "other";
 export type ObligationStatus = "draft" | "posted" | "voided";
@@ -10,6 +11,7 @@ export type CostPlanVersionStatus = "draft" | "approved" | "superseded" | "cance
 export type CostPlanMeasurementUnit = "m²" | "ml" | "ud" | "h" | "global";
 export type FinancialAttachmentKind = "offer" | "purchase_order" | "supplier_invoice" | "expense_receipt";
 export type FinancialAttachmentTargetType = "cost_plan_entry" | "obligation";
+export type ExpenseCaptureStatus = "pending_analysis" | "processing" | "review_required" | "approved" | "rejected" | "failed";
 
 export interface FinancialPartyDTO { id: string; kind: PartyKind; userId: number | null; name: string; archivedAt: string | null; revision: number; }
 export interface FinancialObligationDTO {
@@ -59,6 +61,14 @@ export interface FinancialAttachmentDTO {
 }
 export interface NewFinancialAttachmentInput {
   projectId: number; fileId: number; kind: FinancialAttachmentKind; targetType: FinancialAttachmentTargetType; targetId: string;
+}
+export interface ExpenseCaptureDTO {
+  reviewLines: ExpenseReviewLine[];
+  id: string; projectId: number; fileId: number; fileName: string; mimeType: string; status: ExpenseCaptureStatus;
+  category: string | null; documentKind: "supplier_invoice" | "expense_receipt" | null; supplierName: string | null;
+  documentNumber: string | null; issuedOn: string | null; baseCents: number | null; taxCents: number | null;
+  grossCents: number | null; confidenceBasisPoints: number | null; obligationId: string | null;
+  revision: number; createdAt: string; updatedAt: string;
 }
 export interface NewCostPlanEntryInput {
   projectId: number; kind: CostPlanKind; partyId?: string; category: string; description: string;
@@ -118,6 +128,17 @@ function financialAttachment(value: unknown): value is FinancialAttachmentDTO {
     ["cost_plan_entry", "obligation"].includes(String(value.targetType)) && typeof value.targetId === "string" &&
     integer(value.revision) && typeof value.fileName === "string" && typeof value.mimeType === "string" && integer(value.size) && typeof value.createdAt === "string";
 }
+function expenseCapture(value: unknown): value is ExpenseCaptureDTO {
+  return isRecord(value) && typeof value.id === "string" && integer(value.projectId) && integer(value.fileId) &&
+    typeof value.fileName === "string" && typeof value.mimeType === "string" &&
+    ["pending_analysis", "processing", "review_required", "approved", "rejected", "failed"].includes(String(value.status)) &&
+    nullableString(value.category) && nullableString(value.documentKind) && nullableString(value.supplierName) &&
+    nullableString(value.documentNumber) && nullableString(value.issuedOn) && nullableInteger(value.baseCents) &&
+    nullableInteger(value.taxCents) && nullableInteger(value.grossCents) && nullableInteger(value.confidenceBasisPoints) &&
+    nullableString(value.obligationId) && integer(value.revision) && typeof value.createdAt === "string" && typeof value.updatedAt === "string" &&
+    Array.isArray(value.reviewLines) && value.reviewLines.every(line => isRecord(line) && typeof line.description === "string" &&
+      EXPENSE_CATEGORIES.some(category => category === line.category) && integer(line.grossCents));
+}
 function summary(value: unknown): ProjectFinancialSummaryDTO {
   const fields = ["contractedRevenueCents", "receivableCents", "customerCreditCents", "committedCostCents", "incurredCostCents", "payableCents", "supplierPrepaymentCents", "currentCashPositionCents"];
   if (!isRecord(value) || !fields.every(field => integer(value[field])) || (value.costBudgetCents !== null && !integer(value.costBudgetCents)) || (value.projectedMarginCents !== null && !integer(value.projectedMarginCents))) throw new ApiContractError("el resumen económico");
@@ -166,6 +187,23 @@ export class FinanceApi {
     const result = await this.http.get(`/finance/attachments?projectId=${projectId}`, signal);
     if (!Array.isArray(result) || !result.every(financialAttachment)) throw new ApiContractError("los archivos financieros");
     return result;
+  }
+  async expenseCaptures(projectId: number, signal?: AbortSignal, pageNumber = 1): Promise<FinancePage<ExpenseCaptureDTO>> {
+    return page(await this.http.get(`/finance/expense-captures?${params({ projectId, page: pageNumber, limit: 20 })}`, signal), expenseCapture, "la bandeja de justificantes");
+  }
+  async saveExpenseReview(projectId: number, id: string, input: {
+    expectedRevision: number; supplierName: string; documentKind: string; baseCents: number; taxCents: number; lines: ExpenseReviewLine[];
+  }): Promise<void> {
+    await this.http.post(`/finance/projects/${projectId}/expense-captures/${encodeURIComponent(id)}/review`, input);
+  }
+  async confirmExpense(projectId: number, id: string, input: { expectedRevision: number; partyId: string; reference: string }): Promise<void> {
+    const result = await this.http.post(`/finance/projects/${projectId}/expense-captures/${encodeURIComponent(id)}/confirm`, { ...input, confirm: true });
+    if (!isRecord(result) || typeof result.obligationId !== "string") throw new ApiContractError("el gasto confirmado");
+  }
+  async createExpenseCapture(projectId: number, fileId: number): Promise<ExpenseCaptureDTO> {
+    const result = await this.http.post("/finance/expense-captures", { projectId, fileId });
+    if (!expenseCapture({ ...(result as Record<string, unknown>), fileName: isRecord(result) && typeof result.fileName === "string" ? result.fileName : `Archivo ${fileId}`, mimeType: isRecord(result) && typeof result.mimeType === "string" ? result.mimeType : "application/octet-stream" })) throw new ApiContractError("el justificante pendiente");
+    return { ...(result as ExpenseCaptureDTO), fileName: isRecord(result) && typeof result.fileName === "string" ? result.fileName : `Archivo ${fileId}`, mimeType: isRecord(result) && typeof result.mimeType === "string" ? result.mimeType : "application/octet-stream" };
   }
   async addFinancialAttachment(input: NewFinancialAttachmentInput): Promise<FinancialAttachmentDTO> {
     const result = await this.http.post("/finance/attachments", input);

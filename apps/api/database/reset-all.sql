@@ -3,6 +3,7 @@
 BEGIN;
 DROP TABLE IF EXISTS account_access_outbox CASCADE;
 DROP TABLE IF EXISTS
+  expense_captures,
   financial_attachments,
   financial_attachments,
   cash_allocations,

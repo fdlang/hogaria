@@ -1,0 +1,66 @@
+import { describe, expect, it, vi } from "vitest";
+import { Email } from "@reformapro/domain/value-objects";
+import { ForbiddenError, ValidationError } from "@reformapro/domain/errors";
+import type { User } from "@reformapro/domain/entities";
+import type { IProjectRepository, IUserRepository } from "@reformapro/domain/repositories";
+import { MemoryExpenseCaptureStore } from "../../infrastructure/database/postgresExpenseCaptureStore.js";
+import { ExpenseCaptureUseCases } from "./expense-capture.use-cases.js";
+import type { ProjectFile } from "./file.use-cases.js";
+
+const admin = { id: 1, email: Email.of("admin@test.invalid"), nombre: "Admin", rol: "admin", activo: true, createdAt: new Date() } as User;
+const client = { ...admin, id: 2, rol: "cliente", email: Email.of("client@test.invalid") } as User;
+const project = { id: 7, archivedAt: null } as never;
+const fingerprint = "a".repeat(64);
+
+function setup(actor: User = admin, file: ProjectFile = {
+  id: 9, projectId: 7, uploadedBy: 1, nombre: "ticket.jpg", tipo: "image/jpeg", tamaño: 100,
+  storageKey: "projects/7/ticket.jpg", sensitive: true, classification: "reservado" as const,
+  contentSha256: fingerprint, uploadedAt: new Date(),
+}) {
+  const users = { findById: vi.fn(async () => actor) } as unknown as IUserRepository;
+  const projects = { findById: vi.fn(async (id: number) => id === 7 ? project : null) } as unknown as IProjectRepository;
+  const files = { findById: vi.fn(async (id: number) => id === 9 ? file : null) };
+  const store = new MemoryExpenseCaptureStore();
+  let sequence = 1;
+  const useCases = new ExpenseCaptureUseCases(users, projects, files, store, () => `00000000-0000-4000-8000-${String(sequence++).padStart(12, "0")}`);
+  return { useCases, store, files };
+}
+
+describe("ExpenseCaptureUseCases", () => {
+  it("saves categorized review lines only when the amounts reconcile and the revision matches", async () => {
+    const { useCases } = setup();
+    const capture = await useCases.create(admin.id, { projectId: 7, fileId: 9 });
+    const input = {
+      expectedRevision: 1, supplierName: "Proveedor", documentKind: "expense_receipt", baseCents: 1000, taxCents: 210,
+      lines: [{ description: "Broca", category: "tools", grossCents: 1210 }],
+    };
+    await expect(useCases.saveReview(admin.id, 7, capture.id, { ...input, taxCents: 0 })).rejects.toBeInstanceOf(ValidationError);
+    await useCases.saveReview(admin.id, 7, capture.id, input);
+    await expect(useCases.list(admin.id, { projectId: 7 })).resolves.toMatchObject({
+      items: [{ status: "review_required", grossCents: 1210, reviewLines: input.lines, obligationId: null }],
+    });
+    await expect(useCases.saveReview(admin.id, 7, capture.id, input)).rejects.toThrow("ha cambiado");
+  });
+  it("creates one private pending capture and is idempotent by file content", async () => {
+    const { useCases } = setup();
+    const first = await useCases.create(admin.id, { projectId: 7, fileId: 9 });
+    const repeated = await useCases.create(admin.id, { projectId: 7, fileId: 9 });
+    expect(first).toMatchObject({ projectId: 7, fileId: 9, status: "pending_analysis", contentSha256: fingerprint });
+    expect(repeated.id).toBe(first.id);
+    await expect(useCases.list(admin.id, { projectId: "7" })).resolves.toMatchObject({ total: 1, items: [expect.objectContaining({ id: first.id })] });
+  });
+
+  it("rejects non-admin access and non-private or legacy files", async () => {
+    await expect(setup(client).useCases.create(client.id, { projectId: 7, fileId: 9 })).rejects.toBeInstanceOf(ForbiddenError);
+    const untrusted = setup(admin, {
+      id: 9, projectId: 7, uploadedBy: 1, nombre: "ticket.jpg", tipo: "image/jpeg", tamaño: 100,
+      storageKey: "projects/7/ticket.jpg", sensitive: false, classification: "publico" as const, uploadedAt: new Date(),
+    });
+    await expect(untrusted.useCases.create(admin.id, { projectId: 7, fileId: 9 })).rejects.toBeInstanceOf(ValidationError);
+    const legacy = setup(admin, {
+      id: 9, projectId: 7, uploadedBy: 1, nombre: "ticket.jpg", tipo: "image/jpeg", tamaño: 100,
+      storageKey: "projects/7/ticket.jpg", sensitive: true, classification: "reservado" as const, uploadedAt: new Date(),
+    });
+    await expect(legacy.useCases.create(admin.id, { projectId: 7, fileId: 9 })).rejects.toBeInstanceOf(ValidationError);
+  });
+});

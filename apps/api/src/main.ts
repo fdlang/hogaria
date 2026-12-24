@@ -32,6 +32,7 @@ import { userNotificationController } from "./interfaces/http/userNotificationCo
 import { authenticateBeforeBody } from "./interfaces/http/requestPipeline.js";
 import { isApiMaintenanceModeEnabled, maintenanceResponse } from "./interfaces/http/maintenance.js";
 import { projectFinanceController } from "./interfaces/http/projectFinanceController.js";
+import { expenseCaptureController } from "./interfaces/http/expenseCaptureController.js";
 import { scheduleNotificationFastPath, type NotificationBackgroundScheduler } from "./interfaces/http/notificationFastPath.js";
 import { resolveRequestId } from "./interfaces/http/request-id.js";
 
@@ -103,6 +104,7 @@ function getRuntime(): Promise<Runtime> {
     const documents = estimateDocumentController(app.useCases.estimateDocuments);
     const userNotifications = userNotificationController(app.useCases.userNotifications);
     const projectFinance = projectFinanceController(app.useCases.projectFinance);
+    const expenseCaptures = expenseCaptureController(app.useCases.expenseCaptures);
 
     return {
       authMiddleware: requireAuth(app.tokens, app.users),
@@ -200,6 +202,10 @@ function getRuntime(): Promise<Runtime> {
   route("GET", "/finance/projects/:id/summary", req => projectFinance.summary(req as never), { protected: true }),
   route("GET", "/finance/projects/:id/contract-coverage", req => projectFinance.contractCoverage(req as never), { protected: true }),
   route("POST", "/finance/projects/:id/contract-regularization", req => projectFinance.regularizeContract(req as never), { protected: true }),
+  route("GET", "/finance/expense-captures", req => expenseCaptures.list(req as never), { protected: true }),
+  route("POST", "/finance/expense-captures", req => expenseCaptures.create(req as never), { protected: true }),
+  route("POST", "/finance/projects/:projectId/expense-captures/:id/review", req => expenseCaptures.saveReview(req as never), { protected: true }),
+  route("POST", "/finance/projects/:projectId/expense-captures/:id/confirm", req => expenseCaptures.confirm(req as never), { protected: true }),
 
   // Users
   route("GET",    "/users",        req => users.list(req   as never), { protected: true }),

@@ -70,6 +70,8 @@ import { ProjectFinanceUseCases } from "./application/use-cases/project-finance.
 import { MemoryProjectFinanceStore, PgProjectFinanceRepository, PostgresProjectFinanceStore } from "./infrastructure/database/postgresProjectFinanceStore.js";
 import { postClientCredit, postClientReceivable } from "./application/use-cases/project-finance.use-cases.js";
 import { randomUUID } from "node:crypto";
+import { ExpenseCaptureUseCases } from "./application/use-cases/expense-capture.use-cases.js";
+import { MemoryExpenseCaptureStore, PostgresExpenseCaptureStore } from "./infrastructure/database/postgresExpenseCaptureStore.js";
 
 // ─────────────────────────────────────────────────────────────
 // Tiny in-memory implementations for repos that don't have one yet
@@ -95,6 +97,7 @@ class InMemorySolicitudRepository implements ISolicitudRepository {
 }
 
 class InMemoryFileRepository implements IFileRepository {
+  constructor(private readonly hasExpenseCapture: (id: number) => Promise<boolean>) {}
   private readonly files: ProjectFile[] = [];
   private nextId = 1;
   async save(f: Omit<ProjectFile, "id">): Promise<ProjectFile> {
@@ -110,7 +113,7 @@ class InMemoryFileRepository implements IFileRepository {
   }
   async findByStorageKey(storageKey: string): Promise<ProjectFile | null> { return this.files.find(file => file.storageKey === storageKey) ?? null; }
   async findDeleting(limit: number): Promise<ProjectFile[]> { return this.files.filter(file => file.deleting).slice(0, limit); }
-  async isFinanciallyLinked(): Promise<boolean> { return false; }
+  async isFinanciallyLinked(id: number): Promise<boolean> { return this.hasExpenseCapture(id); }
   async markDeleting(id: number): Promise<void> {
     const file = this.files.find(f => f.id === id);
     if (!file) throw new NotFoundError("Archivo");
@@ -174,6 +177,7 @@ interface AppDependencies {
     professionalDocuments:     ProfessionalDocumentUseCases;
     retryPendingDeletions:     RetryPendingDeletionsUseCase;
     projectFinance:            ProjectFinanceUseCases;
+    expenseCaptures:           ExpenseCaptureUseCases;
   };
 }
 
@@ -232,7 +236,9 @@ export async function buildApp(): Promise<AppDependencies> {
   const users: IUserRepository = pool ? new PostgresUserRepository(pool, hasher) : new InMemoryUserRepository(hasher);
   const projects: IProjectRepository = pool ? new PostgresProjectRepository(pool) : new InMemoryProjectRepository();
   const audit: IAuditRepository = pool ? new PostgresAuditRepository(pool) : new InMemoryAuditRepository();
-  const files: IFileRepository = pool ? new PostgresFileRepository(pool) : new InMemoryFileRepository();
+  const projectFinanceStore = pool ? new PostgresProjectFinanceStore(pool) : new MemoryProjectFinanceStore();
+  const expenseCaptureStore = pool ? new PostgresExpenseCaptureStore(pool) : new MemoryExpenseCaptureStore(projectFinanceStore);
+  const files: IFileRepository = pool ? new PostgresFileRepository(pool) : new InMemoryFileRepository(id => expenseCaptureStore.hasFile(id));
   const fileStorage: IFileStorage = new VercelBlobFileStorage();
   const blobCleanupQueue = pool ? new PostgresBlobCleanupQueue(pool) : new InMemoryBlobCleanupQueue();
   const professionalDocuments = pool ? new PostgresProfessionalDocumentRepository(pool) : new InMemoryProfessionalDocumentRepository();
@@ -291,7 +297,6 @@ export async function buildApp(): Promise<AppDependencies> {
 
   // ── Use cases ──────────────────────────────────────────────────
   const workStore = pool ? new PostgresWorkStore(pool) : new MemoryWorkStore();
-  const projectFinanceStore = pool ? new PostgresProjectFinanceStore(pool) : new MemoryProjectFinanceStore();
   const estimateCases = new EstimateUseCases(users, opportunities, estimates, projects, events, sigCrypto, pool ? new PostgresCommercialTransaction(pool, hasher) : undefined, cooldown, projectFinanceStore);
   const useCases = {
     login:                      new LoginUseCase(users, tokens, events, cooldown),
@@ -329,6 +334,7 @@ export async function buildApp(): Promise<AppDependencies> {
     professionalDocuments: new ProfessionalDocumentUseCases(users, professionalDocuments, fileStorage, blobCleanupQueue),
     retryPendingDeletions: new RetryPendingDeletionsUseCase(files, professionalDocuments, fileStorage, projects, blobCleanupQueue),
     projectFinance: new ProjectFinanceUseCases(users, projects, projectFinanceStore, randomUUID, undefined, estimates, changes, sigCrypto, files),
+    expenseCaptures: new ExpenseCaptureUseCases(users, projects, files, expenseCaptureStore, randomUUID),
   };
 
   return { users, tokens, useCases };

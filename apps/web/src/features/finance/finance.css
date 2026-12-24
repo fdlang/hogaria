@@ -33,6 +33,21 @@
 .finance-section-title { margin: 0 0 16px; font-size: 22px; }
 .finance-section-description { margin: -8px 0 18px; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .finance-section-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
+.finance-capture-panel { margin-bottom: 22px; padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: rgba(243,233,222,.22); }
+.finance-capture-panel h3 { margin: 0 0 4px; color: var(--ink); font-size: 17px; }
+.finance-expense-fields { display: grid; gap: 12px; min-width: 0; border: 1px solid var(--line); padding: 14px; border-radius: 8px; }
+.finance-expense-fields label { display: grid; gap: 4px; }
+.finance-expense-fields input, .finance-expense-fields select { width: 100%; }
+.finance-expense-preview { display: block; max-width: 100%; max-height: 360px; margin-inline: auto; object-fit: contain; }
+.finance-capture-panel p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.finance-capture-panel__empty { margin-top: 14px !important; }
+.finance-capture-list { display: grid; gap: 8px; margin: 14px 0 0; padding: 0; list-style: none; }
+.finance-capture-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.finance-capture-list span { display: grid; gap: 3px; min-width: 0; }
+.finance-capture-list strong { overflow: hidden; color: var(--ink); text-overflow: ellipsis; white-space: nowrap; }
+.finance-capture-list small { color: var(--muted); }
+.finance-upload-field { display: grid; gap: 7px; color: var(--ink); font-size: 13px; font-weight: 700; }
+.finance-upload-field input { width: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); }
 .finance-version-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; margin-bottom: 18px; }
 .finance-version-grid article { display: grid; align-content: start; gap: 6px; min-height: 132px; padding: 14px; border: 1px solid var(--line); border-radius: 9px; background: rgba(243,233,222,.35); }
 .finance-version-grid article > span { color: var(--muted); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }

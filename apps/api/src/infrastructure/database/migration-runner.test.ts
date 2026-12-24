@@ -28,6 +28,7 @@ describe("versioned migration runner", () => {
       "project-finance-receivable-ownership.sql",
       "project-finance-cost-plan-details.sql",
       "project-finance-attachments.sql",
+      "project-finance-expense-captures.sql",
       "project-finance-cost-plan-details.sql",
       "project-finance-attachments.sql",
     ]));

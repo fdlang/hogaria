@@ -20,6 +20,7 @@ import { financeLocation, financeLocationState, financeProjectOptions, resolveFi
 import { AllocationFormModal, AllocationHistoryModal, CorrectionReasonModal, MovementFormModal, ObligationFormModal, PartyFormModal } from "./FinanceForms";
 import { CostPlanEntryFormModal } from "./CostPlanForms";
 import { FinancialAttachmentModal, type AttachmentTarget } from "./FinancialAttachmentModal";
+import { ExpenseCapturePanel } from "./ExpenseCapturePanel";
 
 const projectTabs: ReadonlyArray<readonly [FinanceTab, string]> = [["summary", "Resumen"], ["forecast", "Previsión de caja"], ["cost-plan", "Plan de costes"], ["obligations", "Documentos"]];
 const globalTabs: ReadonlyArray<readonly [FinanceTab, string]> = [["movements", "Caja real"], ["parties", "Contrapartes"]];
@@ -95,7 +96,7 @@ export function FinanceDashboard({ api, projectsApi, usersApi, salesApi, filesAp
       <div className="finance-panel">
         {tab === "summary" && (project ? <SummaryPanel api={api} project={project} refreshVersion={refreshVersion} onRegularized={() => setRefreshVersion(value => value + 1)} /> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} hint="El resumen económico se calcula a partir de sus documentos y movimientos confirmados." />)}
         {tab === "forecast" && (project ? <CashForecastPanel api={api} project={project} refreshVersion={refreshVersion} onRegularize={() => setTab("summary")} onCash={() => setTab("movements")} onNewMovement={() => setMovementForm(true)} /> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} hint="Elige una obra para consultar sus cobros y pagos previstos." />)}
-        {tab === "cost-plan" && (project ? <CostPlanPanel api={api} project={project} refreshVersion={refreshVersion} onCreate={setCostPlanForm} onFiles={setAttachmentTarget} /> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} />)}
+        {tab === "cost-plan" && (project ? <CostPlanPanel api={api} filesApi={filesApi} project={project} refreshVersion={refreshVersion} onCreate={setCostPlanForm} onFiles={setAttachmentTarget} /> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} />)}
         {tab === "obligations" && (project ? <ObligationsPanel api={api} projectId={project.id} refreshVersion={refreshVersion} onVoid={item => setCorrection({ kind: "obligation", item })} onFiles={setAttachmentTarget} /> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} />)}
         {tab === "movements" && <MovementsPanel api={api} refreshVersion={refreshVersion} onReconcile={setAllocationMovement} onHistory={setHistoryMovement} onReverse={item => setCorrection({ kind: "movement", item })} />}
         {tab === "parties" && <PartiesPanel api={api} refreshVersion={refreshVersion} />}
@@ -215,7 +216,7 @@ function CashForecastPanel({ api, project, refreshVersion, onRegularize, onCash,
   </section>;
 }
 
-function CostPlanPanel({ api, project, refreshVersion, onCreate, onFiles }: { api: FinanceApi; project: ProjectDTO; refreshVersion: number; onCreate: (kind: CostPlanKind) => void; onFiles: (target: AttachmentTarget) => void }) {
+function CostPlanPanel({ api, filesApi, project, refreshVersion, onCreate, onFiles }: { api: FinanceApi; filesApi: FilesApi; project: ProjectDTO; refreshVersion: number; onCreate: (kind: CostPlanKind) => void; onFiles: (target: AttachmentTarget) => void }) {
   const [page, setPage] = useState(1); const [search, setSearch] = useState(""); const [kind, setKind] = useState<CostPlanKind | "">(""); const [status, setStatus] = useState<CostPlanStatus | "">("");
   const [pendingId, setPendingId] = useState<string | null>(null); const [correction, setCorrection] = useState<{ type: "entry" | "version"; item: CostPlanEntryDTO } | null>(null);
   const deferred = useDeferredValue(search); const confirm = useConfirm(); const { push } = useNotifications();
@@ -260,6 +261,7 @@ function CostPlanPanel({ api, project, refreshVersion, onCreate, onFiles }: { ap
     {row.kind === "commitment" && row.status === "approved" && <Button small variant="ghost" disabled={pendingId !== null} onClick={() => setCorrection({ type: "entry", item: row })}>Cancelar</Button>}
   </div>;
   return <section>
+    <ExpenseCapturePanel key={project.id} api={api} filesApi={filesApi} project={project} />
     <div className="finance-section-heading"><div><h2 className="finance-section-title">Plan de costes</h2><p className="finance-section-description">Presupuesto interno objetivo y compromisos asumidos con proveedores o profesionales.</p></div><div className="finance-row-actions"><Button small variant="ghost" disabled={Boolean(project.archivedAt)} onClick={() => onCreate("commitment")}>Nuevo compromiso</Button><Button small disabled={Boolean(project.archivedAt)} onClick={() => onCreate("budget")}>Añadir al presupuesto</Button></div></div>
     {project.archivedAt && <p className="finance-form__notice">Esta obra está archivada. Puedes consultar su histórico financiero y efectuar correcciones trazables, pero no crear ni aprobar nuevas previsiones.</p>}
     <div className="finance-version-grid">

@@ -482,6 +482,13 @@ const RULE_DEFINITIONS = [
     tests: ["packages/domain/src/project-finance.test.ts", "apps/api/src/application/use-cases/project-finance.use-cases.test.ts", "apps/api/src/infrastructure/database/project-finance.migration.test.ts", "apps/api/src/interfaces/http/projectFinanceController.test.ts", "apps/api/src/application/use-cases/security-regressions.test.ts", "apps/web/src/features/finance/api/finance.api.test.ts"],
   },
   {
+    id: "HOG-FIN-012", description: "La revisión de tickets y facturas solo prepara una propuesta privada; ningún importe, impuesto, gasto o pago afecta al control económico hasta la confirmación expresa de administración.", origin: "security", owner: "administracion", status: "draft", reviewedAt: "2026-12-24",
+    blockedReason: "La incorporación al coste real requiere validar el flujo de confirmación con administración y el gestor.",
+    assumption: "La lectura OCR o por IA es probabilística y el justificante original, no su interpretación, es la fuente documental.", validScale: "Miles de justificantes; revisar proveedor, coste, retención y segregación de funciones antes de automatizar aprobaciones.", validFrom: "2026-12-23", validUntil: null, nextReview: "2027-03-23",
+    metrics: [metric("expense_capture_duplicate_rate", "Capturas duplicadas bloqueadas", "database"), metric("expense_capture_correction_rate", "Propuestas automáticas corregidas por administración")], externalValidation: "gestor",
+    implementation: ["packages/domain/src/expense-capture.ts", "apps/api/src/application/use-cases/expense-capture.use-cases.ts", "apps/api/database/project-finance-expense-captures.sql"], tests: ["packages/domain/src/expense-capture.test.ts", "apps/api/src/application/use-cases/expense-capture.use-cases.test.ts"],
+  },
+  {
     id: "HOG-BIL-001", description: "Facturas y cobros usarán estados explícitos y solo transiciones autorizadas cuando se active el módulo.", origin: "legal_fiscal", owner: "administracion", status: "draft",
     blockedReason: "El control económico interno ya persiste obligaciones, movimientos y conciliaciones, pero la emisión de facturas fiscales sigue fuera de alcance hasta la validación del gestor.",
     assumption: "La tesorería interna se mantiene separada de la emisión fiscal de facturas.", validScale: "Una entidad fiscal y pagos en euros; pendiente de validar por gestor antes de activar la facturación fiscal.", validFrom: "2026-09-26", validUntil: null, nextReview: "2027-03-12", externalValidation: "gestor",
