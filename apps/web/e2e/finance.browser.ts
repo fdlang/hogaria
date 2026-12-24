@@ -11,6 +11,62 @@ const selected = project(7, "Obra seleccionada");
 const other = project(8, "Otra obra");
 const financePage = <T>(items: T[]) => ({ items, total: items.length, page: 1, limit: 20, pages: 1 });
 
+test("reads a synthetic receipt locally with OpenAI disabled", async ({ page }) => {
+  test.setTimeout(85_000);
+  const image = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 900;
+    canvas.height = 580;
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "black";
+    ctx.font = "36px sans-serif";
+    ["FACTURA FICTICIA", "Proveedor: Ferreteria", "Broca 12,10", "Base imponible: 10,00", "IVA 2,10", "TOTAL 12,10"].forEach((line, index) => ctx.fillText(line, 40, 75 + index * 75));
+    return canvas.toDataURL("image/png").split(",")[1]!;
+  });
+  const payload = Buffer.from(image, "base64");
+  const externalRequests: string[] = [];
+  let suggestionsRequested = 0;
+  await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
+  await page.route("**/*", route => {
+    if (new URL(route.request().url()).origin === "http://127.0.0.1:4179") return route.continue();
+    externalRequests.push(route.request().url());
+    return route.abort();
+  });
+  await page.route("**/ocr/v7/worker.min.js", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, headers: { ...response.headers(),
+      "content-security-policy": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'" } });
+  });
+  await page.route("**/api/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/auth/me") return route.fulfill({ json: { id: 1, nombre: "Admin", email: "admin@test.invalid", rol: "admin", activo: true } });
+    if (path === "/api/projects") return route.fulfill({ json: financePage([selected]) });
+    if (path === "/api/projects/7") return route.fulfill({ json: selected });
+    if (path === "/api/files/2/download") return route.fulfill({ contentType: "image/png", body: payload });
+    if (path === "/api/finance/expense-captures/analysis-availability") return route.fulfill({ json: { enabled: false } });
+    if (path.endsWith("/suggestion")) suggestionsRequested++;
+    if (path === "/api/finance/expense-captures") return route.fulfill({ json: financePage([{
+      id: "capture-1", projectId: 7, fileId: 2, fileName: "ticket.png", mimeType: "image/png", status: "pending_analysis",
+      category: null, documentKind: null, supplierName: null, documentNumber: null, issuedOn: null, baseCents: null, taxCents: null,
+      grossCents: null, confidenceBasisPoints: null, obligationId: null, reviewLines: [], revision: 1,
+      createdAt: "2026-12-24T10:00:00.000Z", updatedAt: "2026-12-24T10:00:00.000Z",
+    }]) });
+    return route.fulfill({ json: path.endsWith("unread-count") ? { count: 0 } : financePage([]) });
+  });
+
+  await page.goto("/#/admin/finance?project=7&tab=cost-plan");
+  await page.getByRole("button", { name: "Ver justificante" }).click();
+  await expect(page.getByRole("button", { name: "Leer con OpenAI" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Leer en este dispositivo" }).click();
+  await expect(page.getByLabel("Base (€)", { exact: true })).toHaveValue("10.00", { timeout: 65_000 });
+  await expect(page.getByLabel("IVA (€)", { exact: true })).toHaveValue("2.10");
+  await expect(page.getByRole("combobox", { name: "Categoría", exact: true })).toHaveValue("tools");
+  expect(suggestionsRequested).toBe(0);
+  expect(externalRequests.filter(url => !url.includes("fonts.googleapis.com") && !url.includes("fonts.gstatic.com"))).toEqual([]);
+});
+
 for (const width of [390, 1440]) test(`keeps the selected project and handles concurrent 422 and 409 allocation errors at ${width}`, async ({ page }) => {
   await page.setViewportSize({ width, height: 844 });
   await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));

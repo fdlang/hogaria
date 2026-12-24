@@ -12,9 +12,12 @@
   },
   "dependencies": {
     "@reformapro/domain": "*",
+    "@tesseract.js-data/spa": "1.0.0",
     "pdfjs-dist": "^6.4.299",
     "react": "^18.3.0",
-    "react-dom": "^18.3.0"
+    "react-dom": "^18.3.0",
+    "tesseract.js": "7.0.0",
+    "tesseract.js-core": "7.0.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0",

@@ -131,31 +131,43 @@ function ExpenseReviewModal({ item, filesApi, api, archived, onClose, onSaved }:
   })) : [emptyLine()]);
   const [saving, setSaving] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
-  const [suggested, setSuggested] = useState(false);
+  const [suggested, setSuggested] = useState<"local" | "openai" | null>(null);
   const [detectedTotal, setDetectedTotal] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewImage, setPreviewImage] = useState<Blob | null>(null);
   const readOnly = archived || !["pending_analysis", "review_required"].includes(item.status);
+  const isImage = ["image/jpeg", "image/png", "image/webp"].includes(item.mimeType);
   const analysis = useResource(signal => readOnly ? Promise.resolve(false) : api.expenseAnalysisAvailable(signal), [api, readOnly]);
   const confirm = useConfirm();
-  const analyze = async () => {
+  const analyze = async (source: "local" | "openai") => {
     if (analyzing || saving) return;
     setAnalyzing(true); setError("");
     try {
-      if (!await confirm({ title: "Leer justificante con OpenAI", message: "Se enviará el archivo original a la API de OpenAI. La propuesta rellenará este formulario. Revisa cada importe antes de guardar.", confirmLabel: "Enviar y analizar" })) return;
-      const proposal = await api.suggestExpense(item.projectId, item.id, item.revision);
-      if (!proposal.supplierName && proposal.grossCents === null && !proposal.lines.length) {
+      if (source === "openai" && !await confirm({ title: "Leer justificante con OpenAI", message: "Se enviará el archivo original a la API de OpenAI. La propuesta rellenará este formulario. Revisa cada importe antes de guardar.", confirmLabel: "Enviar y analizar" })) return;
+      const readLocal = async () => {
+        const { readExpenseImage } = await import("../expense-ocr");
+        const image = previewImage ?? await filesApi.download(item.fileId);
+        return readExpenseImage(image);
+      };
+      const proposal = source === "local" ? await readLocal() : await api.suggestExpense(item.projectId, item.id, item.revision);
+      if (!proposal || (!proposal.supplierName && proposal.grossCents === null && proposal.baseCents === null &&
+        proposal.taxCents === null && !proposal.lines.length)) {
         setError("La lectura no encontró datos suficientes. Puedes introducirlos manualmente.");
         return;
       }
-      setSupplier(proposal.supplierName ?? "");
-      setKind(proposal.documentKind ?? "");
-      setBase(euros(proposal.baseCents)); setTax(euros(proposal.taxCents));
-      setLines(proposal.lines.length ? proposal.lines.map(line => ({
+      if (proposal.supplierName !== null) setSupplier(proposal.supplierName);
+      if (proposal.documentKind !== null) setKind(proposal.documentKind);
+      if (proposal.baseCents !== null) setBase(euros(proposal.baseCents));
+      if (proposal.taxCents !== null) setTax(euros(proposal.taxCents));
+      if (proposal.lines.length) setLines(proposal.lines.map(line => ({
         description: line.description, category: line.category, amount: euros(line.grossCents),
-      })) : [emptyLine()]);
-      setDetectedTotal(proposal.grossCents); setSuggested(true);
-    } catch (cause) { setError((cause as Error).message); }
+      })));
+      setDetectedTotal(proposal.grossCents); setSuggested(source);
+    } catch (cause) {
+      const message = (cause as { message?: unknown } | null)?.message;
+      setError(typeof message === "string" ? message : "No se pudo leer el justificante. Puedes completar el desglose manualmente.");
+    }
     finally { setAnalyzing(false); }
   };
   useEffect(() => {
@@ -165,6 +177,7 @@ function ExpenseReviewModal({ item, filesApi, api, archived, onClose, onSaved }:
     void filesApi.download(item.fileId).then(blob => {
       if (!active) return;
       objectUrl = URL.createObjectURL(blob);
+      setPreviewImage(blob);
       setPreviewUrl(objectUrl);
     }).catch(() => { if (active) setError("No se pudo mostrar la imagen. Puedes reintentar con «Descargar original»."); });
     return () => {
@@ -196,7 +209,7 @@ function ExpenseReviewModal({ item, filesApi, api, archived, onClose, onSaved }:
       setSaving(true); setError("");
       try {
         if (detectedTotal !== null && baseCents + taxCents !== detectedTotal) {
-          const accepted = await confirm({ title: "Revisar diferencia de importes", message: "El total indicado difiere del detectado por la IA. Compruébalo con el original antes de guardar.", confirmLabel: "Guardar importe comprobado" });
+          const accepted = await confirm({ title: "Revisar diferencia de importes", message: "El total indicado difiere del detectado en el justificante. Compruébalo con el original antes de guardar.", confirmLabel: "Guardar importe comprobado" });
           if (!accepted) return;
         }
         await api.saveExpenseReview(item.projectId, item.id, { expectedRevision: item.revision, supplierName: supplier,
@@ -208,8 +221,11 @@ function ExpenseReviewModal({ item, filesApi, api, archived, onClose, onSaved }:
       finally { setSaving(false); }
     }}>
       <Button type="button" variant="ghost" onClick={() => void download()}>Descargar original</Button>
-      {analysis.data && <Button type="button" variant="ghost" disabled={saving || analyzing} loading={analyzing} onClick={() => void analyze()}>Leer con IA</Button>}
-      {suggested && <p role="status">Propuesta de IA. Comprueba los campos con el original.{detectedTotal !== null && ` Total detectado: ${formatMoney(detectedTotal / 100)}.`}</p>}
+      {!readOnly && isImage && <Button type="button" variant="ghost" disabled={saving || analyzing} onClick={() => void analyze("local")}>Leer en este dispositivo</Button>}
+      {analysis.data && <Button type="button" variant="ghost" disabled={saving || analyzing} onClick={() => void analyze("openai")}>Leer con OpenAI</Button>}
+      {!readOnly && !isImage && !analysis.data && <p>La lectura local admite fotos JPG, PNG y WebP. Puedes consultar el PDF e introducir el desglose manualmente.</p>}
+      {analyzing && <p role="status">Leyendo justificante…</p>}
+      {suggested && <p role="status">{suggested === "local" ? "Propuesta de lectura local." : "Propuesta de OpenAI."} Comprueba los campos con el original.{detectedTotal !== null && ` Total detectado: ${formatMoney(detectedTotal / 100)}.`}</p>}
       {previewUrl && <img className="finance-expense-preview" src={previewUrl} alt="Justificante original" />}
       <fieldset disabled={readOnly || saving || analyzing} className="finance-expense-fields">
         <label>Proveedor o profesional<input required maxLength={160} value={supplier} onChange={event => setSupplier(event.target.value)} /></label>
