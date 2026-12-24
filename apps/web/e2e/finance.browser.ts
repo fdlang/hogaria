@@ -63,6 +63,8 @@ test("reads a synthetic receipt locally with OpenAI disabled", async ({ page }) 
   await expect(page.getByLabel("Base (€)", { exact: true })).toHaveValue("10.00", { timeout: 65_000 });
   await expect(page.getByLabel("IVA (€)", { exact: true })).toHaveValue("2.10");
   await expect(page.getByRole("combobox", { name: "Categoría", exact: true })).toHaveValue("tools");
+  await page.getByText("Ver texto reconocido", { exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Texto reconocido del justificante" })).toHaveValue(/Broca/i);
   expect(suggestionsRequested).toBe(0);
   expect(externalRequests.filter(url => !url.includes("fonts.googleapis.com") && !url.includes("fonts.gstatic.com"))).toEqual([]);
 });
