@@ -2,6 +2,38 @@ import { describe, expect, it } from "vitest";
 import { extractExpenseSuggestion } from "./expense-ocr-text";
 
 describe("local receipt OCR", () => {
+  it("recognizes split construction-store lines and corroborates a damaged total", () => {
+    const result = extractExpenseSuggestion(`r do —— —
+o OBRAMAT ALCORCÓN —
+EUR
+f MANGUITO 90-110MM EXTENS BCI 230-570MM
+| 8474407448239 12.75
+LATIGUILLO 50CM 3/8"-1/2"H DN-8 NYLON
+8424902409143 Ze |
+LLAVE CORTE ESCU CORTA 1/2"-3/8" M 2uDS T
+I 8428519088760 2 x 4.65 9230 ¡E
+ALARGADERA MARSELLA 1/2" H-M R-R LATON Fo E
+8435196717951 3 x 0.70 210
+PINTURA - DROGUERTA —
+GUANTE USO GENERAL TACTIL PL/ FOAM T9 Fo
+8423752241')45 2.05 Fo
+TOTAL 9 ART, (EL) 5.7 |
+IVA INCLUIDO |
+EFECTIVO 50.00 |
+CAMBIO 14.75
+21,00% 6, 12B[ 29,13
+Factura simplificada emitida por 50009833`);
+    expect(result).toMatchObject({
+      supplierName: "OBRAMAT", documentKind: "expense_receipt", grossCents: 3525, baseCents: 2913, taxCents: 612,
+      lines: [
+        { description: expect.stringMatching(/^MANGUITO/), category: "materials", grossCents: null },
+        { description: expect.stringMatching(/^LATIGUILLO/), category: "materials", grossCents: null },
+        { description: expect.stringMatching(/^LLAVE CORTE/), category: "materials", grossCents: null },
+        { description: expect.stringMatching(/^ALARGADERA/), category: "materials", grossCents: null },
+        { description: expect.stringMatching(/^GUANTE/), category: "tools", grossCents: null },
+      ],
+    });
+  });
   it("extracts labelled totals and reconciles category proposals", () => {
     const result = extractExpenseSuggestion("FACTURA F-1\nProveedor: Ferretería\nBroca 5,00\nGasóleo 7,10\nBase imponible: 10,00\nIVA 21% 2,10\nTOTAL A PAGAR 12,10 €");
     expect(result).toEqual({ supplierName: "Ferretería", documentKind: "supplier_invoice", baseCents: 1000, taxCents: 210, grossCents: 1210,

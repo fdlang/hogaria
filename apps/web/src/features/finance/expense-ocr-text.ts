@@ -3,49 +3,84 @@ import { eurosToCents } from "./finance-form";
 
 const normalize = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const amountsAtEnd = /(?:^|\s)((?:\d{1,3}(?:\.\d{3})+|\d+)[,.]\d{2})\s*(?:€|EUR)?\s*$/i;
+const decimal = (raw: string) => eurosToCents(raw.replace(/\s/g, "").replace(/\.(?=.*[,])/g, ""));
+const sku = /\b\d{13}\b/;
+const damagedSku = /^\d{8,12}[)'][\d')]{2,6}\s/;
+const retailer = /\bobramat\b/i;
+const skipLine = /^(?:total\b|importe total\b|base\b|iva\b|cuota\b|sub\s*total\b|factura\b|ticket\b|efectivo\b|tarjeta\b|cambio\b|descuento\b|pagado\b|entregado\b|a pagar\b)/;
 const categories: [RegExp, ExpenseCategory][] = [
   [/\b(gasoleo|gasoil|diesel|gasolina|combustible|adblue)\b/, "fuel"],
-  [/\b(brocas?|taladro|radial|martillo|herramientas?|destornillador)\b/, "tools"],
+  [/\b(brocas?|taladro|radial|martillo|herramientas?|destornillador|guantes?)\b/, "tools"],
   [/\b(mano de obra|honorarios|servicio de instalacion|servicio profesional)\b/, "professional_services"],
   [/\b(porte|portes|transporte|envio|mensajeria)\b/, "transport"],
-  [/\b(cemento|yeso|silicona|pintura|tornillos?|azulejos?|ladrillos?|mortero|madera|tuberias?)\b/, "materials"],
+  [/\b(cemento|yeso|silicona|pintura|tornillos?|azulejos?|ladrillos?|mortero|madera|tuberias?|manguitos?|latiguillos?|alargaderas?|llave\s+(?:de\s+)?corte)\b/, "materials"],
 ];
 const baseLabel = /^(?:base(?:\s+imponible)?|total base)\s*[:\s]/;
 const taxLabel = /^(?:total\s+iva|cuota\s+iva|iva)\s*[:\s]/;
 const totalLabel = /^(?:importe total|total a pagar|total(?:\s+factura)?)\s*[:\s]/;
 
 export function extractExpenseSuggestion(text: string): ExpenseSuggestion {
-  const rows = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const rows = text.split(/\r?\n/).map(line => line.trim().replace(/^[|*]+\s*/, "").replace(/\s+[|—]+$/, "").trim()).filter(Boolean);
   const readTotal = (label: RegExp) => {
     const matches = rows.flatMap(row => {
       if (!label.test(normalize(row))) return [];
       const value = amountsAtEnd.exec(row)?.[1];
-      return value ? [eurosToCents(value.includes(",") ? value.replace(/\./g, "") : value)] : [];
+      return value ? [decimal(value)] : [];
     });
     const unique = [...new Set(matches)];
     return unique.length === 1 ? unique[0]! : null;
   };
-  const grossCents = readTotal(totalLabel);
-  const lines = rows.flatMap(row => {
-    const normalized = normalize(row);
-    if (/^(?:total\b|importe total\b|base\b|iva\b|cuota\b|sub\s*total\b|factura\b|ticket\b|efectivo\b|tarjeta\b|cambio\b|descuento\b|pagado\b|entregado\b|a pagar\b)/.test(normalized)) return [];
+  const merchant = rows.slice(0, 5).some(row => retailer.test(row));
+  const labelledGross = readTotal(totalLabel);
+  const received = readTotal(/^efectivo\s*[:\s]/);
+  const change = readTotal(/^cambio\s*[:\s]/);
+  let grossCents = labelledGross ?? (merchant && rows.some(row => /^total\s+\d+\s+art\b/i.test(row)) &&
+    !rows.some(row => /^(?:tarjeta|visa|mastercard|bizum)\b/i.test(row)) &&
+    received !== null && change !== null && received > change ? received - change : null);
+  let baseCents = readTotal(baseLabel);
+  let taxCents = readTotal(taxLabel);
+  if (merchant && grossCents !== null && baseCents === null && taxCents === null) {
+    const taxRows = rows.map(row => /^(\d{1,2}[,.]\d{2})\s*%\s+(\d+[,.]\s*\d{2})\s*[^\d.,%+−-]*\s+(\d+[,.]\d{2})$/.exec(row));
+    const parsed = taxRows.filter(match => match !== null);
+    if (parsed.length === 1) {
+      const [, rate, printedTax, printedBase] = parsed[0]!;
+      const rateBps = decimal(rate!);
+      const tax = decimal(printedTax!);
+      const base = decimal(printedBase!);
+      if (rateBps !== null && tax !== null && base !== null && base + tax === grossCents &&
+        Math.round(base * rateBps / 10_000) === tax) {
+        baseCents = base;
+        taxCents = tax;
+      }
+    }
+  }
+  if (labelledGross === null && (baseCents === null || taxCents === null || baseCents + taxCents !== grossCents)) {
+    grossCents = null;
+  }
+  const lines = rows.flatMap((row, index) => {
+    if (skipLine.test(normalize(row)) || sku.test(row)) return [];
     const match = amountsAtEnd.exec(row);
-    if (!match || /[-−]\s*$/.test(row.slice(0, match.index + 1))) return [];
-    const description = row.slice(0, match.index).trim().slice(0, 240);
+    const productRow = rows[index + 1];
+    const splitProduct = merchant && productRow !== undefined && (sku.test(productRow) || damagedSku.test(productRow));
+    if (merchant && !splitProduct) return [];
+    if (!splitProduct && (!match || /[-−]\s*$/.test(row.slice(0, match.index + 1)))) return [];
+    const description = (splitProduct ? row.replace(/^[a-z]\s+(?=[A-ZÁÉÍÓÚ])/, "") : row.slice(0, match!.index)).trim().slice(0, 240);
     if (!/\p{L}/u.test(description)) return [];
-    const raw = match[1]!;
-    const cents = eurosToCents(raw.includes(",") ? raw.replace(/\./g, "") : raw);
-    if (!cents) return [];
+    const skuAmount = splitProduct ? /\b\d{13}\s+(\d+[,.]\d{2})$/.exec(productRow!)?.[1] : undefined;
+    const raw = splitProduct ? skuAmount : match?.[1];
+    const cents = raw ? decimal(raw) : null;
+    if (!splitProduct && !cents) return [];
     const category = categories.find(([pattern]) => pattern.test(normalize(description)))?.[1] ?? "other";
     return [{ description, category, grossCents: cents }];
   }).slice(0, 100);
-  const amountsMatch = grossCents !== null && lines.reduce((total, line) => total + line.grossCents, 0) === grossCents;
+  const amountsMatch = grossCents !== null && lines.every(line => line.grossCents !== null) &&
+    lines.reduce((total, line) => total + (line.grossCents ?? 0), 0) === grossCents;
   const title = rows.find(row => /^factura(?:\s+simplificada)?\b|^ti[ck]k?et\b/i.test(row));
   const supplier = rows.slice(0, 5).find(row => /^(?:proveedor|emisor|raz[oó]n social)\s*:/i.test(row));
   return {
-    supplierName: supplier?.split(":").slice(1).join(":").trim().slice(0, 160) || null,
+    supplierName: supplier?.split(":").slice(1).join(":").trim().slice(0, 160) || (merchant ? "OBRAMAT" : null),
     documentKind: title ? /^factura\b/i.test(title) && !/^factura\s+simplificada/i.test(title) ? "supplier_invoice" : "expense_receipt" : null,
-    baseCents: readTotal(baseLabel), taxCents: readTotal(taxLabel), grossCents,
+    baseCents, taxCents, grossCents,
     lines: lines.map(line => ({ ...line, grossCents: amountsMatch ? line.grossCents : null })),
   };
 }
