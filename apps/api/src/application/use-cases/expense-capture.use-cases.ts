@@ -2,10 +2,21 @@ import { EXPENSE_CAPTURE_STATUSES, expenseReviewTotal, isExpenseCaptureHash, typ
 import { ConflictError, ForbiddenError, NotFoundError, RateLimitError, ValidationError } from "@reformapro/domain/errors";
 import type { IProjectRepository, IUserRepository } from "@reformapro/domain/repositories";
 import type { IFileRepository, IFileStorage } from "./file.use-cases.js";
-import type { ExpenseAnalyzer, ExpenseCaptureStore } from "./expense-capture.ports.js";
+import { ExpenseAnalysisError, type ExpenseAnalyzer, type ExpenseCaptureStore } from "./expense-capture.ports.js";
 import type { ICooldownGate } from "./solicitud.use-cases.js";
 
 const SUPPORTED_DOCUMENT_MIMES = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
+const analysisMessages: Record<ExpenseAnalysisError["reason"], string> = {
+  credentials: "OpenAI no acepta la clave configurada. Comprueba OPENAI_API_KEY en el entorno de producción.",
+  access: "OpenAI ha denegado el análisis. Comprueba el permiso Responses → Write y el acceso al modelo en el proyecto.",
+  quota: "El proyecto de OpenAI no tiene cuota disponible. Comprueba los créditos, el saldo y los límites de gasto del proyecto y la clave.",
+  rate: "OpenAI ha limitado temporalmente las solicitudes. Espera un minuto antes de reintentar.",
+  input: "OpenAI ha rechazado el archivo o la configuración del análisis. Prueba con una foto JPEG nítida de un solo justificante.",
+  model: "El modelo de lectura no está disponible para este proyecto de OpenAI. Revisa EXPENSE_AI_MODEL y los modelos permitidos.",
+  timeout: "OpenAI ha tardado demasiado. Prueba con una imagen o un PDF más corto.",
+  incomplete: "OpenAI no devolvió un desglose utilizable. Puedes completar la revisión manualmente.",
+  unavailable: "El servicio de lectura con IA no está disponible en este momento.",
+};
 
 function positiveInteger(value: unknown, field: string, maximum = Number.MAX_SAFE_INTEGER): number {
   const parsed = typeof value === "string" && value.trim() ? Number(value) : value;
@@ -54,12 +65,16 @@ export class ExpenseCaptureUseCases {
     const { analyzer, storage, gate } = this.analysis;
     if (!await gate.check(`expense-analysis:actor:${actorId}`, 10, 60_000) ||
       !await gate.check(`expense-analysis:capture:${id}`, 1, 45_000)) throw new RateLimitError();
-    try {
-      const bytes = await storage.get(file.storageKey);
-      if (bytes.length < 1 || bytes.length > 3 * 1024 * 1024) throw new Error("Invalid file length");
-      return await analyzer.analyze(bytes, file.tipo);
-    } catch {
-      throw new ConflictError("No se pudo leer el justificante con IA. Puedes completar el desglose manualmente o reintentar en un minuto.");
+    let bytes: Uint8Array;
+    try { bytes = await storage.get(file.storageKey); }
+    catch {
+      throw new ConflictError("No se pudo recuperar el justificante privado. Comprueba si puedes descargar el original.");
+    }
+    if (bytes.length < 1 || bytes.length > 3 * 1024 * 1024) throw new ValidationError("El justificante debe ocupar entre 1 byte y 3 MB");
+    try { return await analyzer.analyze(bytes, file.tipo); }
+    catch (error) {
+      const reason = error instanceof ExpenseAnalysisError ? error.reason : "unavailable";
+      throw new ConflictError(analysisMessages[reason]);
     }
   }
 

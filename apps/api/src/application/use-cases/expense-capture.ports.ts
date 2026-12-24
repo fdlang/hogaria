@@ -4,6 +4,12 @@ export interface ExpenseAnalyzer {
   analyze(bytes: Uint8Array, mime: string): Promise<ExpenseSuggestion>;
 }
 
+export class ExpenseAnalysisError extends Error {
+  constructor(readonly reason: "credentials" | "access" | "quota" | "rate" | "input" | "model" | "timeout" | "incomplete" | "unavailable") {
+    super(`Expense analysis: ${reason}`);
+  }
+}
+
 export type NewExpenseCapture = Pick<ExpenseCapture, "id" | "projectId" | "fileId" | "contentSha256" | "status" | "createdBy">;
 export type ExpenseCaptureListItem = ExpenseCapture & { fileName: string; mimeType: string };
 export interface ExpenseCapturePage { items: ExpenseCaptureListItem[]; total: number; page: number; limit: number; pages: number; }

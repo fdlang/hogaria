@@ -31,8 +31,16 @@ describe("OpenAiExpenseAnalyzer", () => {
       .mockResolvedValueOnce(new Response("", { status: 429 }));
     const analyzer = new OpenAiExpenseAnalyzer("test-key", "gpt-4.1-mini", request);
     const run = () => analyzer.analyze(Uint8Array.of(1), "image/png");
-    await expect(run()).rejects.toThrow("Incomplete");
-    await expect(run()).rejects.toThrow("Invalid extraction");
-    await expect(run()).rejects.toThrow("unavailable");
+    await expect(run()).rejects.toMatchObject({ reason: "incomplete" });
+    await expect(run()).rejects.toMatchObject({ reason: "incomplete" });
+    await expect(run()).rejects.toMatchObject({ reason: "rate" });
+  });
+
+  it.each([[401, "invalid_api_key", "credentials"], [403, "missing_scope", "access"],
+    [429, "credit_balance_exhausted", "quota"], [429, "api_key_spend_limit_exceeded", "quota"],
+    [404, "model_not_found", "model"]] as const)("classifies HTTP %i with code %s", async (status, code, reason) => {
+    const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ error: { code, message: "provider detail" } }, { status }));
+    await expect(new OpenAiExpenseAnalyzer("test-key", "gpt-4.1-mini", request).analyze(Uint8Array.of(1), "image/png"))
+      .rejects.toMatchObject({ reason, message: `Expense analysis: ${reason}` });
   });
 });
