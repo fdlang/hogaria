@@ -2,6 +2,32 @@ import { describe, expect, it } from "vitest";
 import { extractExpenseSuggestion } from "./expense-ocr-text";
 
 describe("local receipt OCR", () => {
+  it("reconciles all six product lines when the original amounts are readable", () => {
+    const result = extractExpenseSuggestion(`OBRAMAT ALCORCÓN
+MANGUITO 90-110MM
+8474407448239 12.75
+LATIGUILLO 50CM
+8424902409143 2.10
+LLAVE CORTE ESCU CORTA
+8428519088760 2 x 4.65 9.30
+ALARGADERA MARSELLA LATON
+8435196717951 3 x 0.70 2.10
+P SPRAY MT400ML BCO
+8427744157579
+6.95
+GUANTE USO GENERAL
+8423752241545 2.05
+TOTAL 9 ART. (EUR) 35.25
+EFECTIVO 50.00
+CAMBIO 14.75
+21.00% : 6.12 BI: 29.13
+Factura simplificada`);
+    expect(result).toMatchObject({ grossCents: 3525, baseCents: 2913, taxCents: 612 });
+    expect(result.lines.map(line => [line.category, line.grossCents])).toEqual([
+      ["materials", 1275], ["materials", 210], ["materials", 930], ["materials", 210],
+      ["materials", 695], ["tools", 205],
+    ]);
+  });
   it("recognizes split construction-store lines and corroborates a damaged total", () => {
     const result = extractExpenseSuggestion(`r do —— —
 o OBRAMAT ALCORCÓN —

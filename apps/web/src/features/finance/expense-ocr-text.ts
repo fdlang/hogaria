@@ -8,12 +8,25 @@ const sku = /\b\d{13}\b/;
 const damagedSku = /^\d{8,12}[)'][\d')]{2,6}\s/;
 const retailer = /\bobramat\b/i;
 const skipLine = /^(?:total\b|importe total\b|base\b|iva\b|cuota\b|sub\s*total\b|factura\b|ticket\b|efectivo\b|tarjeta\b|cambio\b|descuento\b|pagado\b|entregado\b|a pagar\b)/;
+
+function splitProductAmount(row: string, nextRow: string | undefined) {
+  const amounts = /^\d{13}(?:\s+(.*))?$/.exec(row)?.[1];
+  if (amounts === undefined) {
+    return /^\d{13}$/.test(row) && nextRow && /^\d+[,.]\d{2}$/.test(nextRow) ? decimal(nextRow) : null;
+  }
+  if (/^\d+[,.]\d{2}$/.test(amounts)) return decimal(amounts);
+  const multipack = /^(\d+)\s*[x×]\s*(\d+[,.]\d{2})\s+(\d+[,.]\d{2})$/i.exec(amounts);
+  if (!multipack) return null;
+  const unit = decimal(multipack[2]!);
+  const total = decimal(multipack[3]!);
+  return unit !== null && total !== null && Number(multipack[1]) * unit === total ? total : null;
+}
 const categories: [RegExp, ExpenseCategory][] = [
   [/\b(gasoleo|gasoil|diesel|gasolina|combustible|adblue)\b/, "fuel"],
   [/\b(brocas?|taladro|radial|martillo|herramientas?|destornillador|guantes?)\b/, "tools"],
   [/\b(mano de obra|honorarios|servicio de instalacion|servicio profesional)\b/, "professional_services"],
   [/\b(porte|portes|transporte|envio|mensajeria)\b/, "transport"],
-  [/\b(cemento|yeso|silicona|pintura|tornillos?|azulejos?|ladrillos?|mortero|madera|tuberias?|manguitos?|latiguillos?|alargaderas?|llave\s+(?:de\s+)?corte)\b/, "materials"],
+  [/\b(cemento|yeso|silicona|pintura|spray|tornillos?|azulejos?|ladrillos?|mortero|madera|tuberias?|manguitos?|latiguillos?|alargaderas?|llave\s+(?:de\s+)?corte)\b/, "materials"],
 ];
 const baseLabel = /^(?:base(?:\s+imponible)?|total base)\s*[:\s]/;
 const taxLabel = /^(?:total\s+iva|cuota\s+iva|iva)\s*[:\s]/;
@@ -40,7 +53,7 @@ export function extractExpenseSuggestion(text: string): ExpenseSuggestion {
   let baseCents = readTotal(baseLabel);
   let taxCents = readTotal(taxLabel);
   if (merchant && grossCents !== null && baseCents === null && taxCents === null) {
-    const taxRows = rows.map(row => /^(\d{1,2}[,.]\d{2})\s*%\s+(\d+[,.]\s*\d{2})\s*[^\d.,%+−-]*\s+(\d+[,.]\d{2})$/.exec(row));
+    const taxRows = rows.map(row => /^(\d{1,2}[,.]\d{2})\s*%\s*:?\s+(\d+[,.]\s*\d{2})\s*[^\d.,%+−-]*\s+(\d+[,.]\d{2})$/.exec(row));
     const parsed = taxRows.filter(match => match !== null);
     if (parsed.length === 1) {
       const [, rate, printedTax, printedBase] = parsed[0]!;
@@ -66,9 +79,7 @@ export function extractExpenseSuggestion(text: string): ExpenseSuggestion {
     if (!splitProduct && (!match || /[-−]\s*$/.test(row.slice(0, match.index + 1)))) return [];
     const description = (splitProduct ? row.replace(/^[a-z]\s+(?=[A-ZÁÉÍÓÚ])/, "") : row.slice(0, match!.index)).trim().slice(0, 240);
     if (!/\p{L}/u.test(description)) return [];
-    const skuAmount = splitProduct ? /\b\d{13}\s+(\d+[,.]\d{2})$/.exec(productRow!)?.[1] : undefined;
-    const raw = splitProduct ? skuAmount : match?.[1];
-    const cents = raw ? decimal(raw) : null;
+    const cents = splitProduct ? splitProductAmount(productRow, rows[index + 2]) : match ? decimal(match[1]!) : null;
     if (!splitProduct && !cents) return [];
     const category = categories.find(([pattern]) => pattern.test(normalize(description)))?.[1] ?? "other";
     return [{ description, category, grossCents: cents }];
