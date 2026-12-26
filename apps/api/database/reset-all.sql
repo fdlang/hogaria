@@ -10,6 +10,8 @@ DROP TABLE IF EXISTS
   cash_box_assignments,
   cash_box_opening,
   treasury_bank_assignments,
+  treasury_transfer_reversals,
+  treasury_transfers,
   treasury_bank_accounts,
   cash_movements,
   financial_obligation_due_dates,

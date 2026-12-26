@@ -151,6 +151,28 @@ export interface CashBoxOpening { openingOn: string; openingCents: number; }
 export interface BankAccount extends CashBoxOpening { id: string; name: string; }
 export interface BankAccountTotals extends BankAccount { receiptsCents: number; paymentsCents: number; }
 
+export interface TreasuryTransferInput {
+  id: string;
+  sourceBankId: string | null;
+  destinationBankId: string | null;
+  occurredOn: string;
+  amountCents: number;
+  reference: string | null;
+}
+
+export interface TreasuryTransfer extends TreasuryTransferInput {
+  createdBy: number;
+  reversal: { reason: string; reversedAt: string; reversedBy: number } | null;
+}
+
+export function treasuryTransferIssue(input: TreasuryTransferInput, sourceOpening: string, destinationOpening: string, today: string) {
+  if (input.sourceBankId === input.destinationBankId) return "same_account";
+  if (!Number.isSafeInteger(input.amountCents) || input.amountCents <= 0) return "invalid_amount";
+  if (input.occurredOn > today) return "future_date";
+  if (input.occurredOn < sourceOpening || input.occurredOn < destinationOpening) return "before_opening";
+  return null;
+}
+
 export function canAssignToBankAccount(movement: { status: CashMovementStatus; method: string; occurredOn: string }, openingOn: string): boolean {
   return movement.status === "confirmed" && ["transfer", "card", "direct_debit", "other"].includes(movement.method) &&
     movement.occurredOn >= openingOn;

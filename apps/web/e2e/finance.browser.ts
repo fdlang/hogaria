@@ -11,6 +11,66 @@ const selected = project(7, "Obra seleccionada");
 const other = project(8, "Otra obra");
 const financePage = <T>(items: T[]) => ({ items, total: items.length, page: 1, limit: 20, pages: 1 });
 
+test("records and reverses a treasury transfer while the company total stays unchanged", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
+  const bankId = "00000000-0000-4000-8000-000000000034";
+  let transfer: { id: string; sourceBankId: string; destinationBankId: null; amountCents: number; occurredOn: string; reference: string } | null = null;
+  let reversal: { reason: string; reversedAt: string; reversedBy: number } | null = null;
+  await page.route("**/api/**", route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    const applied = transfer && !reversal ? transfer.amountCents : 0;
+    if (path === "/api/auth/me") return route.fulfill({ json: { id: 1, nombre: "Admin", email: "admin@test.invalid", rol: "admin", activo: true } });
+    if (path === "/api/finance/cash-box") return route.fulfill({ json: { box: {
+      openingOn: "2026-01-01", openingCents: 1000, receiptsCents: applied, paymentsCents: 0, unassignedCount: 0, balanceCents: 1000 + applied,
+    } } });
+    if (path === "/api/finance/bank-accounts") return route.fulfill({ json: [{
+      id: bankId, name: "Banco principal", openingOn: "2026-01-01", openingCents: 21000, receiptsCents: 0, paymentsCents: applied, balanceCents: 21000 - applied,
+    }] });
+    if (path === "/api/finance/movements/totals") return route.fulfill({ json: { confirmedReceiptsCents: 0, confirmedPaymentsCents: 0, netCashCents: 0 } });
+    if (path === "/api/finance/movements") return route.fulfill({ json: financePage([]) });
+    if (path === "/api/finance/treasury-transfers" && request.method() === "POST") {
+      const body = request.postDataJSON();
+      expect(body).toMatchObject({ sourceBankId: bankId, destinationBankId: null, amountCents: 5000, confirmed: true, occurredOn: "2026-01-02" });
+      transfer = body;
+      return route.fulfill({ status: 204 });
+    }
+    if (path === "/api/finance/treasury-transfers") return route.fulfill({ json: financePage(transfer ? [{ ...transfer, createdBy: 1, reversal }] : []) });
+    if (transfer && path === `/api/finance/treasury-transfers/${transfer.id}/reverse`) {
+      const { reason } = request.postDataJSON();
+      expect(reason).toBe("Registro duplicado");
+      reversal = { reason, reversedAt: "2026-01-02T10:00:00Z", reversedBy: 1 };
+      return route.fulfill({ status: 204 });
+    }
+    return route.fulfill({ json: { count: 0 } });
+  });
+  await page.goto("/#/admin/finance?tab=movements");
+  await page.getByRole("button", { name: "Registrar traspaso", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Registrar traspaso interno" });
+  await dialog.getByLabel("Cuenta de origen").selectOption(bankId);
+  await expect(dialog.getByLabel("Cuenta de destino").getByRole("option", { name: "Banco principal" })).toHaveCount(0);
+  await dialog.getByLabel("Cuenta de destino").selectOption("cash");
+  await dialog.getByLabel("Fecha del traspaso").fill("2026-01-02");
+  await dialog.getByLabel("Importe del traspaso (€)").fill("50");
+  await expect(dialog.getByRole("button", { name: "Confirmar traspaso" })).toBeDisabled();
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByRole("button", { name: "Confirmar traspaso" }).click();
+  const bank = page.getByRole("region", { name: "Cuentas bancarias" });
+  const cash = page.getByRole("region", { name: "Caja de efectivo" });
+  const totals = page.getByRole("region", { name: "Totales de caja" });
+  await expect(bank.getByText("160,00 €", { exact: true })).toBeVisible();
+  await expect(cash.getByText("60,00 €", { exact: true })).toBeVisible();
+  await expect(totals.getByText("0,00 €", { exact: true })).toHaveCount(3);
+  await page.getByRole("button", { name: "Revertir traspaso" }).click();
+  const reverse = page.getByRole("dialog", { name: "Revertir traspaso" });
+  await reverse.getByLabel("Motivo de la corrección").fill("Registro duplicado");
+  await reverse.getByRole("button", { name: "Revertir registro" }).click();
+  await expect(page.getByRole("region", { name: "Traspasos internos" }).getByText("Registro duplicado")).toBeVisible();
+  await expect(bank.getByRole("strong")).toHaveText("210,00 €");
+  await expect(cash.getByText("10,00 €", { exact: true })).toHaveCount(2);
+});
+
 test("opens a bank account from a verified balance and assigns a transfer", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
@@ -23,6 +83,7 @@ test("opens a bank account from a verified balance and assigns a transfer", asyn
     if (path === "/api/auth/me") return route.fulfill({ json: { id: 1, nombre: "Admin", email: "admin@test.invalid", rol: "admin", activo: true } });
     if (path === "/api/finance/cash-box") return route.fulfill({ json: { box: null } });
     if (path === "/api/finance/movements/totals") return route.fulfill({ json: { confirmedReceiptsCents: 5000, confirmedPaymentsCents: 0, netCashCents: 5000 } });
+    if (path === "/api/finance/treasury-transfers") return route.fulfill({ json: financePage([]) });
     if (path === "/api/finance/bank-accounts" && request.method() === "POST") {
       const body = request.postDataJSON();
       expect(body).toMatchObject({ name: "Banco principal", openingOn: "2026-01-01", openingCents: -1230 });
@@ -88,6 +149,7 @@ test("opens the physical cash box and updates its balance when assigning a payme
     }
     if (path === "/api/finance/movements/totals") return route.fulfill({ json: { confirmedReceiptsCents: 0, confirmedPaymentsCents: 1525, netCashCents: -1525 } });
     if (path === "/api/finance/bank-accounts") return route.fulfill({ json: [] });
+    if (path === "/api/finance/treasury-transfers") return route.fulfill({ json: financePage([]) });
     if (path === "/api/finance/movements") return route.fulfill({ json: financePage([{
       id, partyId: "party-1", partyName: "Proveedor", direction: "outflow", occurredOn: "2026-01-02", amountCents: 1525,
       allocatedCents: 0, method: "cash", reference: "TICKET EFECTIVO", status: "confirmed", revision: 2,
@@ -125,6 +187,7 @@ test("keeps global cash totals across pages and filters while recovering a faile
     if (url.pathname === "/api/auth/me") return route.fulfill({ json: { id: 1, nombre: "Admin", email: "admin@test.invalid", rol: "admin", activo: true } });
     if (url.pathname === "/api/finance/cash-box") return route.fulfill({ json: { box: null } });
     if (url.pathname === "/api/finance/bank-accounts") return route.fulfill({ json: [] });
+    if (url.pathname === "/api/finance/treasury-transfers") return route.fulfill({ json: financePage([]) });
     if (url.pathname === "/api/finance/movements/totals") {
       expect(url.search).toBe("");
       return route.fulfill({ json: { confirmedReceiptsCents: 500000, confirmedPaymentsCents: 20000, netCashCents: 480000 } });
@@ -203,6 +266,7 @@ test("records a customer refund and reconciles it against a customer credit", as
     }
     if (path === "/api/finance/cash-box") return route.fulfill({ json: { box: null } });
     if (path === "/api/finance/bank-accounts") return route.fulfill({ json: [] });
+    if (path === "/api/finance/treasury-transfers") return route.fulfill({ json: financePage([]) });
     if (path === "/api/finance/movements") return route.fulfill({ json: financePage(status ? [{
       id: movementId, partyId, partyName: "Cliente", direction: "outflow", occurredOn: "2026-12-20",
       amountCents: 5000, allocatedCents, method: "transfer", reference: null, status,
@@ -604,6 +668,7 @@ for (const width of [390, 1440]) test(`keeps the selected project and handles co
     }
     if (path === "/api/finance/cash-box") return route.fulfill({ json: { box: null } });
     if (path === "/api/finance/bank-accounts") return route.fulfill({ json: [] });
+    if (path === "/api/finance/treasury-transfers") return route.fulfill({ json: financePage([]) });
     if (path === "/api/finance/movements") return route.fulfill({ json: financePage([{
       id: "00000000-0000-4000-8000-000000000021", partyId: "00000000-0000-4000-8000-000000000001",
       partyName: "Cliente", direction: "inflow", occurredOn: "2026-12-20", amountCents: 10_000,

@@ -4,6 +4,8 @@ import {
   calculateCashBoxBalance,
   calculateBankBalance,
   canAssignToBankAccount,
+  treasuryTransferIssue,
+  type TreasuryTransferInput,
   canAssignToCashBox,
   canRecordDocumentPayment,
   compareProjectCosts,
@@ -422,6 +424,45 @@ export class ProjectFinanceUseCases {
     await this.admin(actorId);
     const accounts = await this.store.bankAccounts();
     return accounts.map(account => ({ ...account, balanceCents: calculateBankBalance(account.openingCents, account.receiptsCents, account.paymentsCents) }));
+  }
+
+  async listTreasuryTransfers(actorId: number, input: unknown) {
+    await this.admin(actorId);
+    const value = record(input);
+    return this.store.listTreasuryTransfers(page(value.page), limit(value.limit));
+  }
+
+  async recordTreasuryTransfer(actorId: number, input: unknown) {
+    const actor = await this.admin(actorId);
+    const value = record(input);
+    if (value.confirmed !== true) throw new ValidationError("Confirma que el traspaso ya se realizó", "confirmed");
+    const transfer: TreasuryTransferInput = {
+      id: uuid(value.id).toLowerCase(),
+      sourceBankId: value.sourceBankId === null ? null : uuid(value.sourceBankId, "sourceBankId").toLowerCase(),
+      destinationBankId: value.destinationBankId === null ? null : uuid(value.destinationBankId, "destinationBankId").toLowerCase(),
+      occurredOn: localDate(value.occurredOn),
+      amountCents: cents(value.amountCents, "amountCents", false),
+      reference: optionalText(value.reference, "reference", 200),
+    };
+    const opening = (bankId: string | null) => bankId === null ? this.store.cashBoxOpening() : this.store.bankAccount(bankId);
+    const [source, destination] = await Promise.all([opening(transfer.sourceBankId), opening(transfer.destinationBankId)]);
+    if (!source || !destination) throw new NotFoundError("Cuenta de origen o destino");
+    const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Madrid" }).format(this.clock());
+    switch (treasuryTransferIssue(transfer, source.openingOn, destination.openingOn, today)) {
+      case "same_account": throw new ValidationError("El origen y el destino deben ser distintos", "destinationBankId");
+      case "invalid_amount": throw new ValidationError("Importe inválido", "amountCents");
+      case "future_date": throw new ValidationError("Indica la fecha en que se realizó el traspaso", "occurredOn");
+      case "before_opening": throw new ValidationError("La fecha es anterior a la apertura del origen o del destino", "occurredOn");
+    }
+    await this.store.addTreasuryTransfer(transfer, actor.id);
+  }
+
+  async reverseTreasuryTransfer(actorId: number, id: string, input: unknown) {
+    const actor = await this.admin(actorId);
+    const transferId = uuid(id).toLowerCase();
+    const reason = text(record(input).reason, "reason", 500, 3);
+    if (!await this.store.treasuryTransfer(transferId)) throw new NotFoundError("Traspaso interno");
+    await this.store.reverseTreasuryTransfer(transferId, reason, actor.id);
   }
 
   async openBankAccount(actorId: number, input: unknown) {

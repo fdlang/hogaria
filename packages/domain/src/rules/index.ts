@@ -568,6 +568,14 @@ const RULE_DEFINITIONS = [
     tests: ["packages/domain/src/project-finance.test.ts", "apps/api/src/application/use-cases/project-finance.use-cases.test.ts", "apps/api/src/infrastructure/database/project-finance.migration.test.ts", "apps/web/e2e/finance.browser.ts"],
   },
   {
+    id: "HOG-FIN-023", description: "Administración registra traspasos ya realizados entre dos cuentas propias o entre banco y caja. Cada traspaso afecta a ambos saldos por el mismo importe y queda fuera de los cobros y pagos globales. La reversión conserva el original y el motivo.", origin: "business", owner: "administracion", reviewedAt: "2026-12-26",
+    assumption: "Ambas cuentas existen en Hogaria y el movimiento corresponde a una única fecha, desde la apertura de las dos cuentas. Las comisiones se registran como gastos independientes.",
+    validScale: "Tesorería interna en EUR. Validación contable por gestor pendiente.", validFrom: "2026-12-26", validUntil: null, nextReview: "2027-03-26", externalValidation: "gestor",
+    metrics: [metric("treasury_transfers_registered", "Traspasos internos registrados", "database")],
+    implementation: ["packages/domain/src/project-finance.ts", "apps/api/database/project-finance-treasury-transfers.sql", "apps/web/src/features/finance/components/TreasuryTransfersPanel.tsx"],
+    tests: ["packages/domain/src/project-finance.test.ts", "apps/api/src/application/use-cases/project-finance.use-cases.test.ts", "apps/api/src/infrastructure/database/project-finance.migration.test.ts", "apps/web/e2e/finance.browser.ts"],
+  },
+  {
     id: "HOG-BIL-001", description: "Facturas y cobros usarán estados explícitos y solo transiciones autorizadas cuando se active el módulo.", origin: "legal_fiscal", owner: "administracion", status: "draft",
     blockedReason: "El control económico interno ya persiste obligaciones, movimientos y conciliaciones, pero la emisión de facturas fiscales sigue fuera de alcance hasta la validación del gestor.",
     assumption: "La tesorería interna se mantiene separada de la emisión fiscal de facturas.", validScale: "Una entidad fiscal y pagos en euros; pendiente de validar por gestor antes de activar la facturación fiscal.", validFrom: "2026-09-26", validUntil: null, nextReview: "2027-03-12", externalValidation: "gestor",

@@ -4,6 +4,7 @@ import {
   calculateCompanyCashTotals,
   calculateCashBoxBalance,
   calculateBankBalance,
+  treasuryTransferIssue,
   canAssignToBankAccount,
   canAssignToCashBox,
   canRecordDocumentPayment,
@@ -28,6 +29,15 @@ import {
 } from "./project-finance.js";
 
 describe("project financial governance", () => {
+  it("only accepts positive transfers between distinct opened accounts for an elapsed date", () => {
+    const data = { id: "t", sourceBankId: "bank", destinationBankId: null, occurredOn: "2026-12-10", amountCents: 500, reference: null };
+    const issue = (change = {}) => treasuryTransferIssue({ ...data, ...change }, "2026-12-09", "2026-12-10", "2026-12-11");
+    expect(issue()).toBeNull();
+    expect(issue({ sourceBankId: null })).toBe("same_account");
+    expect(issue({ amountCents: 0 })).toBe("invalid_amount");
+    expect(issue({ occurredOn: "2026-12-09" })).toBe("before_opening");
+    expect(issue({ occurredOn: "2026-12-12" })).toBe("future_date");
+  });
   it("uses a signed bank opening balance and excludes physical cash, drafts and earlier movements", () => {
     const opening = "2026-12-10";
     const movement = { status: "confirmed", method: "card", occurredOn: opening } as const;

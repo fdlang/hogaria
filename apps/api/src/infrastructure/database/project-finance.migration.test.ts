@@ -474,6 +474,21 @@ describe("project finance migration", () => {
     await store.transitionMovement(cashId, 2, "reversed", "2026-12-24T10:01:00.000Z", "Movimiento de prueba");
     await expect(store.cashBoxInput()).resolves.toMatchObject({ paymentsCents: 0, unassignedCount: 0 });
     await expect(database.query("DELETE FROM cash_box_assignments")).rejects.toThrow("inmutable");
+    const internal = { id: "00000000-0000-4000-8000-000000000066", sourceBankId: bank.id, destinationBankId: null,
+      occurredOn: "2026-12-24", amountCents: 1235, reference: "Retirada de efectivo" };
+    await store.addTreasuryTransfer(internal, 1);
+    await store.addTreasuryTransfer(internal, 1);
+    await expect(store.addTreasuryTransfer({ ...internal, amountCents: 999 }, 1)).rejects.toBeInstanceOf(ConflictError);
+    await expect(store.cashBoxInput()).resolves.toMatchObject({ receiptsCents: 1235, paymentsCents: 0 });
+    await expect(store.bankAccounts()).resolves.toMatchObject([{ id: bank.id, receiptsCents: 0, paymentsCents: 1235 }]);
+    await expect(store.companyCashTotalsInput()).resolves.toEqual({ confirmedReceiptsCents: 0, confirmedPaymentsCents: 0 });
+    await expect(store.listTreasuryTransfers(1, 1)).resolves.toMatchObject({ total: 1, items: [{ ...internal, reversal: null }] });
+    await store.reverseTreasuryTransfer(internal.id, "Registro duplicado", 1);
+    await store.reverseTreasuryTransfer(internal.id, "Registro duplicado", 1);
+    await expect(store.cashBoxInput()).resolves.toMatchObject({ receiptsCents: 0 });
+    await expect(store.bankAccounts()).resolves.toMatchObject([{ paymentsCents: 0 }]);
+    await expect(store.treasuryTransfer(internal.id)).resolves.toMatchObject({ reversal: { reason: "Registro duplicado", reversedBy: 1 } });
+    await expect(database.query("DELETE FROM treasury_transfer_reversals")).rejects.toThrow("inmutable");
     await store.transitionMovement("00000000-0000-4000-8000-000000000014", 1, "confirmed", "2026-12-24T10:00:00.000Z");
     await expect(store.companyCashTotalsInput()).resolves.toEqual({ confirmedReceiptsCents: 0, confirmedPaymentsCents: 1_000 });
     await store.transitionMovement("00000000-0000-4000-8000-000000000014", 2, "reversed", "2026-12-24T10:01:00.000Z", "Movimiento de prueba");

@@ -10,6 +10,8 @@ import type {
   FinancialAttachment,
   FinancialParty,
   ProjectFinancialSummaryInput,
+  TreasuryTransfer,
+  TreasuryTransferInput,
 } from "@reformapro/domain";
 
 export type NewFinancialParty = Omit<FinancialParty, "revision" | "archivedAt" | "createdAt" | "updatedAt">;
@@ -76,6 +78,10 @@ export interface ProjectFinanceRepository {
   addBankAccount(account: BankAccount, actorId: number): Promise<void>;
   bankAssignment(id: string): Promise<{ revision: number; accountId: string | null }>;
   addBankAssignment(id: string, revision: number, accountId: string | null, actorId: number): Promise<void>;
+  listTreasuryTransfers(page: number, limit: number): Promise<FinancePage<TreasuryTransfer>>;
+  treasuryTransfer(id: string): Promise<TreasuryTransfer | null>;
+  addTreasuryTransfer(input: TreasuryTransferInput, actorId: number): Promise<void>;
+  reverseTreasuryTransfer(id: string, reason: string, actorId: number): Promise<void>;
   addMovement(movement: NewCashMovement): Promise<CashMovement>;
   transitionMovement(id: string, revision: number, status: "confirmed" | "reversed", at: string, reason?: string): Promise<CashMovement>;
   deleteDraftMovement(id: string, revision: number): Promise<void>;

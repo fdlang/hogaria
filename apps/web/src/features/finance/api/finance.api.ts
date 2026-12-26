@@ -1,6 +1,6 @@
 import { ApiClient } from "@/shared/lib/api-client";
 import { ApiContractError, isRecord } from "@/shared/lib/contracts";
-import { EXPENSE_CATEGORIES, type ExpenseReviewLine, type ExpenseSuggestion } from "@reformapro/domain";
+import { EXPENSE_CATEGORIES, type ExpenseReviewLine, type ExpenseSuggestion, type TreasuryTransfer, type TreasuryTransferInput } from "@reformapro/domain";
 
 interface ExpenseClassificationHistory {
   items: Array<{ revision: number; reason: string; actorId: number; actorName: string | null; changedAt: string; lines: ExpenseReviewLine[] }>;
@@ -145,6 +145,14 @@ function bankAccount(value: unknown): value is BankAccountDTO {
     integer(value.paymentsCents) && value.paymentsCents >= 0 && integer(value.balanceCents) &&
     value.balanceCents === value.openingCents + (value.receiptsCents - value.paymentsCents);
 }
+function treasuryTransfer(value: unknown): value is TreasuryTransfer {
+  return isRecord(value) && typeof value.id === "string" && nullableString(value.sourceBankId) &&
+    nullableString(value.destinationBankId) && value.sourceBankId !== value.destinationBankId &&
+    typeof value.occurredOn === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.occurredOn) &&
+    integer(value.amountCents) && value.amountCents > 0 && nullableString(value.reference) &&
+    integer(value.createdBy) && (value.reversal === null || (isRecord(value.reversal) &&
+      typeof value.reversal.reason === "string" && typeof value.reversal.reversedAt === "string" && integer(value.reversal.reversedBy)));
+}
 function nullableInteger(value: unknown): value is number | null { return value === null || integer(value); }
 function costPlanEntry(value: unknown): value is CostPlanEntryDTO {
   return isRecord(value) && typeof value.id === "string" && typeof value.idempotencyKey === "string" && integer(value.projectId) &&
@@ -287,6 +295,15 @@ export class FinanceApi {
     const result = await this.http.get("/finance/bank-accounts", signal);
     if (!Array.isArray(result) || !result.every(bankAccount)) throw new ApiContractError("las cuentas bancarias");
     return result;
+  }
+  async treasuryTransfers(pageNumber: number, signal?: AbortSignal): Promise<FinancePage<TreasuryTransfer>> {
+    return page(await this.http.get(`/finance/treasury-transfers?${params({ page: pageNumber, limit: 10 })}`, signal), treasuryTransfer, "los traspasos internos");
+  }
+  async recordTreasuryTransfer(input: TreasuryTransferInput): Promise<void> {
+    await this.http.post("/finance/treasury-transfers", { ...input, confirmed: true });
+  }
+  async reverseTreasuryTransfer(id: string, reason: string): Promise<void> {
+    await this.http.post(`/finance/treasury-transfers/${encodeURIComponent(id)}/reverse`, { reason });
   }
   async openBankAccount(account: Pick<BankAccountDTO, "id" | "name" | "openingOn" | "openingCents">): Promise<void> {
     await this.http.post("/finance/bank-accounts", account);

@@ -36,6 +36,35 @@ function setup(actor: User = admin, files?: { findById(id: number): Promise<unkn
 }
 
 describe("ProjectFinanceUseCases", () => {
+  it("registers one internal transfer across both accounts and reverses it without changing company cash", async () => {
+    const store = new MemoryProjectFinanceStore();
+    const bankId = "00000000-0000-4000-8000-000000000034";
+    const id = "00000000-0000-4000-8000-000000000035";
+    const users = { findById: async (id: number) => id === admin.id ? admin : client } as IUserRepository;
+    const service = new ProjectFinanceUseCases(users, {} as IProjectRepository, store, () => id, () => new Date(now));
+    const input = { id, sourceBankId: bankId, destinationBankId: null, occurredOn: "2026-12-11", amountCents: 5000, confirmed: true };
+    await store.openCashBox({ openingOn: "2026-12-10", openingCents: 1000 }, admin.id);
+    await store.addBankAccount({ id: bankId, name: "Banco", openingOn: "2026-12-11", openingCents: 21000 }, admin.id);
+    await expect(service.recordTreasuryTransfer(client.id, input)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(service.listTreasuryTransfers(client.id, {})).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(service.recordTreasuryTransfer(admin.id, { ...input, confirmed: false })).rejects.toBeInstanceOf(ValidationError);
+    await expect(service.recordTreasuryTransfer(admin.id, { ...input, destinationBankId: bankId })).rejects.toBeInstanceOf(ValidationError);
+    await expect(service.recordTreasuryTransfer(admin.id, { ...input, occurredOn: "2026-12-10" })).rejects.toBeInstanceOf(ValidationError);
+    await service.recordTreasuryTransfer(admin.id, input);
+    await service.recordTreasuryTransfer(admin.id, input);
+    await expect(service.recordTreasuryTransfer(admin.id, { ...input, amountCents: 5001 })).rejects.toBeInstanceOf(ConflictError);
+    await expect(service.listTreasuryTransfers(admin.id, {})).resolves.toMatchObject({ total: 1 });
+    await expect(service.listBankAccounts(admin.id)).resolves.toMatchObject([{ balanceCents: 16000, paymentsCents: 5000 }]);
+    await expect(service.cashBox(admin.id)).resolves.toMatchObject({ balanceCents: 6000, receiptsCents: 5000 });
+    await expect(service.companyCashTotals(admin.id)).resolves.toEqual({ confirmedReceiptsCents: 0, confirmedPaymentsCents: 0, netCashCents: 0 });
+    const reversal = { reason: "Registro duplicado" };
+    await expect(service.reverseTreasuryTransfer(client.id, id, reversal)).rejects.toBeInstanceOf(ForbiddenError);
+    await service.reverseTreasuryTransfer(admin.id, id, reversal);
+    await service.reverseTreasuryTransfer(admin.id, id, reversal);
+    await expect(service.listTreasuryTransfers(admin.id, {})).resolves.toMatchObject({ items: [{ id, reversal }] });
+    await expect(service.listBankAccounts(admin.id)).resolves.toMatchObject([{ balanceCents: 21000 }]);
+    await expect(service.cashBox(admin.id)).resolves.toMatchObject({ balanceCents: 1000 });
+  });
   it("assigns a confirmed bank movement to one account and rejects stale revisions", async () => {
     const store = new MemoryProjectFinanceStore();
     const id = "00000000-0000-4000-8000-000000000033";

@@ -12,6 +12,8 @@ import type {
   FinancialAttachment,
   FinancialParty,
   ProjectFinancialSummaryInput,
+  TreasuryTransfer,
+  TreasuryTransferInput,
 } from "@reformapro/domain";
 import { canAssignToBankAccount, canAssignToCashBox, expenseNetCosts } from "@reformapro/domain";
 import { ConflictError } from "@reformapro/domain/errors";
@@ -48,6 +50,12 @@ function safeCents(value: unknown): number {
   const parsed = Number(value);
   if (!Number.isSafeInteger(parsed)) throw new RangeError("Importe financiero fuera del rango seguro");
   return parsed;
+}
+
+function sameTreasuryTransfer(current: TreasuryTransfer | null, input: TreasuryTransferInput, actorId: number) {
+  return current?.createdBy === actorId && current.sourceBankId === input.sourceBankId &&
+    current.destinationBankId === input.destinationBankId && current.occurredOn === input.occurredOn &&
+    current.amountCents === input.amountCents && current.reference === input.reference;
 }
 
 export class PgProjectFinanceRepository implements ProjectFinanceRepository {
@@ -387,8 +395,10 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
   }
   async cashBoxInput() {
     const row = await this.one(`SELECT opening.opening_on, opening.opening_cents,
-      COALESCE(SUM(m.amount_cents) FILTER (WHERE latest.assigned AND m.direction='inflow'), 0) AS receipts,
-      COALESCE(SUM(m.amount_cents) FILTER (WHERE latest.assigned AND m.direction='outflow'), 0) AS payments,
+      COALESCE(SUM(m.amount_cents) FILTER (WHERE latest.assigned AND m.direction='inflow'), 0)
+        + COALESCE((SELECT amount_cents FROM active_treasury_transfer_totals WHERE bank_id IS NULL AND direction='inflow'), 0) AS receipts,
+      COALESCE(SUM(m.amount_cents) FILTER (WHERE latest.assigned AND m.direction='outflow'), 0)
+        + COALESCE((SELECT amount_cents FROM active_treasury_transfer_totals WHERE bank_id IS NULL AND direction='outflow'), 0) AS payments,
       COUNT(m.id) FILTER (WHERE latest.assigned IS NOT TRUE) AS unassigned
       FROM cash_box_opening opening
       LEFT JOIN cash_movements m ON m.method='cash' AND m.status='confirmed' AND m.occurred_on>=opening.opening_on
@@ -424,8 +434,10 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
       FROM treasury_bank_assignments ORDER BY movement_id, revision DESC
     )
     SELECT account.*,
-      COALESCE(SUM(m.amount_cents) FILTER (WHERE m.direction='inflow'), 0) AS receipts,
-      COALESCE(SUM(m.amount_cents) FILTER (WHERE m.direction='outflow'), 0) AS payments
+      COALESCE(SUM(m.amount_cents) FILTER (WHERE m.direction='inflow'), 0)
+        + COALESCE((SELECT amount_cents FROM active_treasury_transfer_totals WHERE bank_id=account.id AND direction='inflow'), 0) AS receipts,
+      COALESCE(SUM(m.amount_cents) FILTER (WHERE m.direction='outflow'), 0)
+        + COALESCE((SELECT amount_cents FROM active_treasury_transfer_totals WHERE bank_id=account.id AND direction='outflow'), 0) AS payments
     FROM treasury_bank_accounts account
     LEFT JOIN latest ON latest.account_id=account.id
     LEFT JOIN cash_movements m ON m.id=latest.movement_id AND m.status='confirmed'
@@ -455,6 +467,43 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
   async addBankAssignment(id: string, revision: number, accountId: string | null, actorId: number) {
     await this.writeOne(`INSERT INTO treasury_bank_assignments(movement_id,revision,account_id,changed_by)
       VALUES($1,$2,$3,$4) RETURNING revision`, [id, revision, accountId, actorId], "La cuenta del movimiento ha cambiado");
+  }
+  private mapTreasuryTransfer(row: Row): TreasuryTransfer {
+    return {
+      id: String(row.id), sourceBankId: row.source_bank_id == null ? null : String(row.source_bank_id),
+      destinationBankId: row.destination_bank_id == null ? null : String(row.destination_bank_id),
+      occurredOn: dateOnly(row.occurred_on), amountCents: safeCents(row.amount_cents),
+      reference: row.reference == null ? null : String(row.reference), createdBy: Number(row.created_by),
+      reversal: row.reversed_at == null ? null : { reason: String(row.reason), reversedAt: iso(row.reversed_at), reversedBy: Number(row.reversed_by) },
+    };
+  }
+  async listTreasuryTransfers(page: number, limit: number) {
+    const count = await this.one("SELECT COUNT(*) AS total FROM treasury_transfers", []);
+    const result = await this.db.query(`SELECT t.*,r.reason,r.reversed_at,r.reversed_by FROM treasury_transfers t
+      LEFT JOIN treasury_transfer_reversals r ON r.transfer_id=t.id
+      ORDER BY t.occurred_on DESC,t.created_at DESC,t.id DESC OFFSET $1 LIMIT $2`, [(page - 1) * limit, limit]) as QueryResult<Row>;
+    return this.page(result.rows.map(row => this.mapTreasuryTransfer(row)), safeCents(count?.total ?? 0), page, limit);
+  }
+  async treasuryTransfer(id: string) {
+    const row = await this.one(`SELECT t.*,r.reason,r.reversed_at,r.reversed_by FROM treasury_transfers t
+      LEFT JOIN treasury_transfer_reversals r ON r.transfer_id=t.id WHERE t.id=$1`, [id]);
+    return row && this.mapTreasuryTransfer(row);
+  }
+  async addTreasuryTransfer(input: TreasuryTransferInput, actorId: number) {
+    const row = await this.writeOne(`INSERT INTO treasury_transfers(id,source_bank_id,destination_bank_id,occurred_on,amount_cents,reference,created_by)
+      VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO NOTHING RETURNING id`,
+      [input.id, input.sourceBankId, input.destinationBankId, input.occurredOn, input.amountCents, input.reference, actorId],
+      "No se pudo registrar el traspaso");
+    if (!row && !sameTreasuryTransfer(await this.treasuryTransfer(input.id), input, actorId)) {
+      throw new ConflictError("La referencia de reintento ya corresponde a otro traspaso");
+    }
+  }
+  async reverseTreasuryTransfer(id: string, reason: string, actorId: number) {
+    const row = await this.writeOne(`INSERT INTO treasury_transfer_reversals(transfer_id,reason,reversed_by)
+      VALUES($1,$2,$3) ON CONFLICT(transfer_id) DO NOTHING RETURNING transfer_id`, [id, reason, actorId], "No se pudo revertir el traspaso");
+    if (row) return;
+    const reversal = (await this.treasuryTransfer(id))?.reversal;
+    if (reversal?.reason !== reason || reversal.reversedBy !== actorId) throw new ConflictError("El traspaso ya está revertido");
   }
   async listMovements(query: CashMovementPageQuery) {
     const values: unknown[] = []; const where: string[] = [];
@@ -590,6 +639,18 @@ export class PostgresProjectFinanceStore extends PgProjectFinanceRepository impl
 }
 
 export class MemoryProjectFinanceStore implements ProjectFinanceStore {
+  private transfers = new Map<string, TreasuryTransfer>();
+
+  private internalTransferTotals(bankId: string | null) {
+    let receiptsCents = 0;
+    let paymentsCents = 0;
+    for (const transfer of this.transfers.values()) {
+      if (transfer.reversal) continue;
+      if (transfer.destinationBankId === bankId) receiptsCents += transfer.amountCents;
+      if (transfer.sourceBankId === bankId) paymentsCents += transfer.amountCents;
+    }
+    return { receiptsCents, paymentsCents };
+  }
   private accounts = new Map<string, BankAccount & { actorId: number }>();
   private bankAssignments = new Map<string, { revision: number; accountId: string | null }>();
   private boxOpening: CashBoxOpening | null = null;
@@ -799,7 +860,8 @@ export class MemoryProjectFinanceStore implements ProjectFinanceStore {
   async cashBoxInput() {
     const opening = this.boxOpening;
     if (!opening) return null;
-    let receiptsCents = 0, paymentsCents = 0, unassignedCount = 0;
+    let { receiptsCents, paymentsCents } = this.internalTransferTotals(null);
+    let unassignedCount = 0;
     for (const movement of this.movements.values()) {
       if (!canAssignToCashBox(movement, opening.openingOn)) continue;
       if (!this.boxAssignments.get(movement.id)?.assigned) unassignedCount++;
@@ -823,8 +885,7 @@ export class MemoryProjectFinanceStore implements ProjectFinanceStore {
   async bankAccounts() {
     const accounts = [...this.accounts.values()].sort((a, b) => a.name.localeCompare(b.name, "es"));
     return accounts.map(({ id, name, openingOn, openingCents }) => {
-      let receiptsCents = 0;
-      let paymentsCents = 0;
+      let { receiptsCents, paymentsCents } = this.internalTransferTotals(id);
       for (const movement of this.movements.values()) {
         if (this.bankAssignments.get(movement.id)?.accountId !== id || !canAssignToBankAccount(movement, openingOn)) continue;
         if (movement.direction === "inflow") receiptsCents += movement.amountCents;
@@ -850,6 +911,22 @@ export class MemoryProjectFinanceStore implements ProjectFinanceStore {
   async addBankAssignment(id: string, revision: number, accountId: string | null, _actorId: number) {
     if (revision !== (this.bankAssignments.get(id)?.revision ?? 0) + 1) throw new ConflictError("La cuenta del movimiento ha cambiado");
     this.bankAssignments.set(id, { revision, accountId });
+  }
+  async listTreasuryTransfers(page: number, limit: number) {
+    const items = [...this.transfers.values()].reverse().sort((a, b) => b.occurredOn.localeCompare(a.occurredOn));
+    return this.page(items, page, limit);
+  }
+  async treasuryTransfer(id: string) { return this.transfers.get(id) ?? null; }
+  async addTreasuryTransfer(input: TreasuryTransferInput, actorId: number) {
+    const current = this.transfers.get(input.id);
+    if (!current) this.transfers.set(input.id, { ...input, createdBy: actorId, reversal: null });
+    else if (!sameTreasuryTransfer(current, input, actorId)) throw new ConflictError("La referencia de reintento ya corresponde a otro traspaso");
+  }
+  async reverseTreasuryTransfer(id: string, reason: string, actorId: number) {
+    const current = this.transfers.get(id);
+    if (!current) throw new ConflictError("No se pudo revertir el traspaso");
+    if (!current.reversal) this.transfers.set(id, { ...current, reversal: { reason, reversedBy: actorId, reversedAt: this.now() } });
+    else if (current.reversal.reason !== reason || current.reversal.reversedBy !== actorId) throw new ConflictError("El traspaso ya está revertido");
   }
   async listMovements(query: CashMovementPageQuery) {
     const search = query.search.toLocaleLowerCase("es");
