@@ -28,6 +28,7 @@ import { CashBoxPanel } from "./CashBoxPanel";
 import { BankAccountsPanel, BankAssignmentModal } from "./BankAccountsPanel";
 import { TreasuryTransfersPanel } from "./TreasuryTransfersPanel";
 import { TreasuryBalanceChecksPanel } from "./TreasuryBalanceChecksPanel";
+import { ExpenseImportPreviewModal } from "./ExpenseImportPreviewModal";
 
 const projectTabs: ReadonlyArray<readonly [FinanceTab, string]> = [["summary", "Resumen"], ["forecast", "Previsión de caja"], ["cost-plan", "Plan de costes"], ["obligations", "Documentos"]];
 const globalTabs: ReadonlyArray<readonly [FinanceTab, string]> = [["movements", "Caja real"], ["parties", "Contrapartes"]];
@@ -67,6 +68,7 @@ export function FinanceDashboard({ api, projectsApi, usersApi, salesApi, filesAp
   const setTab = (nextTab: FinanceTab) => navigate(financeLocation(projectId, nextTab));
   const [partyForm, setPartyForm] = useState(false); const [obligationForm, setObligationForm] = useState<number | null>(null); const [movementForm, setMovementForm] = useState(false);
   const [editingParty, setEditingParty] = useState<FinancialPartyDTO | null>(null);
+  const [importPreview, setImportPreview] = useState(false);
   const [costPlanForm, setCostPlanForm] = useState<{ projectId: number; kind: CostPlanKind } | null>(null);
   const [attachmentTarget, setAttachmentTarget] = useState<AttachmentTarget | null>(null);
   const [allocationMovement, setAllocationMovement] = useState<CashMovementDTO | null>(null); const [refreshVersion, setRefreshVersion] = useState(0);
@@ -116,6 +118,7 @@ export function FinanceDashboard({ api, projectsApi, usersApi, salesApi, filesAp
           <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>)}</div>
       </nav>
       <p className="finance-scope-notice" role="status">{globalView ? "Vista general de la empresa" : project ? `Vista de obra: ${project.nombre}.` : "Selecciona una obra para consultar o registrar información vinculada a ella."}</p>
+      {tab === "movements" && <Button small variant="ghost" onClick={() => setImportPreview(true)}>Revisar Excel de contabilidad</Button>}
       <div className="finance-panel">
         {tab === "summary" && (project ? <SummaryPanel api={api} project={project} refreshVersion={refreshVersion} onRegularized={() => setRefreshVersion(value => value + 1)} /> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} hint="El resumen económico se calcula a partir de sus documentos y movimientos confirmados." />)}
         {tab === "forecast" && (project ? <CashForecastPanel key={project.id} api={api} project={project} refreshVersion={refreshVersion} onRegularize={() => setTab("summary")} onCash={() => setTab("movements")} onPay={setPaymentDocument} /> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} hint="Elige una obra para consultar sus cobros y pagos previstos." />)}
@@ -128,6 +131,8 @@ export function FinanceDashboard({ api, projectsApi, usersApi, salesApi, filesAp
         {tab === "parties" && <PartiesPanel api={api} refreshVersion={refreshVersion} onEdit={setEditingParty} />}
       </div>
       {partyForm && <PartyFormModal api={api} usersApi={usersApi} onClose={() => setPartyForm(false)} onCreated={party => { setPartyForm(false); setRefreshVersion(value => value + 1); setTab("parties"); push(`Contraparte ${party.name} creada.`, "success"); }} />}
+      {importPreview && <ExpenseImportPreviewModal api={api} projectsApi={projectsApi} onClose={() => setImportPreview(false)}
+        onDraftSaved={() => { setRefreshVersion(value => value + 1); push("Documento guardado como borrador.", "success"); }} />}
       {editingParty && <EditPartyModal api={api} party={editingParty} kindLabel={partyKind[editingParty.kind]} onClose={() => setEditingParty(null)}
         onSaved={party => { setEditingParty(null); setRefreshVersion(value => value + 1); push(`Contraparte ${party.name} actualizada.`, "success"); }} />}
       {project && !project.archivedAt && obligationForm === project.id && <ObligationFormModal api={api} project={project} onClose={() => setObligationForm(null)} onCreated={() => { setObligationForm(null); setRefreshVersion(value => value + 1); setTab("obligations"); push("Documento guardado como borrador.", "success"); }} />}

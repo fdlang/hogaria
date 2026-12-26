@@ -9,6 +9,7 @@ export * from "./financial.js";
 export * from "./project-finance.js";
 export * from "./signature-image.js";
 export * from "./expense-capture.js";
+export * from "./expense-import-preview.js";
 export * from "./project-progress.js";
 export * from "./contact.js";
 export * from "./credentials.js";

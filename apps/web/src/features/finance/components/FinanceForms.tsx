@@ -262,7 +262,7 @@ export function AllocationFormModal({ api, movement, projectName, onClose, onCre
   const [documentPage, setDocumentPage] = useState(1);
   const deferredDocumentSearch = useDeferredValue(documentSearch);
   const obligations = useResource(
-    signal => api.obligations({ page: documentPage, limit: 20, search: deferredDocumentSearch, partyId: movement.partyId, direction, status: "posted" }, signal),
+    signal => api.obligations({ page: documentPage, limit: 20, search: deferredDocumentSearch, partyId: movement.partyId, direction, status: "posted", pendingOnly: true }, signal),
     [api, documentPage, deferredDocumentSearch, movement.partyId, direction],
   );
   const candidates = useMemo(() => obligations.data?.items.filter(item => item.grossCents > item.allocatedCents) ?? [], [obligations.data]);
@@ -310,7 +310,10 @@ export function AllocationFormModal({ api, movement, projectName, onClose, onCre
         <Button type="button" small variant="ghost" disabled={documentPage >= obligations.data.pages || obligations.loading} onClick={() => setDocumentPage(value => value + 1)}>Siguiente</Button>
       </nav>}
       {obligations.error && <p role="alert" className="finance-form__error">{obligations.error}</p>}
-      {!obligations.loading && !obligations.error && candidates.length === 0 && <p className="finance-form__intro">Esta contraparte no tiene documentos contabilizados pendientes compatibles con el movimiento.</p>}
+      {!obligations.loading && !obligations.error && candidates.length === 0 && <p className="finance-form__intro">
+        {deferredDocumentSearch.trim() ? "Ningún documento pendiente coincide con la búsqueda." :
+          `${movement.partyName} no tiene un documento contabilizado con saldo pendiente para este movimiento. Si falta el documento, regístralo y contabilízalo en la obra con la misma contraparte. Después vuelve aquí para conciliar el movimiento existente.`}
+      </p>}
       <Input ref={amountRef} label="Importe a conciliar (€)" inputMode="decimal" value={amount} onChange={event => { setAmount(event.target.value); setError(null); setErrorField(null); }} error={errorField === "amountCents" ? error ?? undefined : undefined} placeholder={maximumCents ? (maximumCents / 100).toFixed(2).replace(".", ",") : "0,00"} disabled={!obligation} />
       {obligation && <p className="finance-form__limit">Máximo conciliable: <strong>{formatMoney(maximumCents / 100)}</strong></p>}
       {error && !errorField && <p role="alert" className="finance-form__error">{error}</p>}

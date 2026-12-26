@@ -1,0 +1,51 @@
+// Business, 2026-12-27. Historical ledger entries require evidence before being
+// recorded as cash. Review 2027-03-27 with administration and the accountant.
+export interface ExpenseImportRow {
+  row: number;
+  reference: string;
+  date: string | null;
+  project: string;
+  party: string;
+  category: string;
+  description: string;
+  income: number;
+  expense: number;
+  tax: number | null;
+  salesTax: number | null;
+  reportedNet: number | null;
+  notes: string;
+  contract: string;
+  code: string;
+  issuer: string;
+}
+
+export function expenseImportIssues(row: ExpenseImportRow): string[] {
+  const issues: string[] = [];
+  if (!row.date) issues.push("Fecha por confirmar");
+  if (!row.party) issues.push("Contraparte por identificar");
+  if (!row.project) issues.push("Obra por identificar");
+  if (row.expense < 0 || row.income < 0) issues.push("Revisar devolución, cobro o ajuste");
+  if (row.expense > 0 && !row.tax) issues.push("IVA por cotejar con el documento");
+  if (row.expense !== 0 && row.income !== 0) issues.push("Ingreso y gasto en la misma fila");
+  return issues;
+}
+
+// Business, 2026-12-27. Matching produces candidates only. Amount and supplier
+// alone cannot establish identity. Review 2027-03-27 with administration.
+export function possibleExpenseMatch(row: ExpenseImportRow, capture: {
+  supplierName: string | null; grossCents: number | null; taxCents: number | null; issuedOn: string | null;
+}): boolean {
+  const normalize = (name: string) => name.trim().normalize("NFD").replace(/\p{M}/gu, "").replace(/\s+/g, " ").toLowerCase();
+  return row.expense > 0 && row.income === 0 && Boolean(row.party && capture.supplierName) &&
+    normalize(row.party) === normalize(capture.supplierName ?? "") && row.expense === capture.grossCents &&
+    (row.tax === null || capture.taxCents === null || row.tax === capture.taxCents) &&
+    (!row.date || !capture.issuedOn || row.date === capture.issuedOn);
+}
+
+// Business, 2026-12-27. Only a positive expense with a coherent documented
+// breakdown can seed an expense draft. Review 2027-03-27 with administration.
+export function historicalExpenseDraftAmounts(row: ExpenseImportRow, reviewedTax = row.tax) {
+  if (!row.date || !row.project || !row.party || row.income !== 0 || row.expense <= 0 ||
+      reviewedTax === null || !Number.isSafeInteger(reviewedTax) || reviewedTax < 0 || reviewedTax >= row.expense) return null;
+  return { baseCents: row.expense - reviewedTax, taxCents: reviewedTax };
+}

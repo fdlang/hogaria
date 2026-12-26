@@ -935,6 +935,7 @@ for (const width of [390, 1440]) test(`keeps the selected project and handles co
       expect(url.searchParams.get("partyId")).toBe("00000000-0000-4000-8000-000000000001");
       expect(url.searchParams.get("direction")).toBe("receivable");
       expect(url.searchParams.get("status")).toBe("posted");
+      expect(url.searchParams.get("pendingOnly")).toBe("true");
       expect(url.searchParams.get("page")).toBe("1");
       expect(url.searchParams.get("limit")).toBe("20");
       return route.fulfill({ json: financePage([{

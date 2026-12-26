@@ -12,4 +12,4 @@
 - Navegación: enlaces canónicos con parámetros, formularios financieros sujetos a la obra de origen, recuperación de cobertura Playwright y contadores de oficios personalizados.
 - Seguridad operativa: dependencias auditadas sin avisos, origen HTTPS y Blob obligatorios en el preflight y comprobación del recibo de Resend.
 - Privacidad: identificados los proveedores de la aplicación y documentado el uso opcional de OpenAI. Pendientes la identidad y el domicilio del responsable, los plazos de conservación y las garantías según las cuentas contratadas.
-- Pendiente de negocio: el Excel de `conta` aporta movimientos y resúmenes por obra. Para cuadrar Caja real hacen falta extractos bancarios, recuento de efectivo y validación del gestor.
+- Histórico de `conta`: vista previa de 312 apuntes y 218 compras, cotejo con justificantes y borradores revisados de gastos, facturas o partes externos. Marcos suma 565 € en seis apuntes de Alcorcón. Verificar el soporte antes de conciliar el pago existente. Pendientes el piloto real y la incorporación de cobros, abonos y pagos.
