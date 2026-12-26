@@ -40,7 +40,7 @@ export class UpdateProjectUseCase {
     const built: Record<string, unknown> = {};
     const raw = cmd.changes as Record<string, unknown> | null;
     if (raw?.revision !== undefined && (!Number.isSafeInteger(raw.revision) || raw.revision !== (project.revision ?? 0))) throw new ConflictError("La obra ha cambiado. Actualiza los datos antes de guardar.");
-    const changes = projectChanges(raw && typeof raw === "object" && !Array.isArray(raw) ? Object.fromEntries(Object.entries(raw).filter(([key]) => key !== "revision")) : cmd.changes);
+    const changes = projectChanges(raw && typeof raw === "object" && !Array.isArray(raw) ? Object.fromEntries(Object.entries(raw).filter(([key]) => key !== "revision")) : cmd.changes, project.hitos);
 
     if (changes.progreso !== undefined && hasContractMilestones(project.hitos)) {
       throw new ValidationError("El progreso se calcula automáticamente al completar partidas del presupuesto");

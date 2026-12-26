@@ -64,6 +64,7 @@ export interface ProjectFinanceRepository {
   removeFinancialAttachment(id: string, revision: number, removedBy: number, removedAt: string, reason: string): Promise<FinancialAttachment>;
   obligation(id: string): Promise<FinancialObligation | null>;
   obligationBySource(partyId: string, sourceType: FinancialObligation["sourceType"], sourceId: string): Promise<FinancialObligation | null>;
+  hasManualOpeningBalance(projectId: number, partyId: string): Promise<boolean>;
   listObligations(query: FinancialObligationPageQuery): Promise<FinancePage<FinancialObligationListItem>>;
   addObligation(obligation: NewFinancialObligation): Promise<FinancialObligation>;
   transitionObligation(id: string, revision: number, status: "posted" | "voided", at: string, reason?: string): Promise<FinancialObligation>;

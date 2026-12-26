@@ -37,7 +37,7 @@ export interface Opportunity { id: number; clienteId: number | null; nombre: str
 
 export type EstimateStatus = "borrador" | "en_revision" | "enviado" | "firmado" | "aceptado" | "rechazado" | "caducado" | "sustituido" | "anulado";
 export type ChangeOrderStatus = "borrador" | "enviado" | "aprobado" | "rechazado";
-export interface EstimateLine { id: string; categoria: string; descripcion: string; cantidad: number; unidad: string; precioVentaUnitario: number; costeUnitario: number | null; descuento: number; iva: number; notaCliente?: string; notaInterna?: string; pendingConfirmation?: boolean; catalogItemId?: number; catalogReference?: string; catalogPriceVersion?: number; catalogBasePrice?: number; priceOverrideReason?: string; }
+export interface EstimateLine { id: string; categoria: string; descripcion: string; cantidad: number; unidad: string; precioVentaUnitario: number; costeUnitario: number | null; descuento: number; iva: number; notaCliente?: string; notaInterna?: string; pendingConfirmation?: boolean; catalogItemId?: number; catalogReference?: string; catalogPriceVersion?: number; catalogBasePrice?: number; priceOverrideReason?: string; roundingVersion?: 2; }
 export type ScopeAdjustment =
   | { type: "addition" }
   | { type: "deduction"; targetMilestoneId: string };

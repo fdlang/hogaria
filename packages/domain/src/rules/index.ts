@@ -73,7 +73,7 @@ const RULE_DEFINITIONS = [
   },
   {
     id: "HOG-SEC-008", description: "Una carga binaria sin metadatos se elimina o conserva su clave en una cola durable; toda operación de almacenamiento privado tiene un tiempo máximo acotado.", origin: "security", owner: "seguridad",
-    assumption: "El almacenamiento de objetos y PostgreSQL no ofrecen una transacción distribuida común, y el proveedor externo puede quedar lento o no responder.", validScale: "Cargas privadas de hasta 3 MB y operaciones Blob de hasta 60 segundos configurables; revisar al adoptar subida directa o eventos de ciclo de vida.", validFrom: "2026-10-13", validUntil: null, nextReview: "2027-01-13",
+    assumption: "El almacenamiento de objetos y PostgreSQL no ofrecen una transacción distribuida común, y el proveedor externo puede quedar lento o no responder.", validScale: "Cargas privadas de hasta 3 MiB (3.145.728 bytes medidos antes de codificar en Base64) y operaciones Blob de hasta 60 segundos configurables; revisar al adoptar subida directa o eventos de ciclo de vida.", validFrom: "2026-10-13", validUntil: null, nextReview: "2027-01-13",
     metrics: [metric("orphan_blob_cleanup_backlog", "Objetos pendientes de limpieza", "database"), metric("orphan_blob_cleanup_failure_rate", "Reintentos de limpieza fallidos")],
     implementation: ["apps/api/src/application/use-cases/file.use-cases.ts", "apps/api/src/application/use-cases/deletion-retry.use-cases.ts", "apps/api/src/infrastructure/storage/vercelBlobFileStorage.ts", "apps/api/database/blob-cleanup-outbox.sql"], tests: ["apps/api/src/application/use-cases/security-regressions.test.ts", "apps/api/src/application/use-cases/deletion-retry.use-cases.test.ts", "apps/api/src/infrastructure/storage/vercelBlobFileStorage.test.ts"],
   },
@@ -127,7 +127,7 @@ const RULE_DEFINITIONS = [
   },
   {
     id: "HOG-EST-003", description: "Solo el cliente propietario puede firmar la versión vigente, enviada y sellada criptográficamente antes de que venza su validez calculada desde el envío.", origin: "security", owner: "comercial",
-    assumption: "La contraseña y la firma manuscrita son evidencia suficiente para el consentimiento electrónico actual; una versión caducada solo se recupera mediante una nueva revisión.", validScale: "Contratación B2C de una sociedad, con cómputo temporal absoluto desde enviadoAt; revisar con asesoría jurídica si cambia el nivel de firma exigido.", validFrom: "2026-09-20", validUntil: null, nextReview: "2026-12-20",
+    assumption: "La contraseña y una firma manuscrita con trazo visible forman parte de la evidencia de aceptación. Una versión caducada solo se recupera mediante una nueva revisión.", validScale: "Contratación B2C de una sociedad, con cómputo temporal absoluto desde enviadoAt. Revisar con asesoría jurídica si cambia el nivel de firma exigido.", validFrom: "2026-09-20", validUntil: null, reviewedAt: "2026-12-26", nextReview: "2027-03-26",
     metrics: [metric("signature_failure_rate", "Intentos de firma fallidos", "audit_log"), metric("expired_signature_attempts", "Firmas bloqueadas por caducidad", "audit_log")],
     externalValidation: "asesoria_juridica",
     implementation: ["apps/api/src/application/use-cases/sales.use-cases.ts", "apps/api/src/infrastructure/crypto/crypto.service.ts"], tests: ["apps/api/src/application/use-cases/sales.use-cases.test.ts", "apps/api/src/infrastructure/database/audit-transactions.test.ts"],
@@ -544,7 +544,7 @@ const RULE_DEFINITIONS = [
     tests: ["packages/domain/src/project-finance.test.ts", "apps/api/src/application/use-cases/project-finance.use-cases.test.ts", "apps/web/e2e/finance.browser.ts"],
   },
   {
-    id: "HOG-FIN-020", description: "Caja real de la empresa muestra todos los cobros y pagos confirmados y su diferencia, con independencia de la conciliación y de los filtros del listado.", origin: "business", owner: "administracion", reviewedAt: "2026-12-26",
+    id: "HOG-FIN-020", description: "Caja real de la empresa muestra los cobros y pagos confirmados y su diferencia. Los nuevos movimientos se registran y confirman con fecha de realización igual o anterior a la fecha civil actual en Madrid.", origin: "business", owner: "administracion", reviewedAt: "2026-12-26",
     assumption: "El saldo global representa el neto de los movimientos registrados en Hogaria. La conciliación determina su imputación a cada obra.",
     validScale: "Tesorería interna en EUR. Validación contable por gestor pendiente.", validFrom: "2026-12-26", validUntil: null, nextReview: "2027-03-26", externalValidation: "gestor",
     metrics: [metric("company_cash_net", "Saldo neto de los movimientos confirmados de la empresa", "database")],

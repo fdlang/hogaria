@@ -299,6 +299,15 @@ describe("ProjectFinanceUseCases", () => {
     contractProject.fiscalSnapshots = [];
     signature.verifySignatureToken.mockResolvedValueOnce(false);
     await expect(service.contractCoverage(admin.id, contractProject.id)).rejects.toBeInstanceOf(ConflictError);
+    await store.addObligation({
+      id: "00000000-0000-4000-8000-000000000221", projectId: contractProject.id, partyId: obligations.items[0]!.partyId,
+      sourceType: "opening_balance", sourceId: "Saldo inicial", direction: "receivable", currency: "EUR",
+      baseCents: 10000, taxCents: 0, grossCents: 10000, status: "draft", createdBy: admin.id,
+    });
+    const listing = vi.spyOn(store, "listObligations").mockRejectedValue(new Error("La comprobación no debe usar el listado paginado"));
+    await expect(service.contractCoverage(admin.id, contractProject.id))
+      .resolves.toMatchObject({ status: "blocked", blockingReason: expect.stringContaining("saldo inicial") });
+    expect(listing).not.toHaveBeenCalled();
   });
 
   it("keeps every financial operation exclusive to active administrators", async () => {
@@ -499,9 +508,13 @@ describe("ProjectFinanceUseCases", () => {
     const { service, store } = setup();
     store.addMovement = vi.fn(async value => ({ ...value, confirmedAt: null, reversedAt: null, reversalReason: null, revision: 1, createdAt: now, updatedAt: now }));
     await expect(service.createMovement(admin.id, {
-      partyId: party.id, direction: "outflow", occurredOn: "2026-12-12", amountCents: 1_000,
+      partyId: party.id, direction: "outflow", occurredOn: "2026-12-11", amountCents: 1_000,
       method: "transfer", idempotencyKey: "valid-client-refund",
     })).resolves.toMatchObject({ partyId: party.id, direction: "outflow", amountCents: 1_000 });
+    await expect(service.createMovement(admin.id, {
+      partyId: party.id, direction: "outflow", occurredOn: "2026-12-12", amountCents: 1_000,
+      method: "transfer", idempotencyKey: "future-client-refund",
+    })).rejects.toMatchObject({ field: "occurredOn" });
     store.party = vi.fn(async () => ({ ...party, kind: "supplier", userId: null }));
     await expect(service.createMovement(admin.id, {
       partyId: party.id, direction: "inflow", occurredOn: "2026-12-12", amountCents: 1_000,

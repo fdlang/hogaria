@@ -7,7 +7,7 @@ export interface SignatureCanvasHandle { clear: () => void; getData: () => strin
 export const SignatureCanvas = forwardRef<SignatureCanvasHandle, Props>(function SignatureCanvas({ onChange, width: requestedWidth = 480, height = 160, disabled }, ref) {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [drawing, setDrawing] = useState(false);
+  const pointer = useRef<{ id: number; x: number; y: number; drew: boolean } | null>(null);
   const [hasContent, setHasContent] = useState(false);
   const hasContentRef = useRef(false);
   const onChangeRef = useRef(onChange);
@@ -43,9 +43,28 @@ export const SignatureCanvas = forwardRef<SignatureCanvasHandle, Props>(function
   const clear = () => { const canvas = canvasRef.current; const context = canvas?.getContext("2d"); if (canvas && context) context.clearRect(0, 0, canvas.width, canvas.height); keyboardPoint.current = { x: width / 2, y: height / 2 }; hasContentRef.current = false; setHasContent(false); onChangeRef.current?.(""); };
   useImperativeHandle(ref, () => ({ clear, getData: () => canvasRef.current?.toDataURL("image/png") ?? "", isEmpty: () => !hasContent }), [hasContent]);
   const position = (event: React.PointerEvent<HTMLCanvasElement>) => { const rect = event.currentTarget.getBoundingClientRect(); return { x: event.clientX - rect.left, y: event.clientY - rect.top }; };
-  const start = (event: React.PointerEvent<HTMLCanvasElement>) => { if (disabled) return; event.currentTarget.setPointerCapture(event.pointerId); const context = canvasRef.current?.getContext("2d"); if (!context) return; const point = position(event); context.beginPath(); context.moveTo(point.x, point.y); setDrawing(true); };
-  const move = (event: React.PointerEvent<HTMLCanvasElement>) => { if (!drawing || disabled) return; const context = canvasRef.current?.getContext("2d"); if (!context) return; const point = position(event); context.lineTo(point.x, point.y); context.stroke(); };
-  const finish = () => { if (!drawing) return; setDrawing(false); hasContentRef.current = true; setHasContent(true); onChangeRef.current?.(canvasRef.current?.toDataURL("image/png") ?? ""); };
+  const start = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (disabled || pointer.current || event.button !== 0) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    pointer.current = { id: event.pointerId, ...position(event), drew: false };
+  };
+  const move = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    const stroke = pointer.current;
+    if (!stroke || stroke.id !== event.pointerId || disabled) return;
+    const context = event.currentTarget.getContext("2d");
+    if (!context) return;
+    const point = position(event);
+    if (point.x === stroke.x && point.y === stroke.y) return;
+    context.beginPath(); context.moveTo(stroke.x, stroke.y); context.lineTo(point.x, point.y); context.stroke();
+    pointer.current = { ...stroke, ...point, drew: true };
+  };
+  const finish = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    const stroke = pointer.current;
+    if (!stroke || stroke.id !== event.pointerId) return;
+    pointer.current = null;
+    if (!stroke.drew) return;
+    hasContentRef.current = true; setHasContent(true); onChangeRef.current?.(event.currentTarget.toDataURL("image/png"));
+  };
   const drawWithKeyboard = (event: React.KeyboardEvent<HTMLCanvasElement>) => {
     if (disabled || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
     event.preventDefault();
@@ -56,6 +75,7 @@ export const SignatureCanvas = forwardRef<SignatureCanvasHandle, Props>(function
       x: Math.max(0, Math.min(width, from.x + (event.key === "ArrowRight" ? step : event.key === "ArrowLeft" ? -step : 0))),
       y: Math.max(0, Math.min(height, from.y + (event.key === "ArrowDown" ? step : event.key === "ArrowUp" ? -step : 0))),
     };
+    if (next.x === from.x && next.y === from.y) return;
     context.beginPath(); context.moveTo(from.x, from.y); context.lineTo(next.x, next.y); context.stroke();
     keyboardPoint.current = next; hasContentRef.current = true; setHasContent(true); onChangeRef.current?.(canvas.toDataURL("image/png"));
   };

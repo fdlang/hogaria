@@ -1,5 +1,6 @@
 import { beforeAll, afterAll, beforeEach, describe, it, expect } from "vitest";
 import { PGlite } from "@electric-sql/pglite";
+import { PNG } from "pngjs";
 import { readFile } from "node:fs/promises";
 import type { Pool } from "pg";
 import { PostgresActivationTokenRepository } from "./activationTokenRepositories.js";
@@ -381,7 +382,7 @@ describe("Audit: PostgreSQL transactions and outbox (PGlite)", () => {
         {
           version: 1,
           password: "password",
-          canvasSignature: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGQAAAAoAAAAAAAAAAAA",
+          canvasSignature: validSignature(),
           consentimiento: "Acepto",
         },
         ctx,
@@ -403,7 +404,7 @@ describe("Audit: PostgreSQL transactions and outbox (PGlite)", () => {
         {
           version: 1,
           password: "password",
-          canvasSignature: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGQAAAAoAAAAAAAAAAAA",
+          canvasSignature: validSignature(),
           consentimiento: "Acepto",
         },
         ctx,
@@ -621,3 +622,9 @@ describe("Audit: PostgreSQL transactions and outbox (PGlite)", () => {
     });
   });
 });
+
+function validSignature() {
+  const image = new PNG({ width: 100, height: 40 });
+  image.data[3] = 255;
+  return `data:image/png;base64,${PNG.sync.write(image).toString("base64")}`;
+}

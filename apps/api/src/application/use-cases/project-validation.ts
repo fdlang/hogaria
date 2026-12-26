@@ -1,7 +1,7 @@
 import { ValidationError } from "@reformapro/domain/errors";
 import { Percentage } from "@reformapro/domain/value-objects";
 import type { Project } from "@reformapro/domain/entities";
-export function projectChanges(value: unknown): Partial<Project> {
+export function projectChanges(value: unknown, existingMilestones: Project["hitos"] = []): Partial<Project> {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new ValidationError("Cambios de proyecto no válidos");
   const input = value as Record<string, unknown>,
@@ -47,21 +47,23 @@ export function projectChanges(value: unknown): Partial<Project> {
         throw new ValidationError("Estado no válido");
       out[key] = v;
     } else if (key === "hitos") {
-      if (!Array.isArray(v) || v.length > 500)
+      const contractual = new Map(existingMilestones.filter(item => item.kind === "contractual").map(item => [String(item.id), item]));
+      if (!Array.isArray(v) || v.length > 500 + contractual.size)
         throw new ValidationError("Hitos no válidos");
       const ids = new Set<string>();
       out[key] = v.map((h) => {
+        const original = contractual.get(String(h?.id));
         if (
           !h ||
           typeof h !== "object" ||
           !["string", "number"].includes(typeof h.id) ||
           (typeof h.id === "number" && !Number.isSafeInteger(h.id)) ||
-          String(h.id).length > 100 ||
+          (!original && String(h.id).length > 100) ||
           !String(h.id).trim() ||
           ids.has(String(h.id)) ||
           typeof h.nombre !== "string" ||
           !h.nombre.trim() ||
-          h.nombre.length > 300 ||
+          (h.nombre.length > 300 && original?.nombre !== h.nombre) ||
           typeof h.completado !== "boolean"
         )
           throw new ValidationError("Hito no válido o duplicado");

@@ -33,6 +33,8 @@ import type { ProjectFinanceRepository } from "./project-finance.ports.js";
 import { postClientCredit, postClientReceivable } from "./project-finance.use-cases.js";
 import { calculateEstimateTotals, createContractMilestones, createFiscalSnapshot, isValidSpanishPhone, scopeDeductionViolation } from "@reformapro/domain";
 import { verifySignedEstimateVersion } from "./estimate-signature.js";
+import { PNG } from "pngjs";
+import { canChangeProjectScope, hasVisibleSignatureStroke } from "@reformapro/domain";
 
 type OpportunityInput = Pick<
   Opportunity,
@@ -59,6 +61,7 @@ type PublicEstimateLine = Pick<
   | "iva"
   | "notaCliente"
   | "pendingConfirmation"
+  | "roundingVersion"
 >;
 type PublicEstimateSnapshot = Pick<
   EstimateDraft,
@@ -132,6 +135,7 @@ function publicSnapshot(draft: EstimateDraft): PublicEstimateSnapshot {
         iva,
         notaCliente,
         pendingConfirmation,
+        roundingVersion,
       }) => ({
         id,
         categoria,
@@ -143,6 +147,7 @@ function publicSnapshot(draft: EstimateDraft): PublicEstimateSnapshot {
         iva,
         ...(notaCliente === undefined ? {} : { notaCliente }),
         ...(pendingConfirmation === undefined ? {} : { pendingConfirmation }),
+        ...(roundingVersion === 2 ? { roundingVersion } : {}),
       }),
     ),
   };
@@ -160,12 +165,15 @@ function isExpired(
 function validSignatureImage(value: string) {
   if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(value) || value.length > 700_000) return false;
   try {
-    const bytes = Uint8Array.from(atob(value.slice(value.indexOf(",") + 1)), char => char.charCodeAt(0));
+    const bytes = Buffer.from(value.slice(value.indexOf(",") + 1), "base64");
+    if (bytes.length > 500_000) return false;
     const png = [0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a].every((byte,index) => bytes[index] === byte);
-    if (!png || bytes.length < 33 || String.fromCharCode(...bytes.slice(12,16)) !== "IHDR") return false;
+    if (!png || bytes.length < 33 || bytes.readUInt32BE(8) !== 13 ||
+      String.fromCharCode(...bytes.slice(12, 16)) !== "IHDR" || bytes[28] !== 0) return false;
     const dimension = (offset: number) => ((bytes[offset]! << 24) | (bytes[offset+1]! << 16) | (bytes[offset+2]! << 8) | bytes[offset+3]!) >>> 0;
     const width = dimension(16), height = dimension(20);
-    return width >= 100 && height >= 40 && width <= 4000 && height <= 2000;
+    if (width < 100 || height < 40 || width > 4000 || height > 2000) return false;
+    return hasVisibleSignatureStroke(PNG.sync.read(bytes).data);
   } catch { return false; }
 }
 
@@ -175,14 +183,21 @@ function isClientVisibleChangeStatus(
   return status !== "borrador";
 }
 
-function validateChangeOrderDraft(project: Project, payload: EstimateDraft) {
+function validateChangeOrderDraft(project: Project, payload: EstimateDraft, useCurrentRounding = false) {
+  if (!canChangeProjectScope(project)) throw new ConflictError("La obra está cerrada y su alcance ya no se puede modificar");
   validateDraft(payload);
-  const violation = scopeDeductionViolation(project.hitos, payload);
+  const draft = useCurrentRounding ? withCurrentRounding(payload) : payload;
+  const violation = scopeDeductionViolation(project.hitos, draft);
   if (violation) throw new ValidationError(violation, "scopeAdjustment");
-  if (payload.scopeAdjustment?.type === "deduction") {
-    const reduction = calculateEstimateTotals(payload.partidas).totalSinIva;
+  if (draft.scopeAdjustment?.type === "deduction") {
+    const reduction = calculateEstimateTotals(draft.partidas).totalSinIva;
     if (reduction > project.presupuesto.amount) throw new ValidationError("La retirada supera el contrato vigente", "partidas");
   }
+  return draft;
+}
+
+function withCurrentRounding(draft: EstimateDraft): EstimateDraft {
+  return { ...draft, partidas: draft.partidas.map(line => ({ ...line, roundingVersion: 2 })) };
 }
 
 export class OpportunityUseCases {
@@ -374,7 +389,7 @@ export class EstimateUseCases {
           .map((client) => [client.id, client.nombre]))
       : new Map([[actor.id, actor.nombre]]);
     return Promise.all(items.map((item) =>
-      this.clientVisibleView(actor, item, clientNames.get(item.clienteId)),
+      this.clientVisibleView(actor, item, clientNames.get(item.clienteId), true),
     ));
   }
   async publicGet(actorId: number, id: number) {
@@ -398,12 +413,13 @@ export class EstimateUseCases {
     actor: User,
     estimate: Estimate,
     knownClientName?: string,
+    isolateIntegrityFailure = false,
   ) {
     let view;
     if (actor.rol === "admin" && ["borrador", "en_revision"].includes(estimate.estado)) {
       view = this.draftPreview(estimate);
     } else {
-      view = await this.publicView(estimate);
+      view = await this.publicView(estimate, undefined, isolateIntegrityFailure);
     }
     const clientName = knownClientName ??
       (await this.users.findById(estimate.clienteId))?.nombre ??
@@ -540,7 +556,7 @@ export class EstimateUseCases {
     const version = await this.estimates.saveVersion({
       estimateId: id,
       version: estimate.versionActual,
-      snapshot: publicSnapshot(estimate.borrador) as EstimateDraft,
+      snapshot: publicSnapshot(withCurrentRounding(estimate.borrador)) as EstimateDraft,
       enviadoAt: sentAt,
       firmadoAt: null,
       firma: null,
@@ -714,7 +730,7 @@ export class EstimateUseCases {
       !validSignatureImage(input.canvasSignature)
     )
       throw new ValidationError(
-        "La firma debe ser una imagen PNG válida de menos de 500 KB",
+        "Dibuja tu firma. La imagen debe contener un trazo visible y pesar menos de 500 KB.",
         "canvasSignature",
       );
     const current = (await this.estimates.findVersions(id)).find(
@@ -877,13 +893,20 @@ export class EstimateUseCases {
     if (!estimate) throw new NotFoundError("Presupuesto");
     return estimate;
   }
-  private async publicView(estimate: Estimate, selectedVersion?: EstimateVersion) {
+  private async publicView(estimate: Estimate, selectedVersion?: EstimateVersion, isolateIntegrityFailure = false) {
     const version = selectedVersion ??
       (await this.estimates.findVersions(estimate.id)).find(
         (v) => v.version === estimate.versionActual,
       ) ?? null;
-    if (version?.firma) await this.verifySignedVersionIntegrity(estimate, version);
-    const snapshot = version?.snapshot
+    let integrityUnavailable = false;
+    if (version?.firma) {
+      try { await this.verifySignedVersionIntegrity(estimate, version); }
+      catch (error) {
+        if (!isolateIntegrityFailure || !(error instanceof ConflictError)) throw error;
+        integrityUnavailable = true;
+      }
+    }
+    const snapshot = version?.snapshot && !integrityUnavailable
       ? publicSnapshot(version.snapshot)
       : null;
     const totals = snapshot ? calculateEstimateTotals(snapshot.partidas) : null;
@@ -900,6 +923,7 @@ export class EstimateUseCases {
       versionActual: version?.version ?? estimate.versionActual,
       motivoRechazo: estimate.motivoRechazo,
       motivoAnulacion: estimate.motivoAnulacion ?? null,
+      ...(integrityUnavailable ? { integrityUnavailable: true } : {}),
       createdAt: estimate.createdAt,
       updatedAt: estimate.updatedAt,
       propuesta: snapshot
@@ -923,7 +947,7 @@ export class EstimateUseCases {
     };
   }
   private draftPreview(estimate: Estimate) {
-    const snapshot = publicSnapshot(estimate.borrador);
+    const snapshot = publicSnapshot(withCurrentRounding(estimate.borrador));
     const totals = calculateEstimateTotals(snapshot.partidas);
     return {
       id: estimate.id,
@@ -964,12 +988,12 @@ export class ChangeOrderUseCases {
     const project = await this.projects.findById(projectId);
     if (!project) throw new NotFoundError("Proyecto");
     if (project.archivedAt) throw new ConflictError("La obra está archivada y es de solo lectura");
-    validateChangeOrderDraft(project, payload);
+    const validatedPayload = validateChangeOrderDraft(project, payload, true);
     const order = (await this.changes.findByProject(projectId)).find(item => item.id === id);
     if (!order) throw new NotFoundError("Orden de cambio");
     if (order.estado !== "borrador") throw new ConflictError("Una orden publicada no se puede modificar");
     if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) throw new ValidationError("Versión de orden no válida");
-    return this.changes.update(id, { payload }, expectedRevision);
+    return this.changes.update(id, { payload: validatedPayload }, expectedRevision);
   }
   async transition(actorId: number, projectId: number, id: number, next: string, password: string | undefined, expectedRevision: number) {
     const actor = await this.users.findById(actorId);
@@ -1043,12 +1067,12 @@ export class ChangeOrderUseCases {
     if (!project)
       throw new NotFoundError("Proyecto");
     if (project.archivedAt) throw new ConflictError("La obra está archivada y es de solo lectura");
-    validateChangeOrderDraft(project, payload);
+    const validatedPayload = validateChangeOrderDraft(project, payload, true);
     return this.changes.save({
       projectId,
       numero: `OC-${crypto.randomUUID()}`,
       estado: "borrador",
-      payload,
+      payload: validatedPayload,
       aprobadoAt: null,
       revision: 0,
     });

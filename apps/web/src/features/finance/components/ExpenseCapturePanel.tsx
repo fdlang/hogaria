@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { EXPENSE_CATEGORIES, EXPENSE_CATEGORY_LABELS as categoryLabels, normalizeExpenseCategory, reconcileExpenseReview, type ExpenseCategory } from "@reformapro/domain";
+import { PRIVATE_UPLOAD_LIMIT_LABEL, formatUploadBytes, privateUploadSizeError } from "@reformapro/domain";
 import type { ProjectDTO } from "@/features/projects/api/projects.api";
 import type { FilesApi } from "@/features/files/api/files.api";
 import { useResource } from "@/shared/hooks/useResource";
@@ -34,8 +35,9 @@ export function ExpenseCapturePanel({ api, filesApi, project, onExpensePosted }:
   const [posting, setPosting] = useState<ExpenseCaptureDTO | null>(null);
   const [version, setVersion] = useState(0); const { push } = useNotifications();
   const captures = useResource(signal => api.expenseCaptures(project.id, signal, page), [api, project.id, version, page]);
+  const fileSizeError = file ? privateUploadSizeError(file.size) : null;
   const submit = async () => {
-    if (!file) return;
+    if (!file || fileSizeError) return;
     setSaving(true);
     try {
       const fileId = uploadedId ?? (await filesApi.upload(project.id, file, true, "reservado")).id;
@@ -81,8 +83,9 @@ export function ExpenseCapturePanel({ api, filesApi, project, onExpensePosted }:
       onPosted={() => { setPosting(null); void captures.refresh(); onExpensePosted(); push("Gasto registrado en los documentos de la obra.", "success"); }} />}
     {open && <Modal open onClose={() => !saving && setOpen(false)} title="Digitalizar ticket o factura" width={560}>
       <div className="finance-form"><p className="finance-form__intro">Selecciona una imagen nítida o un PDF. El original quedará reservado y solo será visible para administración.</p>
-        <label className="finance-upload-field"><span>Archivo privado (hasta 3 MB)</span><input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" disabled={saving} onChange={event => { setFile(event.target.files?.[0] ?? null); setUploadedId(null); }} /></label>
-        <div className="finance-form__actions"><Button variant="ghost" disabled={saving} onClick={() => setOpen(false)}>Cancelar</Button><Button loading={saving} disabled={!file || saving} onClick={() => void submit()}>Guardar justificante</Button></div>
+        <label className="finance-upload-field"><span>Archivo privado (hasta {PRIVATE_UPLOAD_LIMIT_LABEL})</span><input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" disabled={saving} aria-invalid={Boolean(fileSizeError)} onChange={event => { setFile(event.target.files?.[0] ?? null); setUploadedId(null); }} /></label>
+        {fileSizeError ? <p role="alert" className="finance-form__notice">{fileSizeError}</p> : file && <p role="status">Tamaño del archivo seleccionado: {formatUploadBytes(file.size)}.</p>}
+        <div className="finance-form__actions"><Button variant="ghost" disabled={saving} onClick={() => setOpen(false)}>Cancelar</Button><Button loading={saving} disabled={!file || Boolean(fileSizeError) || saving} onClick={() => void submit()}>Guardar justificante</Button></div>
       </div>
     </Modal>}
   </section>;

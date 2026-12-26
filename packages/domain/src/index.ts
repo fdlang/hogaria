@@ -7,6 +7,7 @@ export * from "./services/index.js";
 export * from "./work-tracking.js";
 export * from "./financial.js";
 export * from "./project-finance.js";
+export * from "./signature-image.js";
 export * from "./expense-capture.js";
 export * from "./project-progress.js";
 export * from "./contact.js";

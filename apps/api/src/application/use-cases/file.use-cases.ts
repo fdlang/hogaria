@@ -9,6 +9,7 @@
  */
 
 import { IProjectRepository, IUserRepository } from "@reformapro/domain/repositories";
+import { privateUploadSizeError } from "@reformapro/domain";
 import { IEventEmitter } from "@reformapro/domain/events";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@reformapro/domain/errors";
 import { PermissionPolicy, Profesion } from "@reformapro/domain/services";
@@ -77,8 +78,6 @@ export function createStorageKey(scope: "projects" | "professionals", ownerId: n
   return `${scope}/${ownerId}/${crypto.randomUUID()}-${safeFilename}`;
 }
 
-// Server uploads on Vercel stay below the platform request-body limit.
-const MAX_FILE_BYTES = 3 * 1024 * 1024;
 const ALLOWED_MIMES = new Set([
   "image/jpeg", "image/png", "image/webp", "image/gif",
   "application/pdf",
@@ -335,11 +334,12 @@ async function assertFileSignature(bytes: Uint8Array, mime: string) {
 
 export async function validateUploadedFile(contentBase64: string, filename: string, mime: string, declaredSize: number): Promise<Uint8Array> {
   if (typeof filename !== "string" || !filename.trim() || filename.length > 255) throw new ValidationError("Nombre de archivo obligatorio");
-  if (!Number.isSafeInteger(declaredSize) || declaredSize < 0 || declaredSize > MAX_FILE_BYTES) throw new ValidationError(`Archivo supera ${MAX_FILE_BYTES / 1024 / 1024} MB`);
+  const declaredSizeError = privateUploadSizeError(declaredSize);
+  if (declaredSizeError) throw new ValidationError(declaredSizeError, "tamaño");
   if (!ALLOWED_MIMES.has(mime)) throw new ValidationError(`Tipo de archivo no permitido: ${mime}`);
   const bytes = decodeBase64(contentBase64);
-  if (bytes.byteLength === 0) throw new ValidationError("El archivo está vacío");
-  if (bytes.byteLength > MAX_FILE_BYTES) throw new ValidationError(`Archivo supera ${MAX_FILE_BYTES / 1024 / 1024} MB`);
+  const actualSizeError = privateUploadSizeError(bytes.byteLength);
+  if (actualSizeError) throw new ValidationError(actualSizeError, "contenidoBase64");
   if (bytes.byteLength !== declaredSize) throw new ValidationError("El tamaño declarado no coincide con el archivo");
   await assertFileSignature(bytes, mime);
   return bytes;

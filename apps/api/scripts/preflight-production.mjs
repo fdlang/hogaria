@@ -12,7 +12,7 @@ export function inspectProductionEnvironment(env) {
   const configuredSeedVariables = ["SEED_ADMIN_EMAIL", "SEED_ADMIN_PASSWORD", "SEED_ADMIN_NAME"].filter((name) => env[name]);
   if (configuredSeedVariables.length) errors.push(`Las variables de desarrollo ${configuredSeedVariables.join(", ")} no pueden configurarse en producción`);
   for (const name of ["DATABASE_URL", "SIGNATURE_HMAC_KEY_ID", ...REQUIRED_SECRETS]) {
-    if (!env[name]) errors.push(`${name} no esta configurada`);
+    if (!env[name]?.trim()) errors.push(`${name} no esta configurada`);
   }
   for (const name of REQUIRED_SECRETS) {
     if (env[name] && env[name].length < 32) errors.push(`${name} debe tener al menos 32 caracteres`);
@@ -35,7 +35,13 @@ export function inspectProductionEnvironment(env) {
       if (!env[name]) errors.push(`${name} es obligatoria con las notificaciones activas`);
     }
   }
-  if (!env.BLOB_READ_WRITE_TOKEN) warnings.push("BLOB_READ_WRITE_TOKEN no esta configurada; las cargas privadas no funcionaran");
+  if (env.APP_URL) {
+    try {
+      const url = new URL(env.APP_URL);
+      if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash || url.pathname !== "/") throw new Error();
+    } catch { errors.push("APP_URL debe ser el origen público HTTPS de Hogaria"); }
+  }
+  if (!env.BLOB_READ_WRITE_TOKEN?.trim()) errors.push("BLOB_READ_WRITE_TOKEN es obligatoria para los documentos privados");
   return { errors, warnings };
 }
 
@@ -126,8 +132,10 @@ export async function inspectProductionDatabase(pool, env) {
 }
 
 export async function runProductionPreflight(env = process.env, options = {}) {
-  const environment = options.databaseOnly ? { errors: [], warnings: [] } : inspectProductionEnvironment(env);
-  if (!env.DATABASE_URL) return { errors: environment.errors, warnings: environment.warnings, signatures: null };
+  const environment = options.databaseOnly
+    ? { errors: env.DATABASE_URL?.trim() ? [] : ["DATABASE_URL es obligatoria para comprobar el esquema"], warnings: [] }
+    : inspectProductionEnvironment(env);
+  if (!env.DATABASE_URL?.trim()) return { errors: environment.errors, warnings: environment.warnings, signatures: null };
   const pool = new pg.Pool({ connectionString: env.DATABASE_URL, max: 1, connectionTimeoutMillis: 10_000, statement_timeout: 15_000 });
   let client;
   try {

@@ -25,7 +25,8 @@ export function formatDate(iso: string | Date | null | undefined): string {
   if (!iso) return "—";
   const date = typeof iso === "string" ? new Date(iso) : iso;
   if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleDateString("es-ES", { day: "2-digit", month: "2-digit", year: "numeric" });
+  const civilDate = typeof iso === "string" && /^\d{4}-\d{2}-\d{2}$/.test(iso);
+  return date.toLocaleDateString("es-ES", { day: "2-digit", month: "2-digit", year: "numeric", ...(civilDate ? { timeZone: "UTC" } : {}) });
 }
 
 export function formatDateTime(iso: string | Date | null | undefined): string {

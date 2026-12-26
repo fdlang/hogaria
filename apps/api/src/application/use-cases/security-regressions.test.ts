@@ -5,7 +5,7 @@ import { InMemoryActivationTokenRepository } from "../../infrastructure/database
 import { InMemoryEventEmitter } from "../../infrastructure/events/inMemoryEventEmitter.js";
 import { CreateUserUseCase, UpdateUserUseCase, DeleteUserUseCase } from "./user.use-cases.js";
 import { AccountActivationUseCases } from "./account-activation.use-cases.js";
-import { compensateFailedUpload, DeleteFileUseCase, DownloadFileUseCase, ListFilesUseCase, UploadFileUseCase } from "./file.use-cases.js";
+import { compensateFailedUpload, DeleteFileUseCase, DownloadFileUseCase, ListFilesUseCase, UploadFileUseCase, validateUploadedFile } from "./file.use-cases.js";
 import { OpportunityUseCases } from "./sales.use-cases.js";
 import { EstimateUseCases } from "./sales.use-cases.js";
 import { InMemoryEstimateRepository } from "../../infrastructure/database/inMemoryRepositories.js";
@@ -24,6 +24,21 @@ async function setup() {
 }
 
 describe("Security and integrity regressions", () => {
+  it("uses the original file bytes rather than the encoded body for the upload limit", async () => {
+    const image = (size: number) => {
+      const bytes = Buffer.alloc(size);
+      bytes.set([0xff, 0xd8, 0xff]);
+      return bytes.toString("base64");
+    };
+    for (const size of [2_900_000, 3_145_728]) {
+      const payload = image(size);
+      expect(payload.length).toBeGreaterThan(3_145_728);
+      await expect(validateUploadedFile(payload, "ticket.jpg", "image/jpeg", size)).resolves.toHaveProperty("byteLength", size);
+    }
+    const oversized = image(3_145_729);
+    await expect(validateUploadedFile(oversized, "ticket.jpg", "image/jpeg", 3_145_729)).rejects.toThrow("3.145.729 bytes");
+    await expect(validateUploadedFile(oversized, "ticket.jpg", "image/jpeg", 2_900_000)).rejects.toThrow("3.145.729 bytes");
+  });
   it("retries upload compensation and reports a double failure", async () => {
     const storage = { delete: vi.fn(async () => { throw new Error("storage unavailable"); }) };
     const pending = new Set<string>();

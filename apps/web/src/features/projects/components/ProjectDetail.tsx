@@ -306,7 +306,7 @@ export function ProjectDetail({ apis, projectId, onBack }: Props) {
                         style={{ cursor: canEditMilestones ? "pointer" : "not-allowed" }} />
                       <div style={{ flex: 1 }}>
                         <p style={{ fontSize: 13, color: h.excluded ? "#71685e" : h.completado ? "#34d399" : "#302d29", textDecoration: h.excluded || h.completado ? "line-through" : "none" }}>{h.nombre}</p>
-                        <p style={{ fontSize: 12, color: "#71685e" }}>{h.excluded ? "Retirada del alcance por modificación aprobada" : h.kind === "contractual" ? "Partida del presupuesto" : "Hito de planificación"} · {formatDate(h.fecha)}</p>
+                        <p style={{ fontSize: 12, color: "#71685e" }}>{h.excluded ? "Retirada del alcance por modificación aprobada" : h.kind === "contractual" ? "Partida del presupuesto" : "Hito de planificación"} · {formatDate(h.fecha.slice(0, 10))}</p>
                       </div>
                     </li>
                   ))}
@@ -357,8 +357,8 @@ export function ProjectDetail({ apis, projectId, onBack }: Props) {
                 <Meta k="Total" v={formatMoney(p.financialSummary.totalAmount)} />
               </>}
               {(isAdmin || isCliente) && !p.financialSummary && p.presupuesto !== undefined && <Meta k="Base imponible histórica" v={formatMoney(p.presupuesto)} />}
-              <Meta k="Fecha inicio"      v={formatDate(p.fechaInicio)} />
-              <Meta k="Entrega prevista"  v={formatDate(p.fechaFinPrevista)} />
+              <Meta k="Fecha inicio"      v={formatDate(p.fechaInicio.slice(0, 10))} />
+              <Meta k="Entrega prevista"  v={formatDate(p.fechaFinPrevista.slice(0, 10))} />
               <Meta k="Tipo"               v={p.tipo} />
             </dl>
           </div>
@@ -397,7 +397,7 @@ export function ProjectDetail({ apis, projectId, onBack }: Props) {
           )}
         </aside>
       </div>
-      {(isAdmin || isCliente) && <ChangeOrders api={apis.projects} projectId={projectId} milestones={p.hitos} admin={isAdmin} readOnly={Boolean(p.archivedAt)} onChanged={project.refresh} />}
+      {(isAdmin || isCliente) && <ChangeOrders api={apis.projects} projectId={projectId} milestones={p.hitos} admin={isAdmin} readOnly={Boolean(p.archivedAt)} finalized={p.estado === "finalizado"} onChanged={project.refresh} />}
       <Modal open={showArchive} onClose={() => { if (!archiving) { setShowArchive(false); setArchiveReason(""); } }} title={p.estado === "finalizado" ? "Archivar obra" : "Cancelar y archivar obra"} width={560}>
         <p>La obra desaparecerá de las áreas operativas del cliente y los profesionales. Se conservarán presupuesto, firma, documentos, órdenes y jornadas.</p>
         <label>Motivo *<textarea rows={4} minLength={10} maxLength={1000} value={archiveReason} onChange={event => setArchiveReason(event.target.value)} placeholder="Explica el motivo del cierre administrativo" /></label>

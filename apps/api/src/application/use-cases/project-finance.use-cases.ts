@@ -24,6 +24,7 @@ import {
   canTransitionCostPlanEntry,
   isFinancialObligationClassificationValid,
   isCashDirectionValidForParty,
+  isCashDateRealized,
   isCostPlanClassificationValid,
   calculateCostPlanLine,
   COST_PLAN_MEASUREMENT_UNITS,
@@ -87,6 +88,7 @@ export interface ContractCoverage {
 }
 
 export async function postClientReceivable(repository: ProjectFinanceRepository, input: ClientReceivableInput) {
+  if (input.grossCents === 0 && input.baseCents === 0 && input.taxCents === 0) return null;
   const createId = input.newId ?? (() => crypto.randomUUID());
   const party = await repository.partyByUser(input.clientId) ?? await repository.addParty({
     id: createId(), kind: "client", userId: input.clientId, name: input.clientName,
@@ -103,6 +105,7 @@ export async function postClientReceivable(repository: ProjectFinanceRepository,
 }
 
 export async function postClientCredit(repository: ProjectFinanceRepository, input: ClientReceivableInput) {
+  if (input.grossCents === 0 && input.baseCents === 0 && input.taxCents === 0) return null;
   const createId = input.newId ?? (() => crypto.randomUUID());
   const party = await repository.partyByUser(input.clientId) ?? await repository.addParty({
     id: createId(), kind: "client", userId: input.clientId, name: input.clientName,
@@ -289,10 +292,8 @@ export class ProjectFinanceUseCases {
     const client = await this.users.findById(project.clienteId);
     if (!client || client.rol !== "cliente") throw new ConflictError("El cliente contractual ya no está disponible");
     const party = await repository.partyByUser(client.id);
-    if (party) {
-      const obligations = await repository.listObligations({ page: 1, limit: 50, search: "", projectId, partyId: party.id });
-      const manualOpening = obligations.items.find(item => item.sourceType === "opening_balance" && item.status !== "voided");
-      if (manualOpening) return blocked("Existe un saldo inicial manual para este cliente y obra. Debe revisarse antes de reconstruir el contrato.");
+    if (party && await repository.hasManualOpeningBalance(projectId, party.id)) {
+      return blocked("Existe un saldo inicial manual para este cliente y obra. Debe revisarse antes de reconstruir el contrato.");
     }
     if (!Array.isArray(version.snapshot?.partidas)) return blocked("La versión contractual utiliza un formato histórico que requiere revisión manual.");
     const initial = createFiscalSnapshot(version.snapshot.partidas, { type: "estimate", id: estimate.id, version: version.version }, version.firmadoAt);
@@ -326,6 +327,7 @@ export class ProjectFinanceUseCases {
     }
     const documents: ContractCoverageDocument[] = [];
     for (const document of expected) {
+      if (document.grossCents === 0 && document.baseCents === 0 && document.taxCents === 0) continue;
       const existing = party ? await repository.obligationBySource(party.id, document.sourceType, document.sourceId) : null;
       if (existing && (existing.projectId !== projectId || existing.direction !== document.direction || existing.baseCents !== document.baseCents || existing.taxCents !== document.taxCents || existing.grossCents !== document.grossCents || existing.status !== "posted")) {
         throw new ConflictError(`El documento ${document.label} ya existe con datos distintos o sin contabilizar`);
@@ -886,6 +888,7 @@ export class ProjectFinanceUseCases {
     const direction = enumValue(value.direction, CASH_DIRECTIONS, "direction");
     if (!isCashDirectionValidForParty(direction, party.kind)) throw new ValidationError("La dirección del movimiento no corresponde al tipo de contraparte", "direction");
     const occurredOn = localDate(value.occurredOn);
+    if (!isCashDateRealized(occurredOn, this.clock())) throw new ValidationError("Indica la fecha en la que se realizó el movimiento", "occurredOn");
     const amountCents = cents(value.amountCents, "amountCents", false);
     const method = enumValue(value.method, CASH_METHODS, "method");
     const reference = optionalText(value.reference, "reference", 200);
@@ -910,6 +913,7 @@ export class ProjectFinanceUseCases {
     if (!movement) throw new NotFoundError("Movimiento financiero");
     if (movement.status === "confirmed") return movement;
     if (!canTransitionCashMovement(movement.status, "confirmed")) throw new ConflictError("El movimiento no puede confirmarse");
+    if (!isCashDateRealized(movement.occurredOn, this.clock())) throw new ValidationError("El movimiento tiene una fecha futura", "occurredOn");
     return this.store.transitionMovement(movement.id, revision(expectedRevision), "confirmed", this.now());
   }
 

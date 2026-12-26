@@ -3,6 +3,7 @@ export interface EstimateFinancialLine {
   precioVentaUnitario: number;
   descuento: number;
   iva: number;
+  roundingVersion?: 2;
 }
 
 export interface FiscalAmountBreakdown {
@@ -34,13 +35,29 @@ export function hasAtMostTwoDecimals(value: number): boolean {
 }
 
 export function calculateEstimateLineTotals(line: EstimateFinancialLine) {
-  const netCents = cents(line.cantidad * line.precioVentaUnitario * (1 - line.descuento / 100));
+  const netCents = line.roundingVersion === 2 && Number.isFinite(line.cantidad) &&
+    Number.isFinite(line.precioVentaUnitario) && Number.isFinite(line.descuento)
+    ? exactEstimateNetCents(line)
+    : cents(line.cantidad * line.precioVentaUnitario * (1 - line.descuento / 100));
   const vatCents = Math.round(netCents * line.iva / 100);
   return {
     totalSinIva: euros(netCents),
     totalIva: euros(vatCents),
     totalConIva: euros(netCents + vatCents),
   };
+}
+
+/** Regla técnica y contable, a validar por gestor. La versión 2 redondea
+ * a céntimos tras el descuento. Vigente desde 2026-12-26. Revisar 2027-03-26. */
+function exactEstimateNetCents(line: EstimateFinancialLine): number {
+  const [significand = "", exponent = "0"] = String(line.cantidad).toLowerCase().split("e");
+  const [units, decimals = ""] = significand.split(".");
+  const scale = decimals.length - Number(exponent);
+  const quantity = BigInt(`${units}${decimals}`);
+  const multiplier = BigInt(Math.round(line.precioVentaUnitario * 100)) * BigInt(10_000 - Math.round(line.descuento * 100));
+  const numerator = quantity * multiplier * 10n ** BigInt(Math.max(0, -scale));
+  const denominator = 10n ** BigInt(Math.max(0, scale) + 4);
+  return Number(numerator < 0n ? -((-numerator + denominator / 2n) / denominator) : (numerator + denominator / 2n) / denominator);
 }
 
 export function calculateEstimateTotals(lines: readonly EstimateFinancialLine[]) {

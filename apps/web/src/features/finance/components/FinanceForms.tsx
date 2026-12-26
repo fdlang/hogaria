@@ -113,7 +113,7 @@ export function EditPartyModal({ api, party, kindLabel, onClose, onSaved }: {
 type SourceOption = { value: NewFinancialObligationInput["sourceType"]; label: string };
 function sources(kind: PartyKind): SourceOption[] {
   if (kind === "client") return [{ value: "opening_balance", label: "Saldo inicial de cliente" }];
-  if (kind === "professional") return [{ value: "work_entry", label: "Parte de trabajo" }, { value: "supplier_invoice", label: "Factura profesional" }, { value: "expense_receipt", label: "Justificante de gasto" }, { value: "opening_balance", label: "Saldo inicial" }];
+  if (kind === "professional") return [{ value: "work_entry", label: "Parte de trabajo externo" }, { value: "supplier_invoice", label: "Factura profesional" }, { value: "expense_receipt", label: "Justificante de gasto" }, { value: "opening_balance", label: "Saldo inicial" }];
   return [{ value: "supplier_invoice", label: "Factura de proveedor" }, { value: "expense_receipt", label: "Justificante de gasto" }, { value: "opening_balance", label: "Saldo inicial" }];
 }
 

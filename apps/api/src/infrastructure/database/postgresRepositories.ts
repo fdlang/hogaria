@@ -7,7 +7,7 @@ import type { PasswordHasher } from "./inMemoryRepositories.js";
 import type { ProjectFile, IFileRepository } from "../../application/use-cases/file.use-cases.js";
 import type { IProfessionalDocumentRepository, ProfessionalDocument } from "../../application/use-cases/professional-document.use-cases.js";
 import type { ISolicitudRepository } from "../../application/use-cases/solicitud.use-cases.js";
-import { applyApprovedScopeDeduction, calculateContractProgress, createContractMilestones, createFiscalSnapshot, mergeContractMilestones, scopeDeductionViolation } from "@reformapro/domain";
+import { applyApprovedScopeDeduction, calculateContractProgress, canChangeProjectScope, createContractMilestones, createFiscalSnapshot, mergeContractMilestones, scopeDeductionViolation } from "@reformapro/domain";
 
 type Row = Record<string, any>;
 const LOGIN_DUMMY_HASH = "$2a$12$86OJUCQ24qCL8ZbIgPWwc.qmeldCwtoTkqEWKfbbxEIc0sX7XvWhu";
@@ -287,6 +287,7 @@ export class PostgresChangeOrderRepository implements IChangeOrderRepository {
       if (!project.rows.length) throw new NotFoundError("Proyecto");
       const current = restoreProject(Number(project.rows[0].id), project.rows[0].payload);
       if (current.archivedAt) throw new ConflictError("La obra está archivada y es de solo lectura");
+      if (next !== "rechazado" && !canChangeProjectScope(current)) throw new ConflictError("La obra está cerrada y su alcance ya no se puede modificar");
       const lockedOrder = await client.query("SELECT * FROM change_orders WHERE id=$1 AND project_id=$2 AND estado=$3 AND revision=$4 FOR UPDATE", [id,projectId,expected,expectedRevision]);
       if (!lockedOrder.rows[0]) throw new ConflictError("La orden ha cambiado o ya fue resuelta. Actualiza los datos.");
       const pendingOrder = this.map(lockedOrder.rows[0]);

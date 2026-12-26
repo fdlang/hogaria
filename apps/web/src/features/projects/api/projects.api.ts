@@ -71,9 +71,11 @@ export class ProjectsApi {
   constructor(private readonly http: ApiClient) {}
   async list(signal?: AbortSignal): Promise<ProjectDTO[]> {
     const first = await this.page({ page: 1, limit: 100 }, signal);
-    if (first.pages > 5) throw new Error("Hay demasiadas obras para este selector. Acota la búsqueda.");
-    const remaining = await Promise.all(Array.from({ length: Math.max(0, first.pages - 1) }, (_, index) => this.page({ page: index + 2, limit: 100 }, signal)));
-    return [first, ...remaining].flatMap(result => result.items);
+    const items = [...first.items];
+    for (let page = 2; page <= first.pages; page++) {
+      items.push(...(await this.page({ page, limit: 100 }, signal)).items);
+    }
+    return items;
   }
   page(query: { page: number; limit?: number; search?: string; status?: ProjectDTO["estado"] | "archivado" | "all" }, signal?: AbortSignal): Promise<ProjectPage> { const params = new URLSearchParams({ page: String(query.page), limit: String(query.limit ?? 20) }); if (query.search) params.set("search", query.search); if (query.status) params.set("status", query.status); return this.http.get<unknown>(`/projects?${params}`, signal).then(parseProjectPage); }
   get(id: number, signal?: AbortSignal): Promise<ProjectDTO> { return this.http.get<unknown>(`/projects/${id}`, signal).then(parseProject); }

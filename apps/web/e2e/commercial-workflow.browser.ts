@@ -77,7 +77,7 @@ test("client pagination searches beyond the current page", async ({page}) => {
   await page.route("**/api/estimates?*",route => {
     const url = new URL(route.request().url());
     const searching = url.searchParams.get("search");
-    const second = url.searchParams.get("page")==="1";
+    const second = url.searchParams.get("page")==="2";
     return route.fulfill({json:searching ? [{...estimate,id:51,titulo:"Reforma lejana"}] : second ? [{...estimate,id:21,titulo:"Página segunda"}] : Array.from({length:21},(_,i)=>({...estimate,id:i+1,numero:`HOG-${i+1}`}))});
   });
   await page.goto("/cliente/budgets");
@@ -99,8 +99,8 @@ test("client explicitly approves a change and sees the updated project amount", 
       ? {baseAmount:200,vatAmount:42,totalAmount:242,vatBreakdown:[{rate:21,baseAmount:200,vatAmount:42,totalAmount:242}]}
       : {baseAmount:100,vatAmount:21,totalAmount:121,vatBreakdown:[{rate:21,baseAmount:100,vatAmount:21,totalAmount:121}]},
   }}));
-  await page.route("**/api/projects/1/change-orders",route => route.fulfill({json:[{id:7,numero:"OC-7",estado:approved?"aprobado":"enviado",propuesta:proposal}]}));
-  await page.route("**/api/projects/1/change-orders/7/transition",route => {expect(route.request().postDataJSON()).toEqual({estado:"aprobado",password:"Password12345"});approved=true;return route.fulfill({json:{id:7,estado:"aprobado"}});});
+  await page.route("**/api/projects/1/change-orders",route => route.fulfill({json:[{id:7,revision:approved?2:1,numero:"OC-7",estado:approved?"aprobado":"enviado",propuesta:proposal}]}));
+  await page.route("**/api/projects/1/change-orders/7/transition",route => {expect(route.request().postDataJSON()).toEqual({estado:"aprobado",password:"Password12345",revision:1});approved=true;return route.fulfill({json:{id:7,estado:"aprobado"}});});
   await page.goto("/cliente/projects/1");
   await expect(page.getByRole("heading", { name: /Equipo/ })).toHaveCount(0);
   await expect(page.getByText("121,00 €",{exact:true})).toBeVisible();
@@ -108,7 +108,7 @@ test("client explicitly approves a change and sees the updated project amount", 
   await expect(page.getByRole("button",{name:"Aceptar ampliación"})).toBeDisabled();
   await page.getByLabel("Confirma tu contraseña").fill("Password12345");
   await page.getByRole("button",{name:"Aceptar ampliación"}).click();
-  await expect(page.getByText("OC-7 · aprobado",{exact:true})).toBeVisible();
+  await expect(page.getByText("OC-7 · ampliación · aprobado",{exact:true})).toBeVisible();
   await expect(page.getByText("242,00 €",{exact:true})).toBeVisible();
   expect(approved).toBe(true);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);

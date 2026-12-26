@@ -74,14 +74,26 @@ export function PrivacyPolicyPage() {
       <section>
         <h2>6. Destinatarios y proveedores</h2>
         <p>
-          No vendemos datos personales. Pueden acceder a ellos proveedores que prestan servicios de alojamiento, base de datos,
-          almacenamiento privado de archivos y correo transaccional, actuando por cuenta de Hogaria y sujetos a obligaciones de
-          confidencialidad y protección de datos. También podrán comunicarse a administraciones públicas, juzgados o autoridades
-          cuando exista una obligación legal.
+          No vendemos datos personales. Para prestar el servicio utilizamos Vercel para alojar la web y la API y almacenar
+          archivos privados, Neon para la base de datos y Resend para el correo transaccional. También podrán comunicarse
+          datos a administraciones públicas, juzgados o autoridades cuando exista una obligación legal.
         </p>
         <p>
-          Antes de cerrar esta política debe verificarse si la configuración efectiva de esos proveedores implica transferencias
-          fuera del Espacio Económico Europeo y, en tal caso, identificar las garantías aplicables y cómo obtener información sobre ellas.
+          La lectura local de justificantes se realiza en el navegador. Si Hogaria habilita el análisis con OpenAI y un
+          administrador confirma el envío, el justificante seleccionado se transmite a ese proveedor para proponer su
+          desglose. Un administrador revisa los datos y decide si los incorpora al control económico.
+        </p>
+        <p>
+          Puedes consultar las condiciones de tratamiento de los proveedores.
+          {" "}<a href="https://vercel.com/legal/dpa" target="_blank" rel="noreferrer">Vercel</a>{" · "}
+          <a href="https://neon.com/docs/introduction/regions" target="_blank" rel="noreferrer">Regiones de Neon</a>{" · "}
+          <a href="https://resend.com/legal/dpa" target="_blank" rel="noreferrer">Resend</a>{" · "}
+          <a href="https://openai.com/policies/data-processing-addendum/" target="_blank" rel="noreferrer">OpenAI</a>.
+        </p>
+        <p>
+          La identificación de las transferencias fuera del Espacio Económico Europeo y de las garantías aplicables a
+          las cuentas de Hogaria está pendiente de confirmación. Puedes solicitar información por correo a
+          {" "}<a href="mailto:info@hogaria.design">info@hogaria.design</a>.
         </p>
       </section>
 
@@ -90,7 +102,8 @@ export function PrivacyPolicyPage() {
         <p>
           Normalmente obtenemos los datos directamente de la persona interesada. Una cuenta de cliente o profesional también puede
           ser creada por administración a partir de una relación comercial o profesional. En ese caso, la persona recibirá la
-          información de privacidad a través de la invitación o al acceder por primera vez.
+          información de privacidad a través de la invitación o al acceder por primera vez. Si se registra una ficha
+          profesional sin cuenta, los datos pueden proceder de la relación profesional con Hogaria.
         </p>
       </section>
 

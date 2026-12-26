@@ -13,8 +13,8 @@
 import { useEffect, useRef, useId, forwardRef, ReactNode, ButtonHTMLAttributes, InputHTMLAttributes, TextareaHTMLAttributes, SelectHTMLAttributes } from "react";
 import { createPortal } from "react-dom";
 
-let openModalCount = 0;
 const modalStack: symbol[] = [];
+let bodyOverflowBeforeModals = "";
 
 // ─────────────────────────────────────────────────────────────
 // Modal — with Escape key, focus trap, proper ARIA
@@ -32,6 +32,8 @@ interface ModalProps {
 export function Modal({ open, onClose, title, children, width = 520, unclosable = false, className = "" }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const modalId = useRef(Symbol("modal"));
+  const closeOptions = useRef({ onClose, unclosable });
+  closeOptions.current = { onClose, unclosable };
   const titleId = useId();
   const focusableElements = () => Array.from(dialogRef.current?.querySelectorAll<HTMLElement>(
     'button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),a[href],[tabindex]:not([tabindex="-1"])'
@@ -40,12 +42,15 @@ export function Modal({ open, onClose, title, children, width = 520, unclosable 
   useEffect(() => {
     if (!open) return;
     const applicationRoot = document.getElementById("root");
-    openModalCount += 1;
+    if (!modalStack.length) {
+      bodyOverflowBeforeModals = document.body.style.overflow;
+      document.body.style.overflow = "hidden";
+    }
     modalStack.push(modalId.current);
     if (applicationRoot) applicationRoot.inert = true;
     const handle = (e: KeyboardEvent) => {
       if (modalStack.at(-1) !== modalId.current) return;
-      if (e.key === "Escape" && !unclosable && onClose) onClose();
+      if (e.key === "Escape" && !closeOptions.current.unclosable) closeOptions.current.onClose?.();
       if (e.key === "Tab") {
         const focusable = focusableElements();
         if (!focusable.length) { e.preventDefault(); dialogRef.current?.focus(); return; }
@@ -54,18 +59,17 @@ export function Modal({ open, onClose, title, children, width = 520, unclosable 
         else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
       }
     };
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
     document.addEventListener("keydown", handle);
     return () => {
-      document.body.style.overflow = previousOverflow;
       document.removeEventListener("keydown", handle);
       const stackIndex = modalStack.lastIndexOf(modalId.current);
       if (stackIndex >= 0) modalStack.splice(stackIndex, 1);
-      openModalCount = Math.max(0, openModalCount - 1);
-      if (applicationRoot && openModalCount === 0) applicationRoot.inert = false;
+      if (!modalStack.length) {
+        document.body.style.overflow = bodyOverflowBeforeModals;
+        if (applicationRoot) applicationRoot.inert = false;
+      }
     };
-  }, [open, unclosable, onClose]);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;

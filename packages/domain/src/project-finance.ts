@@ -6,6 +6,12 @@ export type FinancialPartyKind = "client" | "supplier" | "professional" | "other
 export const EXTERNAL_FINANCIAL_PARTY_KINDS = ["supplier", "professional", "other"] as const satisfies readonly FinancialPartyKind[];
 export type FinancialDirection = "receivable" | "payable";
 export type CashDirection = "inflow" | "outflow";
+/** Regla de negocio. Caja real refleja operaciones ya realizadas en la fecha civil de Madrid.
+ * Vigente desde 2026-12-26. Revisar 2027-03-26. */
+export function isCashDateRealized(occurredOn: string, now: Date): boolean {
+  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Madrid" }).format(now);
+  return occurredOn <= today;
+}
 export type FinancialSourceType =
   | "estimate"
   | "change_order"

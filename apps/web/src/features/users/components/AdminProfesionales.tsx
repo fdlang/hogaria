@@ -39,6 +39,12 @@ export function AdminProfesionales({ apis }: Props) {
 
   const userList = (users.data ?? []).filter(user => accountStatusOf(user) !== "archived");
   const profileList = profiles.data ?? [];
+  const customTradeCounts = new Map<string, number>();
+  for (const profile of profileList) {
+    if (!profile.profesion || Object.hasOwn(PROFESIONES, profile.profesion)) continue;
+    const label = professionalTradeLabel(profile.profesion);
+    customTradeCounts.set(label, (customTradeCounts.get(label) ?? 0) + 1);
+  }
   const totalAssignments = (projects.data ?? []).reduce((total, project) => total + (project.profesionalesAsignados ?? []).length + (project.fichasProfesionalesAsignadas ?? []).length, 0);
 
   return <section className="private-page private-professionals">
@@ -51,6 +57,8 @@ export function AdminProfesionales({ apis }: Props) {
     <p><a href="#/admin/work">Gestionar jornadas, partes y tarifas internas</a></p>
     <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))", gap: 12, marginBottom: 30 }}>
       {Object.values(PROFESIONES).map(profession => { const total = userList.filter(user => user.profesion === profession.value && user.activo).length + profileList.filter(profile => profile.profesion === profession.value).length; return <StatCard key={profession.value} label={profession.label} value={total} accent={profession.color} icon={profession.icon} />; })}
+      {[...customTradeCounts].sort(([a], [b]) => a.localeCompare(b, "es")).map(([label, total]) =>
+        <StatCard key={label} label={label} value={total} accent="#71685e" />)}
     </section>
     {userList.length === 0 && profileList.length === 0 && !users.loading && !users.error && !profiles.loading && !profiles.error ? <EmptyState icon="◫" title="No hay profesionales" /> : <div role="list" style={{ display: "grid", gap: 10 }}>
       {profileList.map(profile => <article key={`profile:${profile.id}`} role="listitem" className="professional-card private-stat-card">

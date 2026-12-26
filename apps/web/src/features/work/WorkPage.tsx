@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { workSeconds, workCostCents } from "@reformapro/domain";
 import type { WorkFilters } from "@reformapro/domain";
 import type {
@@ -56,6 +56,11 @@ export function WorkPage({
     () => projects.list(),
     [projects, revision],
   );
+  useEffect(() => {
+    setFilters(({ projectId: _previousProjectId, ...current }) => ({
+      ...current, page: 0, ...(requestedProjectId ? { projectId: requestedProjectId } : {}),
+    }));
+  }, [requestedProjectId]);
   const selectedProject = projectQuery.value?.find(
     (project) => project.id === filters.projectId,
   );

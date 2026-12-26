@@ -5,7 +5,7 @@
 
 import { ApiClient } from "@/shared/lib/api-client";
 import { ApiContractError, isRecord } from "@/shared/lib/contracts";
-import { normalizeProfessionalTrade } from "@reformapro/domain";
+import { normalizeProfessionalTrade, privateUploadSizeError } from "@reformapro/domain";
 
 export interface ProfessionalProfileDTO {
   id: number; nombre: string; profesion: string; email: string | null; telefono: string | null; createdAt: string;
@@ -69,9 +69,11 @@ export class UsersApi {
   }
   async list(role?: UserDTO["rol"], signal?: AbortSignal): Promise<UserDTO[]> {
     const first = await this.page({ page: 1, limit: 100, role }, signal);
-    if (first.pages > 5) throw new Error("Hay demasiados usuarios para este selector. Acota la búsqueda.");
-    const remaining = await Promise.all(Array.from({ length: Math.max(0, first.pages - 1) }, (_, index) => this.page({ page: index + 2, limit: 100, role }, signal)));
-    return [first, ...remaining].flatMap(result => result.items);
+    const items = [...first.items];
+    for (let page = 2; page <= first.pages; page++) {
+      items.push(...(await this.page({ page, limit: 100, role }, signal)).items);
+    }
+    return items;
   }
   async page(query: { page: number; limit?: number; search?: string; role?: UserDTO["rol"] | "all"; status?: string }, signal?: AbortSignal): Promise<UserPage> {
     const params = new URLSearchParams({ page: String(query.page), limit: String(query.limit ?? 20) });
@@ -93,7 +95,8 @@ export class UsersApi {
   activateAccount(token: string, password: string): Promise<void> { return this.http.post("/auth/activate", { token, password }); }
   listProfessionalDocuments(id: number): Promise<ProfessionalDocumentDTO[]> { return this.http.get(`/professionals/${id}/documents`); }
   async uploadProfessionalDocument(id: number, file: File): Promise<ProfessionalDocumentDTO> {
-    if (file.size > 3 * 1024 * 1024) throw new Error("El archivo supera el límite de 3 MB");
+    const sizeError = privateUploadSizeError(file.size);
+    if (sizeError) throw new Error(sizeError);
     if (!["image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf"].includes(file.type)) throw new Error("Solo se admiten PDF e imágenes");
     return this.http.post(`/professionals/${id}/documents`, { nombre: file.name, tipo: file.type, tamano: file.size, contenidoBase64: await toBase64(file) });
   }

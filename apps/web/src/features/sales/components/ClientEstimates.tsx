@@ -243,7 +243,7 @@ export function ClientEstimates({
           ))
         ) : (
           <p>
-            {items.length
+            {query.trim() || status
               ? "No hay presupuestos que coincidan con los filtros."
               : "Aún no tienes propuestas disponibles."}
           </p>
@@ -431,6 +431,7 @@ function ProposalCard({
         {item.propuesta && (
           <strong>{formatMoney(item.propuesta.totalConIva)}</strong>
         )}
+        {item.integrityUnavailable && <p>La propuesta está pendiente de revisión de Hogaria.</p>}
         {item.motivoRechazo && (
           <p style={{ color: "#71685e" }}>
             Cambios solicitados: {item.motivoRechazo}
@@ -448,7 +449,7 @@ function ProposalCard({
         )}
       </div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        <Button small variant="ghost" onMouseEnter={onPrepare} onFocus={onPrepare} onPointerDown={onPrepare} onClick={onOpen}>
+        <Button small variant="ghost" disabled={item.integrityUnavailable} onMouseEnter={onPrepare} onFocus={onPrepare} onPointerDown={onPrepare} onClick={onOpen}>
           Ver propuesta
         </Button>
         {item.estado === "enviado" && (

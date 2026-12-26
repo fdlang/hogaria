@@ -11,7 +11,7 @@ import {
 import { CatalogItem, ChangeOrder, Estimate, EstimateVersion, Opportunity, OpportunityStatus, User, Project, AuditEntry, UserRole } from "@reformapro/domain/entities";
 import { NotFoundError, ConflictError, ValidationError } from "@reformapro/domain/errors";
 import { Money, Percentage } from "@reformapro/domain/value-objects";
-import { applyApprovedScopeDeduction, calculateContractProgress, createContractMilestones, createFiscalSnapshot, mergeContractMilestones, scopeDeductionViolation } from "@reformapro/domain";
+import { applyApprovedScopeDeduction, calculateContractProgress, canChangeProjectScope, createContractMilestones, createFiscalSnapshot, mergeContractMilestones, scopeDeductionViolation } from "@reformapro/domain";
 
 // Hashes are stored ONLY hashed, never plaintext.
 export interface PasswordHasher {
@@ -257,6 +257,7 @@ export class InMemoryChangeOrderRepository implements IChangeOrderRepository {
       if (!item || item.estado !== expected || item.revision !== expectedRevision) throw new ConflictError("La orden ha cambiado o ya fue resuelta");
       const currentProject = await this.projects?.findById(projectId);
       if (currentProject?.archivedAt) throw new ConflictError("La obra está archivada y es de solo lectura");
+      if (currentProject && next !== "rechazado" && !canChangeProjectScope(currentProject)) throw new ConflictError("La obra está cerrada y su alcance ya no se puede modificar");
       if (next === "aprobado") {
         const project = currentProject;
         if (!project || !this.projects) throw new NotFoundError("Proyecto");

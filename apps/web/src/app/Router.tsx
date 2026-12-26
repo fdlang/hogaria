@@ -52,7 +52,7 @@ export function Router({ routes, fallback, layout = (content) => content }: { ro
       if (!legacyPath.startsWith("/activar-cuenta?")) window.history.replaceState(null, "", legacyPath);
       return legacyPath;
     }
-    return window.location.pathname || "/";
+    return `${window.location.pathname || "/"}${window.location.search}`;
   };
   const [path, setPath] = useState<string>(readPath);
   const { user, status } = useAuth();

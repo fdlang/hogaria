@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { PNG } from "pngjs";
 import { Email } from "@reformapro/domain/value-objects";
 import { ConflictError, ForbiddenError, NotFoundError } from "@reformapro/domain/errors";
 import { InMemoryUserRepository, InMemoryProjectRepository, InMemoryOpportunityRepository, InMemoryEstimateRepository, InMemoryChangeOrderRepository } from "../../infrastructure/database/inMemoryRepositories.js";
@@ -34,7 +35,37 @@ async function setup() {
   return { users, clientA, clientB, opportunityA, opportunityB, estimateA, estimateB, estimates, estimateUseCases, opportunities, projects, finance };
 }
 
+function signaturePng(withStroke: boolean) {
+  const image = new PNG({ width: 100, height: 40 });
+  if (withStroke) image.data[3] = 255;
+  return `data:image/png;base64,${PNG.sync.write(image).toString("base64")}`;
+}
+
 describe("EstimateUseCases — client privacy and authorization", () => {
+  it("rejects a transparent signature image", async () => {
+    const { clientA, estimateA, estimateUseCases } = await setup();
+    await expect(estimateUseCases.sign(clientA.id, estimateA.id, {
+      version: 1, password: "hash", canvasSignature: signaturePng(false), consentimiento: "Acepto",
+    }, { ip: "127.0.0.1", userAgent: "vitest" })).rejects.toThrow("trazo visible");
+  });
+
+  it("allows a sent change to be rejected but never approved after finalization", async () => {
+    const { users, clientA } = await setup();
+    const admin = await users.save({ id: 0, nombre: "Admin", email: Email.of("admin@test.es"), rol: "admin", activo: true, createdAt: new Date() }, "hash");
+    const projects = new InMemoryProjectRepository();
+    const changes = new InMemoryChangeOrderRepository(projects);
+    const project = await projects.save({
+      id: 0, estimateId: 100, nombre: "Obra", descripcion: "", clienteId: clientA.id, direccion: "Madrid",
+      tipo: "Reforma", estado: "finalizado", progreso: Percentage.of(100), presupuesto: Money.of(100),
+      fechaInicio: new Date("2026-10-01"), fechaFinPrevista: new Date("2026-10-10"), profesionalesAsignados: [], hitos: [], createdAt: new Date(),
+    });
+    const order = await changes.save({ projectId: project.id, numero: "OC-100", estado: "enviado", payload: draft, aprobadoAt: null, revision: 1 });
+    const service = new ChangeOrderUseCases(users, projects, changes);
+    await expect(service.create(admin.id, project.id, draft)).rejects.toThrow("obra está cerrada");
+    await expect(service.transition(clientA.id, project.id, order.id, "aprobado", "valid", order.revision)).rejects.toThrow("obra está cerrada");
+    await expect(service.transition(clientA.id, project.id, order.id, "rechazado", "valid", order.revision)).resolves.toMatchObject({ estado: "rechazado" });
+    await expect(projects.findById(project.id)).resolves.toMatchObject({ estado: "finalizado", progreso: Percentage.of(100) });
+  });
   it("duplicates a proposal as an independent admin-only draft", async () => {
     const { users, clientA, estimateA, estimates, estimateUseCases } = await setup();
     const admin = await users.save({ id: 0, email: Email.of("duplicate-admin@hogaria.test"), nombre: "Admin", rol: "admin", activo: true, createdAt: new Date() }, "hash");
@@ -239,6 +270,12 @@ describe("EstimateUseCases — client privacy and authorization", () => {
     const invalidCrypto = { ...cryptoPort, verifySignatureToken: async () => false };
     const service = new EstimateUseCases(users, opportunities, estimates, new InMemoryProjectRepository(), new InMemoryEventEmitter(), invalidCrypto);
     await expect(service.publicGet(clientA.id, estimateA.id)).rejects.toThrow("integridad");
+    await expect(service.publicList(clientA.id)).resolves.toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: estimateA.id, integrityUnavailable: true, propuesta: null }),
+    ]));
+    await expect(service.publicList(clientA.id)).resolves.toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: estimateA.id, integrityUnavailable: true, propuesta: null }),
+    ]));
   });
 
   it("recomputes the signed snapshot hash before returning a signed proposal", async () => {
@@ -345,7 +382,7 @@ describe("EstimateUseCases — client privacy and authorization", () => {
     // The repository setup has a current version; replace it with a one-day validity proposal sent two days ago.
     await estimates.saveVersion({ estimateId: estimateA.id, version: 2, snapshot: { ...draft, validezDias: 1 }, enviadoAt: new Date(Date.now() - 2 * 86_400_000), firmadoAt: null, firma: null });
     await estimates.update(estimateA.id, { versionActual: 2 });
-    await expect(estimateUseCases.sign(clientA.id, estimateA.id, { version: 2, password: "hash", canvasSignature: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGQAAAAoAAAAAAAAAAAA", consentimiento: "Acepto" }, { ip: "127.0.0.1", userAgent: "vitest" })).rejects.toThrow("validez");
+    await expect(estimateUseCases.sign(clientA.id, estimateA.id, { version: 2, password: "hash", canvasSignature: signaturePng(true), consentimiento: "Acepto" }, { ip: "127.0.0.1", userAgent: "vitest" })).rejects.toThrow("validez");
     expect((await estimateUseCases.publicGet(clientA.id, estimateA.id)).estado).toBe("caducado");
   });
 
@@ -357,7 +394,7 @@ describe("EstimateUseCases — client privacy and authorization", () => {
     await expect(service.sign(clientA.id, estimateA.id, {
       version: 1,
       password: "hash",
-      canvasSignature: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGQAAAAoAAAAAAAAAAAA",
+      canvasSignature: signaturePng(true),
       consentimiento: "Acepto",
     }, { ip: "127.0.0.1", userAgent: "vitest" })).rejects.toThrow("Demasiados intentos");
   });
@@ -369,7 +406,7 @@ describe("EstimateUseCases — client privacy and authorization", () => {
     await expect(estimateUseCases.sign(clientA.id, estimateA.id, {
       version: 1,
       password: "hash",
-      canvasSignature: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGQAAAAoAAAAAAAAAAAA",
+      canvasSignature: signaturePng(true),
       consentimiento: "Acepto",
     }, { ip: "127.0.0.1", userAgent: "vitest" })).rejects.toThrow("abierta");
   });

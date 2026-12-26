@@ -116,6 +116,15 @@ describe("Audit: strict DTOs", () => {
   ])("rejects invalid project %j", (value) =>
     expect(() => projectChanges(value)).toThrow(),
   );
+  it("keeps all existing contractual milestones editable when the accepted proposal exceeds manual limits", () => {
+    const milestones = Array.from({ length: 501 }, (_, i) => ({
+      id: `estimate:1:1:${"a".repeat(98)}${i}`, nombre: "Descripción contractual ".repeat(20).trim(),
+      completado: false, fecha: new Date("2026-12-27"), kind: "contractual" as const,
+    }));
+    const submitted = milestones.map((item, index) => ({ ...item, fecha: item.fecha.toISOString(), completado: index === 0 }));
+    expect(projectChanges({ hitos: submitted }, milestones).hitos).toHaveLength(501);
+    expect(() => projectChanges({ hitos: submitted })).toThrow();
+  });
 });
 describe("Audit: authenticated controller boundaries", () => {
   it("never forwards body identity or URL overrides to assignment", async () => {

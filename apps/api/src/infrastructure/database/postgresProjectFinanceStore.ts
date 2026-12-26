@@ -46,7 +46,9 @@ type Row = Record<string, unknown>;
 
 const iso = (value: unknown): string => value instanceof Date ? value.toISOString() : new Date(String(value)).toISOString();
 const nullableIso = (value: unknown): string | null => value == null ? null : iso(value);
-const dateOnly = (value: unknown): string => value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10);
+const dateOnly = (value: unknown): string => value instanceof Date
+  ? `${String(value.getFullYear()).padStart(4, "0")}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`
+  : String(value).slice(0, 10);
 const nullableDateOnly = (value: unknown): string | null => value == null ? null : dateOnly(value);
 function safeCents(value: unknown): number {
   const parsed = Number(value);
@@ -355,6 +357,9 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
   }
   async obligation(id: string) { const row = await this.one("SELECT * FROM financial_obligations WHERE id=$1", [id]); return row ? this.mapObligation(row) : null; }
   async obligationBySource(partyId: string, sourceType: FinancialObligation["sourceType"], sourceId: string) { const row = await this.one("SELECT * FROM financial_obligations WHERE party_id=$1 AND source_type=$2 AND source_id=$3", [partyId, sourceType, sourceId]); return row ? this.mapObligation(row) : null; }
+  async hasManualOpeningBalance(projectId: number, partyId: string) {
+    return Boolean(await this.one("SELECT 1 FROM financial_obligations WHERE project_id=$1 AND party_id=$2 AND source_type='opening_balance' AND status<>'voided' LIMIT 1", [projectId, partyId]));
+  }
   async recordDueDate(input: { id: string; projectId: number; revision: number; dueOn: string | null; actorId: number }) {
     const row = await this.writeOne(`
       INSERT INTO financial_obligation_due_dates(obligation_id, revision, due_on, changed_by)
@@ -880,6 +885,10 @@ export class MemoryProjectFinanceStore implements ProjectFinanceStore {
   async obligation(id: string) { return this.obligations.get(id) ?? null; }
   async obligationBySource(partyId: string, sourceType: FinancialObligation["sourceType"], sourceId: string) {
     return [...this.obligations.values()].find(item => item.partyId === partyId && item.sourceType === sourceType && item.sourceId === sourceId) ?? null;
+  }
+  async hasManualOpeningBalance(projectId: number, partyId: string) {
+    return [...this.obligations.values()].some(item =>
+      item.projectId === projectId && item.partyId === partyId && item.sourceType === "opening_balance" && item.status !== "voided");
   }
   async listObligations(query: FinancialObligationPageQuery) {
     const search = query.search.toLocaleLowerCase("es");

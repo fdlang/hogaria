@@ -56,6 +56,12 @@ export function projectStateViolation(
   return state === "finalizado" && progress !== 100 ? "finalized_progress" : null;
 }
 
+/** Regla de negocio. El cierre congela el alcance contractual de la obra.
+ * Vigente desde 2026-12-26. Revisar 2027-03-26. */
+export function canChangeProjectScope(project: { estado: string; archivedAt?: Date | string | null }): boolean {
+  return project.estado !== "finalizado" && !project.archivedAt;
+}
+
 export function canPermanentlyDeleteEstimate(status: EstimateStatus, publishedVersions: number): boolean {
   return ["borrador", "en_revision"].includes(status) && publishedVersions === 0;
 }

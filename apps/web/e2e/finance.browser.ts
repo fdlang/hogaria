@@ -28,7 +28,8 @@ test("edits a financial party and refreshes the list on mobile", async ({ page }
     }
     return route.fulfill({ json: { count: 0 } });
   });
-  await page.goto("/#/admin/finance?tab=parties");
+  await page.goto("/admin/finance?tab=parties");
+  await page.reload();
   await page.getByRole("button", { name: "Editar contraparte Nombre anterior" }).click();
   const dialog = page.getByRole("dialog", { name: "Editar contraparte" });
   const name = dialog.getByLabel("Nombre de la contraparte");
@@ -681,6 +682,46 @@ test("retries the cost comparison and keeps the table within a mobile viewport",
   await page.getByRole("button", { name: /Actualizar$/ }).first().click();
   await expect(comparison.getByText(/^9,27/)).toBeVisible();
   await expect(comparison.getByText("Sobre el presupuesto", { exact: true })).toHaveCount(0);
+});
+
+test("shows the exact ticket size and uploads a 2.9 MB image", async ({ page }) => {
+  const uploaded: { size: number; encodedSize: number }[] = [];
+  await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
+  await page.route("**/api/**", route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/auth/me") return route.fulfill({ json: { id: 1, nombre: "Admin", email: "admin@test.invalid", rol: "admin", activo: true } });
+    if (path === "/api/projects") return route.fulfill({ json: financePage([selected]) });
+    if (path === "/api/projects/7") return route.fulfill({ json: selected });
+    if (path === "/api/projects/7/files" && request.method() === "POST") {
+      const body = request.postDataJSON();
+      uploaded.push({ size: body.tamaño, encodedSize: body.contenidoBase64.length });
+      return route.fulfill({ status: 201, json: { id: 2 } });
+    }
+    if (path === "/api/finance/expense-captures" && request.method() === "POST") {
+      return route.fulfill({ status: 201, json: {
+        id: "capture-1", projectId: 7, fileId: 2, status: "pending_analysis",
+        category: null, documentKind: null, supplierName: null, documentNumber: null, issuedOn: null, baseCents: null,
+        taxCents: null, grossCents: null, confidenceBasisPoints: null, obligationId: null, reviewLines: [], revision: 1,
+        createdAt: "2026-12-24T10:00:00.000Z", updatedAt: "2026-12-24T10:00:00.000Z",
+      } });
+    }
+    return route.fulfill({ json: path.endsWith("unread-count") ? { count: 0 } : financePage([]) });
+  });
+
+  await page.goto("/#/admin/finance?project=7&tab=cost-plan");
+  await page.getByRole("button", { name: "Subir justificante" }).click();
+  const dialog = page.getByRole("dialog");
+  const input = dialog.getByLabel("Archivo privado", { exact: false });
+  const save = dialog.getByRole("button", { name: "Guardar justificante" });
+  await input.setInputFiles({ name: "ticket.jpg", mimeType: "image/jpeg", buffer: Buffer.alloc(3_145_729) });
+  await expect(dialog.getByRole("alert")).toContainText("3.145.729 bytes");
+  await expect(save).toBeDisabled();
+  await input.setInputFiles({ name: "ticket.jpg", mimeType: "image/jpeg", buffer: Buffer.alloc(2_900_000) });
+  await expect(dialog.getByRole("status")).toContainText("2.900.000 bytes");
+  await save.click();
+  await expect(dialog).toBeHidden();
+  expect(uploaded).toEqual([{ size: 2_900_000, encodedSize: 3_866_668 }]);
 });
 
 test("reads and reviews a multi-category receipt locally with OpenAI disabled", async ({ page }) => {

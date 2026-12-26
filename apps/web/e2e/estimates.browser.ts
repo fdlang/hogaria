@@ -46,7 +46,8 @@ async function fixture(page: Page, role: string) {
     sessionStorage.setItem("rp_token", "test-token"),
   );
   await page.route("**/api/**", async (route) => {
-    const path = new URL(route.request().url()).pathname.replace("/api", "");
+    const url = new URL(route.request().url());
+    const path = url.pathname.replace("/api", "");
     if (path.endsWith("/pdf"))
       return route.fulfill({
         contentType: "application/pdf",
@@ -76,8 +77,12 @@ async function fixture(page: Page, role: string) {
             activo: true,
             email: "cliente@test.es",
           }
+        : path === "/estimates/1"
+          ? proposal
         : path === "/estimates"
-          ? [proposal]
+          ? (url.searchParams.get("search") === "inexistente" ? [] : [proposal])
+          : path === "/users"
+            ? { items: [{ id: 2, nombre: "María García", email: "cliente@test.es", rol: "cliente", activo: true, createdAt: "2026-09-01" }], total: 1, page: 1, pages: 1, limit: 100 }
           : path === "/opportunities"
             ? { items: [], total: 0, page: 1, limit: 20, pages: 1 }
           : [];
@@ -124,10 +129,24 @@ test("client navigation separates projects from budgets", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Propuestas" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Mis proyectos" })).toBeHidden();
 });
+test("a tap on the signature canvas does not enable acceptance", async ({ page }) => {
+  await fixture(page, "cliente");
+  await page.getByRole("button", { name: "Revisar y firmar" }).click();
+  const dialog = page.getByRole("dialog");
+  const canvas = dialog.getByLabel("Firma manuscrita");
+  const accept = dialog.getByRole("button", { name: "Firmar y aceptar" });
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByLabel("Contraseña", { exact: true }).fill("Prueba1234");
+  await canvas.click();
+  await expect(accept).toBeDisabled();
+  await canvas.press("ArrowRight");
+  await expect(accept).toBeEnabled();
+});
 test("client opens an assigned project with an explicit button", async ({ page }) => {
   await fixture(page, "cliente");
-  await page.route("**/api/projects", route => route.fulfill({
-    json: [{ id: 7, nombre: "Reforma cocina", direccion: "Madrid", progreso: 35 }],
+  await page.route(/\/api\/projects\?/, route => route.fulfill({
+    json: { items: [{ id: 7, nombre: "Reforma cocina", descripcion: "", direccion: "Madrid", tipo: "Reforma", estado: "en_curso",
+      progreso: 35, fechaInicio: "2026-09-01", fechaFinPrevista: "2026-10-01", hitos: [] }], total: 1, page: 1, limit: 100, pages: 1 },
   }));
   await page.goto("/cliente");
   const openProject = page.getByRole("button", { name: "Ver obra" });
@@ -154,6 +173,7 @@ for (const state of ["borrador", "en_revision", "rechazado"]) {
       return route.fulfill({ json: { id: 1, oportunidadId: 4, estado: "en_revision", borrador: draft, updatedAt: "2026-10-11T10:00:00.000Z" } });
     });
     await page.route("**/api/estimates/1", route => {
+      if (route.request().method() === "GET") return route.fulfill({ json: { ...proposal, titulo: saved ? "Título corregido" : proposal.titulo, estado: "borrador" } });
       expect(route.request().method()).toBe("PATCH");
       expect(route.request().postDataJSON().borrador.titulo).toBe("Título corregido");
       saved = true;

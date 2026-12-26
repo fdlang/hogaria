@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { PRIVATE_UPLOAD_LIMIT_LABEL } from "@reformapro/domain";
 import type { FilesApi } from "@/features/files/api/files.api";
 import type { ProjectDTO } from "@/features/projects/api/projects.api";
 import { useResource } from "@/shared/hooks/useResource";
@@ -67,7 +68,7 @@ export function FinancialAttachmentModal({ api, filesApi, project, target, onClo
         </article>)}</div>}
         <Select label="Tipo de documento" value={kind} onChange={event => setKind(event.target.value as FinancialAttachmentKind)} disabled={readOnly}>{target.kinds.map(value => <option key={value} value={value}>{labels[value]}</option>)}</Select>
         <Select label="Archivo reservado existente" value={fileId} onChange={event => { setFileId(event.target.value); setNewFile(null); }} disabled={readOnly || Boolean(newFile)}><option value="">Selecciona un archivo</option>{candidates.map(file => <option key={file.id} value={file.id}>{file.nombre}</option>)}</Select>
-        <label className="finance-file-picker"><span>O subir un archivo nuevo (PDF o imagen, máximo 3 MB)</span><input type="file" disabled={readOnly} accept="application/pdf,image/jpeg,image/png,image/webp,image/gif" onChange={event => { setNewFile(event.target.files?.[0] ?? null); setFileId(""); }} /></label>
+        <label className="finance-file-picker"><span>O subir un archivo nuevo (PDF o imagen, máximo {PRIVATE_UPLOAD_LIMIT_LABEL})</span><input type="file" disabled={readOnly} accept="application/pdf,image/jpeg,image/png,image/webp,image/gif" onChange={event => { setNewFile(event.target.files?.[0] ?? null); setFileId(""); }} /></label>
       </>}
       {(links.error || files.error || error) && <p role="alert" className="finance-form__error">{error ?? links.error ?? files.error}</p>}
       <footer className="finance-form__actions"><Button type="button" variant="ghost" onClick={onClose} disabled={saving}>Cerrar</Button><Button type="button" loading={saving} disabled={readOnly || links.loading || files.loading || (!fileId && !newFile)} onClick={() => void link()}>Vincular archivo</Button></footer>

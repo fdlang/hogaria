@@ -1,11 +1,15 @@
-- Producción: `origin/main` apunta a `990c37d`. El dominio sirve los totales globales y devuelve 404 en efectivo, bancos, traspasos y comprobaciones. Pendiente revisar el último despliegue en Vercel y su preflight.
+- Producción: Vercel confirma `63e2d9c` activo con la corrección del OCR. Portada y privacidad devuelven 200, y la API privada devuelve 401 sin sesión. Las demás correcciones de auditoría siguen en local.
 - Migraciones de tesorería en orden: `project-finance-cash-box.sql`, `project-finance-bank-accounts.sql`, `project-finance-treasury-transfers.sql` y `project-finance-treasury-checks.sql`.
-- Antes de publicar: confirmar con el preflight qué migraciones faltan y aplicar el runner desde el entorno operativo autorizado. El estado del esquema de producción sigue pendiente de verificar.
+- Antes de publicar las correcciones: comprobar el nuevo preflight en Vercel. El bloque de auditoría no incorpora migraciones.
 - Primer uso de Caja real: registrar aperturas verificadas al inicio de su fecha y asignar manualmente los movimientos confirmados. Cotejar cada saldo con el extracto o el recuento.
 - Los totales globales cuentan cobros y pagos confirmados. La conciliación con documentos imputa importes a la obra. Los pagos desde un documento se registran y concilian en una operación.
 - Los traspasos mueven importes entre cuentas propias y su reversión conserva el motivo. Las comprobaciones guardan la diferencia con una nota cuando hay descuadre. Reglas `HOG-FIN-019` a `HOG-FIN-024`.
-- Justificantes: validada la transcripción de Obramat y el reparto de base con IVA de prueba. OCR local probado en Chromium y WebKit con una imagen de herramientas, materiales y combustible, incluido el rechazo de IVA descuadrado. Pendiente probar la foto original y otros proveedores.
+- Justificantes: OCR local validado con la foto real de Obramat en Chromium y WebKit. La segunda lectura recupera seis importes que cuadran con 35,25 €. Pendiente ampliar las pruebas a otros proveedores.
 - OCR: fotos procesadas localmente. PDF con revisión manual u OpenAI opcional, previa confirmación por archivo. `EXPENSE_AI_ENABLED=false` mantiene disponible la lectura local.
 - Comparativa: usa el presupuesto vigente y los costes contabilizados. Los justificantes mixtos con IVA desglosado reparten la base por categorías. Una reclasificación conserva el histórico.
-- Validación: comprobación de tipos, 608 pruebas, compilación y migraciones locales correctas. Las 16 pruebas dirigidas en Chromium y WebKit cubren tesorería, OCR con imagen de prueba y reclasificación.
-- Pendiente de negocio: validar con el gestor el alcance contable y cotejar los primeros saldos reales antes de ampliar el módulo.
+- Correcciones de auditoría en local: firma con trazo visible, regularización sin paginación, guardado de hitos contractuales extensos, bloqueo del alcance al cerrar una obra y fechas civiles de Madrid.
+- Presupuestos: redondeo decimal versionado para emisiones nuevas y cálculo previo para publicaciones históricas. Las obras y ampliaciones gratuitas se conservan sin obligación financiera.
+- Navegación: enlaces canónicos con parámetros, formularios financieros sujetos a la obra de origen, recuperación de cobertura Playwright y contadores de oficios personalizados.
+- Seguridad operativa: dependencias auditadas sin avisos, origen HTTPS y Blob obligatorios en el preflight y comprobación del recibo de Resend.
+- Privacidad: identificados los proveedores de la aplicación y documentado el uso opcional de OpenAI. Pendientes la identidad y el domicilio del responsable, los plazos de conservación y las garantías según las cuentas contratadas.
+- Pendiente de negocio: el Excel de `conta` aporta movimientos y resúmenes por obra. Para cuadrar Caja real hacen falta extractos bancarios, recuento de efectivo y validación del gestor.

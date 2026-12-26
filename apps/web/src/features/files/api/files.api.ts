@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiClient } from "@/shared/lib/api-client";
+import { PRIVATE_UPLOAD_LIMIT_LABEL, formatUploadBytes, privateUploadSizeError } from "@reformapro/domain";
 
 export interface FileDTO {
   id: number; projectId: number; uploadedBy: number;
@@ -11,8 +12,6 @@ export interface FileDTO {
   uploadedAt: string;
 }
 
-// Base64 is sent to a Vercel Function, whose request body is limited to 4.5 MB.
-const MAX_FILE_BYTES = 3 * 1024 * 1024;
 const ALLOWED_MIMES = [
   "image/jpeg", "image/png", "image/webp", "image/gif",
   "application/pdf",
@@ -23,12 +22,20 @@ export class FilesApi {
   list(projectId: number): Promise<FileDTO[]> { return this.http.get(`/projects/${projectId}/files`); }
 
   async upload(projectId: number, file: File, sensitive: boolean, classification?: FileDTO["classification"]): Promise<FileDTO> {
-    if (file.size > MAX_FILE_BYTES) throw new Error("El archivo supera el límite de 3 MB");
+    const sizeError = privateUploadSizeError(file.size);
+    if (sizeError) throw new Error(sizeError);
     if (!ALLOWED_MIMES.includes(file.type)) throw new Error(`Tipo no permitido: ${file.type}`);
     const contenidoBase64 = await toBase64(file);
-    return this.http.post(`/projects/${projectId}/files`, {
-      nombre: file.name, tipo: file.type, tamaño: file.size, sensitive, contenidoBase64, ...(classification ? { classification } : {}),
-    });
+    try {
+      return await this.http.post(`/projects/${projectId}/files`, {
+        nombre: file.name, tipo: file.type, tamaño: file.size, sensitive, contenidoBase64, ...(classification ? { classification } : {}),
+      });
+    } catch (error) {
+      if ((error as { status?: number } | null)?.status === 413) {
+        throw new Error(`El servidor rechazó el envío por su tamaño. El archivo seleccionado pesa ${formatUploadBytes(file.size)} y el límite de archivo es de ${PRIVATE_UPLOAD_LIMIT_LABEL}.`);
+      }
+      throw error;
+    }
   }
 
   delete(fileId: number): Promise<void> { return this.http.delete(`/files/${fileId}`); }

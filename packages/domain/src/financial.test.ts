@@ -2,6 +2,13 @@ import { describe, expect, it } from "vitest";
 import { aggregateFiscalSnapshots, calculateEstimateTotals, createFiscalSnapshot } from "./financial.js";
 
 describe("calculateEstimateTotals", () => {
+  it("rounds decimal half cents for new versions and retains historical totals", () => {
+    const line = { cantidad: 0.075, precioVentaUnitario: 27.40, descuento: 0, iva: 21 };
+    expect(calculateEstimateTotals([line]).totalSinIva).toBe(2.05);
+    expect(calculateEstimateTotals([{ ...line, roundingVersion: 2 }])).toEqual({
+      totalSinIva: 2.06, totalIva: 0.43, totalConIva: 2.49,
+    });
+  });
   it("rounds each line and its tax to euro cents", () => {
     expect(calculateEstimateTotals([
       { cantidad: 3, precioVentaUnitario: 0.1, descuento: 0, iva: 21 },

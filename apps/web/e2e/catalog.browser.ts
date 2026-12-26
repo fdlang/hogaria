@@ -5,6 +5,8 @@ const item = {
   salePrice: 123, vatRate: 21, active: true, itemType: "simple" as const,
   reviewStatus: "verified" as "verified" | "pending_review" | "archived", replacementReference: null, reviewNote: null,
   costBreakdown: { laborCost: null, materialCost: null, auxiliaryCost: null, overheadPercent: null, targetMarginPercent: null },
+  costComposition: { labor: [], materials: [], auxiliaries: [] },
+  pricingMode: "legacy_total", tariffZone: "Madrid", priceVersion: 1,
   evidence: { sourceName: null, sourceUrl: null, priceDate: null, validFrom: null, validUntil: null },
   searchTerms: [], updatedAt: "2026-09-19",
 };
@@ -18,13 +20,18 @@ async function setup(page: Page, state: { fail: boolean; items: typeof item[]; g
       const params = new URL(route.request().url()).searchParams;
       const picker = params.get("picker") === "true";
       if (picker && params.get("search") && state.searchGate) await state.searchGate;
-      const page = Number(params.get("page") ?? 0);
+      const page = Number(params.get("page") ?? 1);
       const limit = Number(params.get("limit") ?? 12);
       if (picker) state.pickerLimits?.push(limit);
-      const pagedItems = state.items.slice(page * limit, (page + 1) * limit);
-      const body = picker
-        ? { items: pagedItems.map(entry => ({ ...entry, priceVersion: 1, unitCost: null })), total: state.items.length, page, limit, pages: Math.max(1, Math.ceil(state.items.length / limit)) }
-        : state.items;
+      const search = params.get("search")?.toLowerCase();
+      const category = params.get("category");
+      const references = params.get("references")?.split(",");
+      const items = state.items.filter(entry => (!category || entry.category === category) &&
+        (!search || `${entry.reference} ${entry.description}`.toLowerCase().includes(search)) &&
+        (!references || references.includes(entry.reference)) &&
+        (entry.reviewStatus !== "archived" || params.get("includeArchived") === "true"));
+      const pagedItems = items.slice((page - 1) * limit, page * limit);
+      const body = { items: pagedItems.map(entry => ({ ...entry, unitCost: null })), total: items.length, page, limit, pages: Math.max(1, Math.ceil(items.length / limit)) };
       const failThisPage = state.failPageOnce === page;
       if (failThisPage) state.failPageOnce = undefined;
       return route.fulfill({ status: state.fail || failThisPage ? 500 : 200, json: state.fail || failThisPage ? { message: "Error de prueba" } : body });
@@ -102,7 +109,7 @@ test("catalog distinguishes loading, empty and unmatched filters", async ({ page
   await expect(page.getByRole("status")).toHaveText("Cargando catálogo…");
   await expect(page.locator(".catalog-manager__empty")).toHaveCount(0);
   release();
-  await expect(page.getByText("Todavía no hay partidas guardadas en el catálogo.")).toBeVisible();
+  await expect(page.getByText("Todavía no hay partidas disponibles en el catálogo.")).toBeVisible();
   state.items = [item];
   await page.getByRole("button", { name: "Actualizar", exact: true }).click();
   await expect(page.getByText(item.description, { exact: true })).toBeVisible();
@@ -122,7 +129,7 @@ test("catalog clears errors on retry and distinguishes archived items", async ({
   await expect(page.getByRole("alert")).toHaveCount(0);
   state.items = [{ ...item, active: false, reviewStatus: "archived" }];
   await page.getByRole("button", { name: "Actualizar", exact: true }).click();
-  await expect(page.getByText(/Todas las partidas están archivadas/)).toBeVisible();
+  await expect(page.getByText("Todavía no hay partidas disponibles en el catálogo.")).toBeVisible();
   await page.getByLabel("Incluir archivadas").check();
   await expect(page.getByText(item.description, { exact: true })).toBeVisible();
 });
@@ -138,7 +145,7 @@ test("a kitchen template requests contextual measurements and imports the right 
   await expect(catalog.getByRole("button", { name: /Cocina completa/ })).toHaveCount(0);
   await catalog.getByRole("tab", { name: "Ver por categorías" }).click();
   await expect(catalog.getByText("9 de 9", { exact: true })).toBeVisible();
-  await catalog.getByText("Prueba", { exact: true }).click();
+  await catalog.locator("summary").getByText("Prueba", { exact: true }).click();
   await expect(catalog.getByRole("button", { name: /Añadir COC-001:/ })).toBeVisible();
   await catalog.getByRole("tab", { name: "Usar plantilla" }).click();
   await expect(catalog.getByRole("searchbox", { name: "Buscar partida" })).toHaveCount(0);
@@ -171,7 +178,7 @@ test("category browsing retries the failed next page without losing loaded items
   const items = Array.from({ length: 51 }, (_, index) => ({
     ...item, id: index + 1, reference: `TST-${String(index + 1).padStart(3, "0")}`, description: `Partida ${index + 1}`,
   }));
-  const state = { fail: false, items, failPageOnce: 1 };
+  const state = { fail: false, items, failPageOnce: 2 };
   await setup(page, state);
   const catalog = await openCatalogPicker(page);
   await catalog.getByRole("tab", { name: "Ver por categorías" }).click();
@@ -180,7 +187,7 @@ test("category browsing retries the failed next page without losing loaded items
   await expect(catalog.getByRole("alert")).toContainText("No se pudo cargar el catálogo por categorías");
   await catalog.getByRole("button", { name: "Reintentar catálogo" }).click();
   await expect(catalog.getByText("51 de 51", { exact: true })).toBeVisible();
-  await catalog.getByText("Prueba", { exact: true }).click();
+  await catalog.locator("summary").getByText("Prueba", { exact: true }).click();
   await expect(catalog.getByText("Partida 1", { exact: true })).toBeVisible();
   await expect(catalog.getByText("Partida 51", { exact: true })).toBeVisible();
 });

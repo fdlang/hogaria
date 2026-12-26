@@ -65,15 +65,19 @@ export function FinanceDashboard({ api, projectsApi, usersApi, salesApi, filesAp
   const globalView = tab === "movements" || tab === "parties";
   const setProjectId = (nextProjectId: number | null) => navigate(financeLocation(nextProjectId, tab));
   const setTab = (nextTab: FinanceTab) => navigate(financeLocation(projectId, nextTab));
-  const [partyForm, setPartyForm] = useState(false); const [obligationForm, setObligationForm] = useState(false); const [movementForm, setMovementForm] = useState(false);
+  const [partyForm, setPartyForm] = useState(false); const [obligationForm, setObligationForm] = useState<number | null>(null); const [movementForm, setMovementForm] = useState(false);
   const [editingParty, setEditingParty] = useState<FinancialPartyDTO | null>(null);
-  const [costPlanForm, setCostPlanForm] = useState<CostPlanKind | null>(null);
+  const [costPlanForm, setCostPlanForm] = useState<{ projectId: number; kind: CostPlanKind } | null>(null);
   const [attachmentTarget, setAttachmentTarget] = useState<AttachmentTarget | null>(null);
   const [allocationMovement, setAllocationMovement] = useState<CashMovementDTO | null>(null); const [refreshVersion, setRefreshVersion] = useState(0);
   const [historyMovement, setHistoryMovement] = useState<CashMovementDTO | null>(null);
   const [paymentDocument, setPaymentDocument] = useState<FinancialObligationDTO | null>(null);
   const [correction, setCorrection] = useState<{ kind: "obligation"; item: FinancialObligationDTO } | { kind: "movement"; item: CashMovementDTO } | null>(null);
   const project = resolveFinanceProject(projectId, selectedProject.data, projects.data?.items ?? []);
+  useEffect(() => {
+    setObligationForm(current => current === projectId ? current : null);
+    setCostPlanForm(current => current?.projectId === projectId ? current : null);
+  }, [projectId]);
   const projectOptions = useMemo(() => financeProjectOptions(project, projects.data?.items ?? []), [project, projects.data]);
   const projectLoading = projects.loading || (projectId !== null && !project && selectedProject.loading);
   const projectEmptyTitle = projectId !== null ? "No se pudo cargar la obra seleccionada" : "Selecciona una obra";
@@ -87,7 +91,7 @@ export function FinanceDashboard({ api, projectsApi, usersApi, salesApi, filesAp
 
   return (
     <section className="finance-page private-page">
-      <PageHeader title="Control económico" subtitle="Ingresos, costes y tesorería" actions={<><Button small variant="ghost" onClick={() => setPartyForm(true)}>Nueva contraparte</Button><Button small variant="ghost" onClick={() => setMovementForm(true)}>Nuevo cobro o pago</Button>{!globalView && <Button small onClick={() => setObligationForm(true)} disabled={!project}>Nuevo documento de obra</Button>}<Button small variant="ghost" onClick={refreshFinance} disabled={!globalView && projectLoading}>↻ Actualizar</Button></>} />
+      <PageHeader title="Control económico" subtitle="Ingresos, costes y tesorería" actions={<><Button small variant="ghost" onClick={() => setPartyForm(true)}>Nueva contraparte</Button><Button small variant="ghost" onClick={() => setMovementForm(true)}>Nuevo cobro o pago</Button>{!globalView && <Button small onClick={() => project && setObligationForm(project.id)} disabled={!project || Boolean(project.archivedAt)}>Nuevo documento de obra</Button>}<Button small variant="ghost" onClick={refreshFinance} disabled={!globalView && projectLoading}>↻ Actualizar</Button></>} />
       {!globalView && <>
       <div className="finance-project-picker">
         <Input label="Buscar obra" placeholder="Nombre o dirección" value={projectSearch} onChange={event => { setProjectSearch(event.target.value); setProjectPage(1); }} />
@@ -116,7 +120,7 @@ export function FinanceDashboard({ api, projectsApi, usersApi, salesApi, filesAp
         {tab === "summary" && (project ? <SummaryPanel api={api} project={project} refreshVersion={refreshVersion} onRegularized={() => setRefreshVersion(value => value + 1)} /> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} hint="El resumen económico se calcula a partir de sus documentos y movimientos confirmados." />)}
         {tab === "forecast" && (project ? <CashForecastPanel key={project.id} api={api} project={project} refreshVersion={refreshVersion} onRegularize={() => setTab("summary")} onCash={() => setTab("movements")} onPay={setPaymentDocument} /> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} hint="Elige una obra para consultar sus cobros y pagos previstos." />)}
         {tab === "cost-plan" && (project ? <Fragment key={project.id}>
-          <CostPlanPanel api={api} filesApi={filesApi} project={project} refreshVersion={refreshVersion} onCreate={setCostPlanForm} onFiles={setAttachmentTarget} onCostsChanged={() => setRefreshVersion(value => value + 1)} />
+          <CostPlanPanel api={api} filesApi={filesApi} project={project} refreshVersion={refreshVersion} onCreate={kind => setCostPlanForm({ projectId: project.id, kind })} onFiles={setAttachmentTarget} onCostsChanged={() => setRefreshVersion(value => value + 1)} />
           <CostComparisonPanel api={api} projectId={project.id} refreshVersion={refreshVersion} />
         </Fragment> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} />)}
         {tab === "obligations" && (project ? <ObligationsPanel key={`${project.id}:${locationState.obligationId ?? ""}`} api={api} projectId={project.id} obligationId={locationState.obligationId} onShowAll={() => setTab("obligations")} refreshVersion={refreshVersion} onVoid={item => setCorrection({ kind: "obligation", item })} onFiles={setAttachmentTarget} onPay={project.archivedAt ? undefined : setPaymentDocument} /> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} />)}
@@ -126,12 +130,12 @@ export function FinanceDashboard({ api, projectsApi, usersApi, salesApi, filesAp
       {partyForm && <PartyFormModal api={api} usersApi={usersApi} onClose={() => setPartyForm(false)} onCreated={party => { setPartyForm(false); setRefreshVersion(value => value + 1); setTab("parties"); push(`Contraparte ${party.name} creada.`, "success"); }} />}
       {editingParty && <EditPartyModal api={api} party={editingParty} kindLabel={partyKind[editingParty.kind]} onClose={() => setEditingParty(null)}
         onSaved={party => { setEditingParty(null); setRefreshVersion(value => value + 1); push(`Contraparte ${party.name} actualizada.`, "success"); }} />}
-      {obligationForm && project && <ObligationFormModal api={api} project={project} onClose={() => setObligationForm(false)} onCreated={() => { setObligationForm(false); setRefreshVersion(value => value + 1); setTab("obligations"); push("Documento guardado como borrador.", "success"); }} />}
+      {project && !project.archivedAt && obligationForm === project.id && <ObligationFormModal api={api} project={project} onClose={() => setObligationForm(null)} onCreated={() => { setObligationForm(null); setRefreshVersion(value => value + 1); setTab("obligations"); push("Documento guardado como borrador.", "success"); }} />}
       {movementForm && <MovementFormModal api={api} onClose={() => setMovementForm(false)} onCreated={() => { setMovementForm(false); setRefreshVersion(value => value + 1); setTab("movements"); push("Movimiento guardado como borrador.", "success"); }} />}
       {paymentDocument && project?.id === paymentDocument.projectId && <DocumentPaymentModal key={paymentDocument.id} api={api} item={paymentDocument} projectName={project.nombre}
         onClose={() => { setPaymentDocument(null); setRefreshVersion(value => value + 1); }}
         onSaved={() => { setPaymentDocument(null); setRefreshVersion(value => value + 1); push("Pago registrado y conciliado. Disponible en Caja real.", "success"); }} />}
-      {costPlanForm && project && <CostPlanEntryFormModal api={api} project={project} initialKind={costPlanForm} onClose={() => setCostPlanForm(null)} onCreated={() => { setCostPlanForm(null); setRefreshVersion(value => value + 1); setTab("cost-plan"); push("Previsión de costes guardada como borrador.", "success"); }} />}
+      {project && !project.archivedAt && costPlanForm?.projectId === project.id && <CostPlanEntryFormModal api={api} project={project} initialKind={costPlanForm.kind} onClose={() => setCostPlanForm(null)} onCreated={() => { setCostPlanForm(null); setRefreshVersion(value => value + 1); setTab("cost-plan"); push("Previsión de costes guardada como borrador.", "success"); }} />}
       {attachmentTarget && project && <FinancialAttachmentModal api={api} filesApi={filesApi} project={project} target={attachmentTarget} onClose={() => setAttachmentTarget(null)} />}
       {allocationMovement && <AllocationFormModal api={api} movement={allocationMovement} projectName={id => (project?.id === id ? project.nombre : projects.data?.items.find(item => item.id === id)?.nombre) ?? `Obra #${id}`} onClose={() => setAllocationMovement(null)} onCreated={() => { setAllocationMovement(null); setRefreshVersion(value => value + 1); setTab("movements"); push("Movimiento conciliado con el documento.", "success"); }} />}
       {historyMovement && <AllocationHistoryModal api={api} movement={historyMovement} projectName={id => (project?.id === id ? project.nombre : projects.data?.items.find(item => item.id === id)?.nombre) ?? `Obra #${id}`}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assessSignatureInventory, inspectProductionEnvironment } from "../../../scripts/preflight-production.mjs";
+import { assessSignatureInventory, inspectProductionEnvironment, runProductionPreflight } from "../../../scripts/preflight-production.mjs";
 
 const validEnvironment = {
   DATABASE_URL: "postgres://example.invalid/db",
@@ -10,6 +10,11 @@ const validEnvironment = {
 };
 
 describe("production preflight", () => {
+  it.each([undefined, "", "   "])("blocks a database-only check without a connection (%s)", async (databaseUrl) => {
+    const result = await runProductionPreflight({ DATABASE_URL: databaseUrl }, { databaseOnly: true });
+    expect(result.errors).toEqual(["DATABASE_URL es obligatoria para comprobar el esquema"]);
+    expect(result.signatures).toBeNull();
+  });
   it("requires the transactional email channel in production", () => {
     const disabled = inspectProductionEnvironment(validEnvironment);
     expect(disabled.errors).toContain("CLIENT_NOTIFICATIONS_ENABLED debe ser true para garantizar avisos por correo");
@@ -20,9 +25,12 @@ describe("production preflight", () => {
       RESEND_API_KEY: "configured",
       EMAIL_FROM: "Hogaria <avisos@hogaria.test>",
       APP_URL: "https://hogaria.test",
+      BLOB_READ_WRITE_TOKEN: "configured",
       CRON_SECRET: "c".repeat(32),
     });
     expect(enabled.errors).toEqual([]);
+    expect(inspectProductionEnvironment({ ...validEnvironment, APP_URL: "http://hogaria.test" }).errors)
+      .toEqual(expect.arrayContaining([expect.stringContaining("APP_URL debe ser"), expect.stringContaining("BLOB_READ_WRITE_TOKEN")]));
   });
 
   it("rejects missing, short or shared security keys without exposing their values", () => {

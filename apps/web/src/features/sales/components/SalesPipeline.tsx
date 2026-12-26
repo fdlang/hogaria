@@ -19,7 +19,7 @@ import {
 } from "../api/sales.api";
 
 import { blankOpportunity, mergeCatalogLines, opportunityForSelection } from "../sales-pipeline.utils";
-import { calculateEstimateTotals, CURRENT_FISCAL_POLICY, DEFAULT_ESTIMATE_OBSERVATIONS, hasAtMostTwoDecimals } from "@reformapro/domain";
+import { calculateEstimateLineTotals, calculateEstimateTotals, CURRENT_FISCAL_POLICY, DEFAULT_ESTIMATE_OBSERVATIONS, hasAtMostTwoDecimals } from "@reformapro/domain";
 
 const steps = ["Oportunidad", "Alcance", "Partidas", "Revisión"];
 
@@ -346,7 +346,7 @@ export function SalesPipeline({
   const draftSaveable = scopeComplete && linesValid;
   const totals = useMemo(
     () => {
-      const sale = calculateEstimateTotals(draft.partidas).totalSinIva;
+      const sale = calculateEstimateTotals(draft.partidas.map(line => ({ ...line, roundingVersion: 2 }))).totalSinIva;
       const costCents = draft.partidas.reduce<number | null>((result, line) =>
         result == null || line.costeUnitario == null
           ? null
@@ -986,7 +986,7 @@ export function SalesPipeline({
             ))}
           </div>
           {(() => {
-            const reviewTotals = calculateEstimateTotals(draft.partidas);
+            const reviewTotals = calculateEstimateTotals(draft.partidas.map(line => ({ ...line, roundingVersion: 2 })));
             return <div className="estimate-review-totals">
               <span>Base imponible <strong>{formatMoney(reviewTotals.totalSinIva)}</strong></span>
               <span>IVA <strong>{formatMoney(reviewTotals.totalIva)}</strong></span>
@@ -1144,6 +1144,7 @@ function RecentEstimates({
               <strong>{estimate.numero}</strong>
               <small className="estimate-list__client">Cliente: {estimate.clienteNombre}</small>
               <span>{estimate.titulo}</span>
+              {estimate.integrityUnavailable && <small>Firma pendiente de verificación</small>}
               <small>
                 v{estimate.versionActual} · {statusLabel(estimate.estado)} ·
                 actualizada {formatDate(estimate.updatedAt)}
@@ -1161,6 +1162,7 @@ function RecentEstimates({
               <Button
                 small
                 variant="ghost"
+                disabled={estimate.integrityUnavailable}
                 onMouseEnter={() => { if (estimate.propuesta) void api.downloadPdf(estimate.id, estimate.versionActual, estimate.updatedAt).catch(() => undefined); }}
                 onFocus={() => { if (estimate.propuesta) void api.downloadPdf(estimate.id, estimate.versionActual, estimate.updatedAt).catch(() => undefined); }}
                 onPointerDown={() => { if (estimate.propuesta) void api.downloadPdf(estimate.id, estimate.versionActual, estimate.updatedAt).catch(() => undefined); }}
@@ -1207,7 +1209,7 @@ function RecentEstimates({
         ))
       ) : (
         <p className="estimate-list__empty">
-          {estimates.length
+          {hasFilters
             ? "No hay presupuestos que coincidan con los filtros."
             : "Aún no hay propuestas. Crea una oportunidad para preparar la primera."}
         </p>
@@ -1231,8 +1233,7 @@ function EstimateLineEditor({
   onChange: (changes: Partial<EstimateDraftDTO["partidas"][number]>) => void;
   onRemove: () => void;
 }) {
-  const sale =
-    line.cantidad * line.precioVentaUnitario * (1 - line.descuento / 100);
+  const sale = calculateEstimateLineTotals({ ...line, roundingVersion: 2 }).totalSinIva;
   const cost =
     line.costeUnitario == null ? null : line.cantidad * line.costeUnitario;
   const invalidDescription = !line.descripcion.trim();

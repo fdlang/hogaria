@@ -9,7 +9,7 @@ const project = {
   progreso: 25,
   fechaInicio: "2026-09-01T00:00:00Z",
   fechaFinPrevista: "2026-10-01T00:00:00Z",
-  profesionalesAsignados: [{ userId: 2 }],
+  profesionalesAsignados: [{ userId: 2, profesion: "electricista" }],
   hitos: [],
 };
 const rate = {
@@ -78,11 +78,13 @@ async function fixture(
         rol: role,
         activo: true,
       };
-    else if (path === "/projects") payload = options.projects ?? [project];
+    else if (path === "/projects") {
+      const items = options.projects ?? [project];
+      payload = { items, total: items.length, page: 1, limit: 100, pages: 1 };
+    }
     else if (path === "/users")
-      payload = [
-        { id: 2, nombre: "Operario", activo: true, rol: "profesional" },
-      ];
+      payload = { items: [{ id: 2, nombre: "Operario", email: "pro@test.es", activo: true, rol: "profesional", createdAt: "2026-09-01T08:00:00Z" }],
+        total: 1, page: 1, limit: 100, pages: 1 };
     else if (path === "/work/current")
       payload = {
         engagement: options.engagement === undefined ? "empleado" : options.engagement,
@@ -94,7 +96,7 @@ async function fixture(
       payload = {
         items: entry ? [entry] : [],
         total: entry ? 1 : 0,
-        page: 0,
+        page: 1,
         pageSize: 50,
       };
     else if (path === "/work/start") {

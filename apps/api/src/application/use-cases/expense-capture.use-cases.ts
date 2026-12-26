@@ -1,4 +1,4 @@
-import { EXPENSE_CAPTURE_STATUSES, reconcileExpenseReview, isExpenseCaptureHash, type ExpenseCaptureStatus, type ExpenseReviewLine } from "@reformapro/domain";
+import { EXPENSE_CAPTURE_STATUSES, privateUploadSizeError, reconcileExpenseReview, isExpenseCaptureHash, type ExpenseCaptureStatus, type ExpenseReviewLine } from "@reformapro/domain";
 import { ConflictError, ForbiddenError, NotFoundError, RateLimitError, ValidationError } from "@reformapro/domain/errors";
 import type { IProjectRepository, IUserRepository } from "@reformapro/domain/repositories";
 import type { IFileRepository, IFileStorage } from "./file.use-cases.js";
@@ -85,7 +85,8 @@ export class ExpenseCaptureUseCases {
     catch {
       throw new ConflictError("No se pudo recuperar el justificante privado. Comprueba si puedes descargar el original.");
     }
-    if (bytes.length < 1 || bytes.length > 3 * 1024 * 1024) throw new ValidationError("El justificante debe ocupar entre 1 byte y 3 MB");
+    const sizeError = privateUploadSizeError(bytes.length);
+    if (sizeError) throw new ValidationError(sizeError);
     try { return await analyzer.analyze(bytes, file.tipo); }
     catch (error) {
       const reason = error instanceof ExpenseAnalysisError ? error.reason : "unavailable";
