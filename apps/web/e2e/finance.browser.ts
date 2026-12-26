@@ -312,6 +312,15 @@ for (const width of [390, 1440]) test(`keeps the selected project and handles co
       createdAt: "2026-12-13T10:00:00.000Z",
     }]) });
     if (path === "/api/finance/obligations") {
+      if (url.searchParams.has("obligationId")) {
+        expect(url.searchParams.get("projectId")).toBe("8");
+        expect(url.searchParams.get("obligationId")).toBe("00000000-0000-4000-8000-000000000019");
+        return route.fulfill({ json: financePage([{
+          id: "00000000-0000-4000-8000-000000000019", projectId: 8, partyId: "party-1", partyName: "Cliente", direction: "receivable",
+          sourceType: "estimate", sourceId: "FAC-OTRA", baseCents: 400_000, taxCents: 20_000,
+          grossCents: 420_000, allocatedCents: 420_000, status: "posted", revision: 1, createdAt: "2026-12-13T09:00:00Z",
+        }]) });
+      }
       expect(url.searchParams.get("partyId")).toBe("00000000-0000-4000-8000-000000000001");
       expect(url.searchParams.get("direction")).toBe("receivable");
       expect(url.searchParams.get("status")).toBe("posted");
@@ -329,6 +338,14 @@ for (const width of [390, 1440]) test(`keeps the selected project and handles co
       sourceType: "estimate", sourceId: "FAC-OTRA", baseCents: 8_000, taxCents: 1_680,
       grossCents: 9_680, allocatedCents: 0, status: "posted", revision: 1,
       createdAt: "2026-12-19T09:00:00.000Z",
+      }]) });
+    }
+    if (path === "/api/finance/allocations" && request.method() === "GET") {
+      expect(url.searchParams.get("movementId")).toBe("00000000-0000-4000-8000-000000000022");
+      return route.fulfill({ json: financePage([{
+        id: "allocation-1", cashMovementId: "00000000-0000-4000-8000-000000000022", obligationId: "00000000-0000-4000-8000-000000000019",
+        amountCents: 420_000, reversalOf: null, reason: null, createdAt: "2026-12-13T09:00:00Z",
+        projectId: 8, projectName: "Otra obra", obligationSourceId: "FAC-OTRA", reversed: false, reversalReason: null,
       }]) });
     }
     if (path === "/api/finance/allocations" && request.method() === "POST") {
@@ -410,4 +427,12 @@ for (const width of [390, 1440]) test(`keeps the selected project and handles co
   await expect(page.getByText("La conciliación ha cambiado. Actualiza los datos antes de continuar.")).toBeVisible();
   expect(allocationAttempts).toBe(2);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  await page.goto("/#/admin/finance?project=7&tab=movements");
+  await settled.getByRole("button", { name: "Histórico" }).click();
+  const history = page.getByRole("dialog", { name: "Histórico de conciliaciones" });
+  await expect(history.getByText(/^Otra obra ·/)).toBeVisible();
+  await history.getByRole("button", { name: "Ver documento FAC-OTRA" }).click();
+  await expect(page).toHaveURL(/project=8&tab=obligations&document=/);
+  await expect(page.getByRole("row").filter({ hasText: "FAC-OTRA" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Ver todos los documentos" })).toBeVisible();
 });

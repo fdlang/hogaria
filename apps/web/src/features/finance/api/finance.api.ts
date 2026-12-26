@@ -54,7 +54,7 @@ export type CashMethod = "transfer" | "cash" | "card" | "direct_debit" | "other"
 export interface NewCashMovementInput { partyId: string; direction: "inflow" | "outflow"; occurredOn: string; amountCents: number; method: CashMethod; reference?: string; idempotencyKey: string; }
 export interface NewCashAllocationInput { movementId: string; obligationId: string; amountCents: number; idempotencyKey: string; }
 export interface CashAllocationDTO { id: string; cashMovementId: string; obligationId: string; amountCents: number; reversalOf: string | null; reason: string | null; createdAt: string; }
-export interface CashAllocationHistoryDTO extends CashAllocationDTO { projectId: number; obligationSourceId: string; reversed: boolean; reversalReason: string | null; }
+export interface CashAllocationHistoryDTO extends CashAllocationDTO { projectId: number; projectName?: string | null; obligationSourceId: string; reversed: boolean; reversalReason: string | null; }
 export interface FinancialMutationDTO { id: string; status: string; revision: number; }
 export interface CostPlanEntryDTO {
   id: string; idempotencyKey: string; projectId: number; partyId: string | null; partyName: string | null;
@@ -186,7 +186,8 @@ function allocation(value: unknown): CashAllocationDTO {
 function allocationHistory(value: unknown): value is CashAllocationHistoryDTO {
   try {
     allocation(value);
-    return isRecord(value) && integer(value.projectId) && typeof value.obligationSourceId === "string" && typeof value.reversed === "boolean" && nullableString(value.reversalReason);
+    return isRecord(value) && integer(value.projectId) && typeof value.obligationSourceId === "string" && typeof value.reversed === "boolean" && nullableString(value.reversalReason) &&
+      (value.projectName === undefined || nullableString(value.projectName));
   } catch { return false; }
 }
 

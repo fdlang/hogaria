@@ -5,7 +5,7 @@ import type { UserDTO, UsersApi } from "@/features/users/api/users.api";
 import { useResource } from "@/shared/hooks/useResource";
 import { useGuardedClose } from "@/shared/hooks/useGuardedClose";
 import type { ApiError } from "@/shared/lib/api-client";
-import { formatMoney } from "@/shared/lib/formatters";
+import { formatDateTime, formatMoney } from "@/shared/lib/formatters";
 import { Button, Input, Modal, Select, Spinner, Textarea } from "@/shared/ui";
 import type { CashAllocationHistoryDTO, CashMethod, CashMovementDTO, FinanceApi, FinancialObligationDTO, FinancialPartyDTO, NewFinancialObligationInput, PartyKind } from "../api/finance.api";
 import { eurosToCents, taxCentsFor } from "../finance-form";
@@ -261,7 +261,10 @@ export function CorrectionReasonModal({ title, description, actionLabel, onClose
   </Modal>;
 }
 
-export function AllocationHistoryModal({ api, movement, projectName, onClose, onUpdated }: { api: FinanceApi; movement: CashMovementDTO; projectName: (projectId: number) => string; onClose: () => void; onUpdated: () => void }) {
+export function AllocationHistoryModal({ api, movement, projectName, onOpenDocument, onClose, onUpdated }: {
+  api: FinanceApi; movement: CashMovementDTO; projectName: (projectId: number) => string;
+  onOpenDocument: (item: CashAllocationHistoryDTO) => void; onClose: () => void; onUpdated: () => void;
+}) {
   const [page, setPage] = useState(1); const history = useResource(signal => api.allocations(movement.id, page, signal), [api, movement.id, page]);
   const [selected, setSelected] = useState<CashAllocationHistoryDTO | null>(null); const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false); const [error, setError] = useState<string | null>(null);
@@ -277,13 +280,27 @@ export function AllocationHistoryModal({ api, movement, projectName, onClose, on
   return <Modal open onClose={saving ? undefined : requestClose} title={selected ? "Revertir conciliación" : "Histórico de conciliaciones"} width={700} unclosable={saving}>
     {selected ? <form className="finance-form" onSubmit={reverse}>
       <p className="finance-form__intro">Se añadirá un asiento compensatorio. El registro original seguirá visible y el importe volverá a quedar pendiente de conciliación.</p>
-      <dl className="finance-review"><div><dt>Documento</dt><dd>{selected.obligationSourceId}</dd></div><div><dt>Obra</dt><dd>{projectName(selected.projectId)}</dd></div><div><dt>Importe</dt><dd><strong>{formatMoney(selected.amountCents / 100)}</strong></dd></div></dl>
+      <dl className="finance-review"><div><dt>Documento</dt><dd>{selected.obligationSourceId}</dd></div><div><dt>Obra</dt><dd>{selected.projectName || projectName(selected.projectId)}</dd></div><div><dt>Importe</dt><dd><strong>{formatMoney(selected.amountCents / 100)}</strong></dd></div></dl>
       <Textarea label="Motivo de la reversión" rows={4} minLength={3} maxLength={500} required value={reason} onChange={event => setReason(event.target.value)} autoFocus />
       {error && <p role="alert" className="finance-form__error">{error}</p>}
       <footer className="finance-form__actions"><Button type="button" variant="ghost" onClick={() => { setSelected(null); setReason(""); setError(null); }} disabled={saving}>Volver</Button><Button type="submit" loading={saving}>Revertir conciliación</Button></footer>
     </form> : <div className="finance-form">
       <div className="finance-form__context"><span>{movement.direction === "inflow" ? "Cobro" : "Pago"} · {movement.partyName}</span><strong>{formatMoney(movement.amountCents / 100)}</strong></div>
-      {history.loading ? <p className="finance-form__loading"><Spinner size={16} /> Cargando histórico…</p> : history.error ? <p role="alert" className="finance-form__error">{history.error}</p> : !history.data?.items.length ? <p className="finance-form__intro">Este movimiento todavía no tiene conciliaciones.</p> : <div className="finance-allocation-list">{history.data.items.map(item => <article key={item.id}><div><strong>{item.obligationSourceId}</strong><span>{projectName(item.projectId)} · {formatMoney(item.amountCents / 100)}</span>{item.reversed && <small>Revertida: {item.reversalReason}</small>}</div>{!item.reversed && <Button small variant="ghost" onClick={() => setSelected(item)}>Revertir</Button>}</article>)}</div>}
+      {history.loading ? <p className="finance-form__loading" role="status"><Spinner size={16} /> Cargando histórico…</p> : history.error
+        ? <div role="alert" className="finance-form__error"><p>{history.error}</p><Button small variant="ghost" onClick={() => void history.refresh()}>Reintentar</Button></div>
+        : !history.data?.items.length ? <p className="finance-form__intro">Este movimiento todavía no tiene conciliaciones.</p>
+        : <div className="finance-allocation-list">{history.data.items.map(item => <article key={item.id}>
+          <div>
+            <strong>{item.obligationSourceId}</strong>
+            <span>{item.projectName || projectName(item.projectId)} · {formatMoney(item.amountCents / 100)}</span>
+            <span><time dateTime={item.createdAt}>{formatDateTime(item.createdAt)}</time></span>
+            {item.reversed && <small>Revertida: {item.reversalReason}</small>}
+          </div>
+          <div className="finance-row-actions">
+            <Button small variant="ghost" aria-label={`Ver documento ${item.obligationSourceId}`} onClick={() => onOpenDocument(item)}>Ver documento</Button>
+            {!item.reversed && <Button small variant="ghost" onClick={() => setSelected(item)}>Revertir</Button>}
+          </div>
+        </article>)}</div>}
       {history.data && history.data.pages > 1 && <div className="finance-form__pager"><Button small variant="ghost" disabled={page <= 1 || history.loading} onClick={() => setPage(value => value - 1)}>Anterior</Button><span>{page} de {history.data.pages}</span><Button small variant="ghost" disabled={page >= history.data.pages || history.loading} onClick={() => setPage(value => value + 1)}>Siguiente</Button></div>}
       <footer className="finance-form__actions"><Button type="button" variant="ghost" onClick={requestClose}>Cerrar</Button></footer>
     </div>}

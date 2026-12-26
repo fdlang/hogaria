@@ -30,4 +30,11 @@ describe("finance project selection", () => {
   it("rejects invalid project and tab parameters", () => {
     expect(financeLocationState("/admin/finance?project=-2&tab=unknown")).toEqual({ projectId: null, tab: "summary" });
   });
+
+  it("only keeps an exact document filter in the documents section", () => {
+    const id = "00000000-0000-4000-8000-0000000000ab";
+    expect(financeLocationState(financeLocation(7, "obligations", id.toUpperCase()))).toEqual({ projectId: 7, tab: "obligations", obligationId: id });
+    expect(financeLocationState(financeLocation(7, "obligations", "bad"))).toEqual({ projectId: 7, tab: "obligations" });
+    expect(financeLocation(7, "movements", id)).not.toContain("document");
+  });
 });

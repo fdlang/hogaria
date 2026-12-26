@@ -376,7 +376,10 @@ export class ProjectFinanceUseCases {
     const value = record(input);
     const movementId = uuid(value.movementId, "movementId");
     if (!(await this.store.movement(movementId))) throw new NotFoundError("Movimiento financiero");
-    return this.store.listAllocations(movementId, page(value.page), limit(value.limit));
+    const result = await this.store.listAllocations(movementId, page(value.page), limit(value.limit));
+    const projectNames = new Map(await Promise.all([...new Set(result.items.map(item => item.projectId))]
+      .map(async id => [id, (await this.projects.findById(id))?.nombre ?? null] as const)));
+    return { ...result, items: result.items.map(item => ({ ...item, projectName: projectNames.get(item.projectId) ?? null })) };
   }
 
   async listCostPlanEntries(actorId: number, input: unknown) {

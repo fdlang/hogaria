@@ -3,22 +3,26 @@ import type { ProjectDTO } from "@/features/projects/api/projects.api";
 export const FINANCE_TABS = ["summary", "forecast", "cost-plan", "obligations", "movements", "parties"] as const;
 export type FinanceTab = typeof FINANCE_TABS[number];
 
-export function financeLocationState(currentPath: string): { projectId: number | null; tab: FinanceTab } {
+export function financeLocationState(currentPath: string): { projectId: number | null; tab: FinanceTab; obligationId?: string } {
   const query = currentPath.split("?")[1]?.split("#")[0] ?? "";
   const params = new URLSearchParams(query);
   const projectParam = params.get("project");
   const rawProjectId = projectParam === null ? Number.NaN : Number(projectParam);
   const rawTab = params.get("tab");
+  const obligationId = params.get("document");
   return {
     projectId: Number.isSafeInteger(rawProjectId) && rawProjectId > 0 ? rawProjectId : null,
     tab: FINANCE_TABS.includes(rawTab as FinanceTab) ? rawTab as FinanceTab : "summary",
+    ...(rawTab === "obligations" && obligationId && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(obligationId)
+      ? { obligationId: obligationId.toLowerCase() } : {}),
   };
 }
 
-export function financeLocation(projectId: number | null, tab: FinanceTab): string {
+export function financeLocation(projectId: number | null, tab: FinanceTab, obligationId?: string): string {
   const params = new URLSearchParams();
   if (projectId !== null) params.set("project", String(projectId));
   if (tab !== "summary") params.set("tab", tab);
+  if (tab === "obligations" && obligationId) params.set("document", obligationId);
   const query = params.toString();
   return `#/admin/finance${query ? `?${query}` : ""}`;
 }
