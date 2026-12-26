@@ -37,21 +37,22 @@ export function AdminProfesionales({ apis }: Props) {
     return map;
   }, [projects.data]);
 
-  if (users.loading || projects.loading) return <div style={{ display: "flex", justifyContent: "center", padding: 60 }}><Spinner size={32} /></div>;
-  if (users.error || projects.error) return <div role="alert" style={{ color: "#b5483f", padding: 20 }}><p>{users.error ?? projects.error}</p><Button small variant="ghost" onClick={() => { void users.refresh(); void projects.refresh(); }}>Reintentar</Button></div>;
   const userList = (users.data ?? []).filter(user => accountStatusOf(user) !== "archived");
   const profileList = profiles.data ?? [];
   const totalAssignments = (projects.data ?? []).reduce((total, project) => total + (project.profesionalesAsignados ?? []).length + (project.fichasProfesionalesAsignadas ?? []).length, 0);
 
   return <section className="private-page private-professionals">
     <PageHeader title="Profesionales" subtitle={`${userList.length + profileList.length} profesionales · ${totalAssignments} asignaciones totales`}
-      actions={<Button onClick={() => setCreating(true)}>Añadir profesional</Button>} />
+      actions={<Button onClick={() => setCreating(true)}>Añadir profesional sin cuenta</Button>} />
+    {(users.loading || projects.loading || profiles.loading) && <p role="status">Cargando el directorio y las asignaciones…</p>}
+    {users.error && <p role="alert">Cuentas profesionales: {users.error} <Button small variant="ghost" onClick={() => void users.refresh()}>Reintentar cuentas</Button></p>}
+    {projects.error && <p role="alert">Asignaciones: {projects.error} <Button small variant="ghost" onClick={() => void projects.refresh()}>Reintentar asignaciones</Button></p>}
     {profiles.error && <p role="alert">Fichas sin acceso: {profiles.error} <Button small variant="ghost" onClick={() => void profiles.refresh()}>Reintentar fichas</Button></p>}
     <p><a href="#/admin/work">Gestionar jornadas, partes y tarifas internas</a></p>
     <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))", gap: 12, marginBottom: 30 }}>
       {Object.values(PROFESIONES).map(profession => { const total = userList.filter(user => user.profesion === profession.value && user.activo).length + profileList.filter(profile => profile.profesion === profession.value).length; return <StatCard key={profession.value} label={profession.label} value={total} accent={profession.color} icon={profession.icon} />; })}
     </section>
-    {userList.length === 0 && profileList.length === 0 && !profiles.loading && !profiles.error ? <EmptyState icon="◫" title="No hay profesionales" /> : <div role="list" style={{ display: "grid", gap: 10 }}>
+    {userList.length === 0 && profileList.length === 0 && !users.loading && !users.error && !profiles.loading && !profiles.error ? <EmptyState icon="◫" title="No hay profesionales" /> : <div role="list" style={{ display: "grid", gap: 10 }}>
       {profileList.map(profile => <article key={`profile:${profile.id}`} role="listitem" className="professional-card private-stat-card">
         <div className="professional-card__heading" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
           <h3>{profile.nombre}</h3><ProfesionBadge profesion={profile.profesion} />

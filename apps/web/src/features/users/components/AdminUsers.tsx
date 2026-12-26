@@ -131,7 +131,7 @@ export function AdminUsers({ api }: Props) {
         actions={
           <>
             <Button small variant="ghost" aria-label="Actualizar usuarios" onClick={users.refresh}>↻</Button>
-            {can("user.manage") && <Button small onClick={() => setModal({ kind: "create" })}>+ Nuevo usuario</Button>}
+            {can("user.manage") && <><a href="#/admin/profesionales">Añadir profesional sin cuenta</a><Button small onClick={() => setModal({ kind: "create" })}>+ Nuevo usuario</Button></>}
           </>
         }
       />

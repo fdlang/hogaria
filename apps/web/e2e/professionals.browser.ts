@@ -45,7 +45,7 @@ test("adds and assigns a professional profile without creating a user", async ({
     if (path === "/api/auth/me") return route.fulfill({ json: { id: 1, nombre: "Admin", email: "admin@test.invalid", rol: "admin", activo: true } });
     if (path === "/api/users") {
       expect(request.method()).toBe("GET");
-      return route.fulfill({ json: { items: [], total: 0, page: 1, limit: 100, pages: 1 } });
+      return route.fulfill({ status: 500, json: { message: "Fallo temporal de cuentas" } });
     }
     if (path === "/api/projects") return route.fulfill({ json: { items: [project()], total: 1, page: 1, limit: 100, pages: 1 } });
     if (path === "/api/projects/7") return route.fulfill({ json: project() });
@@ -62,7 +62,8 @@ test("adds and assigns a professional profile without creating a user", async ({
     return route.fulfill({ json: path.endsWith("unread-count") ? { count: 0 } : [] });
   });
   await page.goto("/#/admin/profesionales");
-  await page.getByRole("button", { name: "Añadir profesional" }).click();
+  await expect(page.getByRole("alert")).toContainText("Fallo temporal de cuentas");
+  await page.getByRole("button", { name: "Añadir profesional sin cuenta" }).click();
   const form = page.getByRole("dialog", { name: "Añadir profesional" });
   await form.getByLabel("Nombre").fill("Luis");
   await form.getByLabel("Oficio").selectOption("fontanero");
