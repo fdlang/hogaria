@@ -31,13 +31,13 @@ test("professional access is automatic and personnel documents are managed priva
 test("adds and assigns a professional profile without creating a user", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
-  const profile = { id: 8, nombre: "Luis", profesion: "fontanero", email: null, telefono: null, createdAt: "2026-12-26T10:00:00Z" };
+  const profile = { id: 8, nombre: "Luis", profesion: "Técnico de gas", email: null, telefono: null, createdAt: "2026-12-26T10:00:00Z" };
   let created = false;
   let assigned = false;
   const project = () => ({ id: 7, estimateId: 1, clienteId: 2, nombre: "Obra de prueba", descripcion: "", direccion: "Madrid",
     tipo: "Reforma", estado: "planificacion", progreso: 0, presupuesto: 100,
     fechaInicio: "2026-12-01", fechaFinPrevista: "2027-01-30", profesionalesAsignados: [],
-    fichasProfesionalesAsignadas: assigned ? [{ profileId: 8, nombre: "Luis", profesion: "fontanero" }] : [],
+    fichasProfesionalesAsignadas: assigned ? [{ profileId: 8, nombre: "Luis", profesion: "Técnico de gas" }] : [],
     hitos: [], archivedAt: null, archiveReason: null, revision: 1 });
   await page.route("**/api/**", route => {
     const request = route.request();
@@ -50,7 +50,7 @@ test("adds and assigns a professional profile without creating a user", async ({
     if (path === "/api/projects") return route.fulfill({ json: { items: [project()], total: 1, page: 1, limit: 100, pages: 1 } });
     if (path === "/api/projects/7") return route.fulfill({ json: project() });
     if (path === "/api/professional-profiles" && request.method() === "POST") {
-      expect(request.postDataJSON()).toEqual({ nombre: "Luis", profesion: "fontanero", email: "", telefono: "" });
+      expect(request.postDataJSON()).toEqual({ nombre: "Luis", profesion: "Técnico de gas", email: "", telefono: "" });
       created = true;
       return route.fulfill({ json: profile, status: 201 });
     }
@@ -66,9 +66,13 @@ test("adds and assigns a professional profile without creating a user", async ({
   await page.getByRole("button", { name: "Añadir profesional sin cuenta" }).click();
   const form = page.getByRole("dialog", { name: "Añadir profesional" });
   await form.getByLabel("Nombre").fill("Luis");
-  await form.getByLabel("Oficio").selectOption("fontanero");
+  await form.getByLabel("Oficio").fill("Técnico de gas");
+  await expect(form.getByText("«Técnico de gas» se añadirá al guardar la ficha.")).toBeVisible();
   await form.getByRole("button", { name: "Guardar ficha" }).click();
   await expect(page.getByText("Sin acceso al área privada")).toBeVisible();
+  await page.getByRole("button", { name: "Añadir profesional sin cuenta" }).click();
+  await expect(page.getByRole("dialog").locator('datalist option[value="Técnico de gas"]')).toHaveCount(1);
+  await page.getByRole("dialog").getByRole("button", { name: "Cancelar" }).click();
   await page.goto("/#/admin/projects/7");
   await page.getByLabel("Asignar profesional").selectOption("profile:8");
   await page.getByRole("button", { name: "Añadir", exact: true }).click();

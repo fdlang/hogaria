@@ -96,6 +96,12 @@ export interface FinancialParty {
   updatedAt: string;
 }
 
+/** HOG-FIN-026. Regla de negocio: corregir la identidad operativa conservando
+ * las relaciones financieras. Vigente desde 2026-12-26. Revisar 2027-03-26. */
+export function canEditFinancialPartyKind(party: Pick<FinancialParty, "kind" | "userId">): boolean {
+  return party.userId === null && (party.kind === "supplier" || party.kind === "other");
+}
+
 export interface FinancialObligation {
   id: string;
   projectId: number;

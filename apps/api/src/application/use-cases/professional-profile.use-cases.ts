@@ -1,4 +1,4 @@
-import { isValidSpanishPhone, PROFESIONES, type Profesion, type ProfessionalProfile } from "@reformapro/domain";
+import { isValidSpanishPhone, normalizeProfessionalTrade, type ProfessionalProfile } from "@reformapro/domain";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@reformapro/domain/errors";
 import type { IProjectRepository, IUserRepository } from "@reformapro/domain/repositories";
 import { Email } from "@reformapro/domain/value-objects";
@@ -6,7 +6,7 @@ import { Email } from "@reformapro/domain/value-objects";
 export interface ProfessionalProfileStore {
   list(): Promise<ProfessionalProfile[]>;
   find(id: number): Promise<ProfessionalProfile | null>;
-  create(profile: Omit<ProfessionalProfile, "id" | "createdAt">): Promise<ProfessionalProfile>;
+  create(profile: Omit<ProfessionalProfile, "id" | "createdAt">, customTradeKey: string | null): Promise<ProfessionalProfile>;
 }
 
 export class ProfessionalProfileUseCases {
@@ -26,8 +26,8 @@ export class ProfessionalProfileUseCases {
     await this.requireAdmin(actorId);
     const nombre = typeof input.nombre === "string" ? input.nombre.trim() : "";
     if (!nombre || nombre.length > 120) throw new ValidationError("Indica un nombre de hasta 120 caracteres", "nombre");
-    const profesion = input.profesion;
-    if (typeof profesion !== "string" || !Object.hasOwn(PROFESIONES, profesion)) throw new ValidationError("Selecciona un oficio", "profesion");
+    const trade = typeof input.profesion === "string" ? normalizeProfessionalTrade(input.profesion) : null;
+    if (!trade) throw new ValidationError("Escribe un oficio válido de hasta 80 caracteres", "profesion");
     const optional = (value: unknown, field: string, max: number) => {
       if (value === undefined || value === null || value === "") return null;
       if (typeof value !== "string" || value.trim().length > max) throw new ValidationError("Dato de contacto inválido", field);
@@ -36,7 +36,7 @@ export class ProfessionalProfileUseCases {
     const email = optional(input.email, "email", 254);
     const telefono = optional(input.telefono, "telefono", 30);
     if (telefono && !isValidSpanishPhone(telefono)) throw new ValidationError("Indica un teléfono válido", "telefono");
-    return this.profiles.create({ nombre, profesion: profesion as Profesion, email: email ? Email.of(email).value : null, telefono });
+    return this.profiles.create({ nombre, profesion: trade.name, email: email ? Email.of(email).value : null, telefono }, trade.standard ? null : trade.key);
   }
 
   async setAssignment(actorId: number, projectId: number, profileId: number, assigned: boolean) {

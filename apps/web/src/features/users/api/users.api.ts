@@ -5,14 +5,14 @@
 
 import { ApiClient } from "@/shared/lib/api-client";
 import { ApiContractError, isRecord } from "@/shared/lib/contracts";
-import { PROFESIONES, type Profesion } from "@reformapro/domain";
+import { normalizeProfessionalTrade } from "@reformapro/domain";
 
 export interface ProfessionalProfileDTO {
-  id: number; nombre: string; profesion: Profesion; email: string | null; telefono: string | null; createdAt: string;
+  id: number; nombre: string; profesion: string; email: string | null; telefono: string | null; createdAt: string;
 }
 const isProfile = (value: unknown): value is ProfessionalProfileDTO => isRecord(value) &&
   Number.isSafeInteger(value.id) && typeof value.nombre === "string" && typeof value.profesion === "string" &&
-  Object.hasOwn(PROFESIONES, value.profesion) && (value.email === null || typeof value.email === "string") &&
+  Boolean(normalizeProfessionalTrade(value.profesion)) && (value.email === null || typeof value.email === "string") &&
   (value.telefono === null || typeof value.telefono === "string") && typeof value.createdAt === "string";
 
 export interface UserDTO {

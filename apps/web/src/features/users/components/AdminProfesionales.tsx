@@ -10,7 +10,7 @@ import { ProfesionBadge } from "@/shared/ui/badges";
 import { formatDate } from "@/shared/lib/formatters";
 import { useNotifications } from "@/shared/ui/notifications";
 import { useConfirm } from "@/shared/ui/confirm";
-import { PROFESIONES, Profesion } from "@reformapro/domain";
+import { PROFESIONES, Profesion, professionalTradeLabel } from "@reformapro/domain";
 import { useResource } from "@/shared/hooks/useResource";
 import { ProfessionalProfileForm } from "./ProfessionalProfileForm";
 
@@ -55,7 +55,7 @@ export function AdminProfesionales({ apis }: Props) {
     {userList.length === 0 && profileList.length === 0 && !users.loading && !users.error && !profiles.loading && !profiles.error ? <EmptyState icon="◫" title="No hay profesionales" /> : <div role="list" style={{ display: "grid", gap: 10 }}>
       {profileList.map(profile => <article key={`profile:${profile.id}`} role="listitem" className="professional-card private-stat-card">
         <div className="professional-card__heading" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-          <h3>{profile.nombre}</h3><ProfesionBadge profesion={profile.profesion} />
+          <h3>{profile.nombre}</h3><Badge color="#71685e">{professionalTradeLabel(profile.profesion)}</Badge>
           <Badge color="#71685e">Sin acceso al área privada</Badge>
           <Badge color="#60a5fa">{profileAssignments.get(profile.id) ?? 0} proyectos</Badge>
         </div>
@@ -81,7 +81,8 @@ export function AdminProfesionales({ apis }: Props) {
       })}
     </div>}
     <ProfessionalDocumentsModal api={apis.users} professional={documentsFor} onClose={() => setDocumentsFor(null)} />
-    {creating && <ProfessionalProfileForm api={apis.users} onClose={() => setCreating(false)} onCreated={() => {
+    {creating && <ProfessionalProfileForm api={apis.users} existingTrades={profileList.map(profile => profile.profesion)}
+      onClose={() => setCreating(false)} onCreated={() => {
       setCreating(false); void profiles.refresh(); push("Ficha guardada. Ya puedes asignar al profesional a una obra.", "success");
     }} />}
   </section>;

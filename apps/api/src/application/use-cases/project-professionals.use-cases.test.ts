@@ -21,6 +21,11 @@ describe("project professional assignments", () => {
     await expect(service.create(client.id, { nombre: "Luis", profesion: "fontanero" })).rejects.toBeInstanceOf(ForbiddenError);
     await expect(service.list(client.id)).rejects.toBeInstanceOf(ForbiddenError);
     const profile = await service.create(admin.id, { nombre: "Luis", profesion: "fontanero" });
+    const newTrade = await service.create(admin.id, { nombre: "Ana", profesion: "  Técnico   de gas  " });
+    await expect(service.create(admin.id, { nombre: "Eva", profesion: "TECNICO DE GAS" })).resolves.toMatchObject({ profesion: newTrade.profesion });
+    expect(newTrade.profesion).toBe("Técnico de gas");
+    await expect(service.create(admin.id, { nombre: "Pablo", profesion: "ALBAÑIL" })).resolves.toMatchObject({ profesion: "albanil" });
+    await expect(service.create(admin.id, { nombre: "Sara", profesion: "123" })).rejects.toBeInstanceOf(ValidationError);
     expect(profile).toMatchObject({ email: null, telefono: null });
     await expect(service.setAssignment(client.id, project.id, profile.id, true)).rejects.toBeInstanceOf(ForbiddenError);
     const assigned = await service.setAssignment(admin.id, project.id, profile.id, true);

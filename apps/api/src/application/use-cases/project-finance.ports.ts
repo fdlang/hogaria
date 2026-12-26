@@ -46,6 +46,7 @@ export interface ProjectFinanceRepository {
   partyByUser(userId: number): Promise<FinancialParty | null>;
   listParties(query: FinancialPartyPageQuery): Promise<FinancePage<FinancialParty>>;
   addParty(party: NewFinancialParty): Promise<FinancialParty>;
+  updateParty(id: string, revision: number, changes: Pick<FinancialParty, "name" | "kind">): Promise<FinancialParty>;
   draftCostPlanVersion(projectId: number): Promise<CostPlanVersion | null>;
   costPlanVersion(id: string): Promise<CostPlanVersion | null>;
   addCostPlanVersion(version: NewCostPlanVersion): Promise<CostPlanVersion>;

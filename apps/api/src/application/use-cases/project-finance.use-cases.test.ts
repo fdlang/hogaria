@@ -36,6 +36,27 @@ function setup(actor: User = admin, files?: { findById(id: number): Promise<unkn
 }
 
 describe("ProjectFinanceUseCases", () => {
+  it("edits active parties as administrator while preserving links and checking the revision", async () => {
+    const store = new MemoryProjectFinanceStore();
+    const users = { findById: async (id: number) => id === admin.id ? admin : client } as IUserRepository;
+    const projects = { findById: async () => project } as unknown as IProjectRepository;
+    let sequence = 10;
+    const newId = () => `00000000-0000-4000-8000-${String(sequence++).padStart(12, "0")}`;
+    const service = new ProjectFinanceUseCases(users, projects, store, newId);
+    const external = await service.createParty(admin.id, { kind: "other", name: "Nombre anterior" });
+    const linked = await service.createParty(admin.id, { kind: "client", userId: client.id, name: "Cliente" });
+    const edit = { expectedRevision: external.revision, name: " Proveedor corregido ", kind: "supplier" };
+
+    await expect(service.updateParty(client.id, external.id, edit)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(service.updateParty(admin.id, external.id, { ...edit, kind: "professional" })).rejects.toBeInstanceOf(ValidationError);
+    await expect(service.updateParty(admin.id, linked.id, edit)).rejects.toBeInstanceOf(ValidationError);
+    await expect(service.updateParty(admin.id, external.id, edit))
+      .resolves.toMatchObject({ id: external.id, name: "Proveedor corregido", kind: "supplier", userId: null, revision: 2 });
+    await expect(service.updateParty(admin.id, external.id, edit)).rejects.toBeInstanceOf(ConflictError);
+    await expect(service.updateParty(admin.id, linked.id, { expectedRevision: linked.revision, name: "Cliente corregido" }))
+      .resolves.toMatchObject({ id: linked.id, name: "Cliente corregido", kind: "client", userId: client.id, revision: 2 });
+  });
+
   it("only edits active project drafts and rejects edits after another update or approval", async () => {
     const store = new MemoryProjectFinanceStore();
     const users = { findById: async (id: number) => id === admin.id ? admin : client } as IUserRepository;

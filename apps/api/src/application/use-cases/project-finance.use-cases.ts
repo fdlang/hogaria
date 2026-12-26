@@ -19,6 +19,7 @@ import {
   canDiscardFinancialDocument,
   canDiscardCostPlanEntry,
   canEditCostPlanEntry,
+  canEditFinancialPartyKind,
   canTransitionCostPlanEntry,
   isFinancialObligationClassificationValid,
   isCashDirectionValidForParty,
@@ -620,6 +621,24 @@ export class ProjectFinanceUseCases {
       }
     }
     return this.store.addParty({ id: uuid(this.newId()), kind, userId, name });
+  }
+
+  async updateParty(actorId: number, id: string, input: unknown) {
+    await this.admin(actorId);
+    const partyId = uuid(id, "id");
+    const value = record(input);
+    const expectedRevision = revision(value.expectedRevision);
+    const name = text(value.name, "name", 160);
+    const party = await this.store.party(partyId);
+    if (!party) throw new NotFoundError("Contraparte financiera");
+    if (party.archivedAt) throw new ConflictError("La contraparte está archivada");
+    if (party.revision !== expectedRevision) throw new ConflictError("La contraparte ha cambiado. Actualiza el listado y vuelve a editarla.");
+    const kind = value.kind === undefined ? party.kind : enumValue(value.kind, PARTY_KINDS, "kind");
+    if (kind !== party.kind && (!canEditFinancialPartyKind(party) || (kind !== "supplier" && kind !== "other"))) {
+      throw new ValidationError("Solo se puede cambiar el tipo entre Proveedor y Otro en contrapartes externas", "kind");
+    }
+    if (party.name === name && party.kind === kind) return party;
+    return this.store.updateParty(partyId, expectedRevision, { name, kind });
   }
 
   async createCostPlanEntry(actorId: number, input: unknown) {

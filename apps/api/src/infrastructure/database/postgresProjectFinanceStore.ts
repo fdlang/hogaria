@@ -222,6 +222,14 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
     }
     throw new ConflictError("El usuario ya tiene otra contraparte financiera");
   }
+  async updateParty(id: string, revision: number, changes: Pick<FinancialParty, "name" | "kind">) {
+    const row = await this.writeOne(`UPDATE financial_parties
+      SET name=$3, kind=$4, revision=revision+1, updated_at=NOW()
+      WHERE id=$1 AND revision=$2 AND archived_at IS NULL RETURNING *`,
+    [id, revision, changes.name, changes.kind], "La contraparte no es válida");
+    if (!row) throw new ConflictError("La contraparte ha cambiado. Actualiza el listado y vuelve a editarla.");
+    return this.mapParty(row);
+  }
   async draftCostPlanVersion(projectId: number) { const row = await this.one("SELECT * FROM project_cost_plan_versions WHERE project_id=$1 AND status='draft'", [projectId]); return row ? this.mapCostPlanVersion(row) : null; }
   async costPlanVersion(id: string) { const row = await this.one("SELECT * FROM project_cost_plan_versions WHERE id=$1", [id]); return row ? this.mapCostPlanVersion(row) : null; }
   async addCostPlanVersion(value: NewCostPlanVersion) {
@@ -761,6 +769,15 @@ export class MemoryProjectFinanceStore implements ProjectFinanceStore {
     const now = this.now();
     const saved: FinancialParty = { ...value, revision: 1, archivedAt: null, createdAt: now, updatedAt: now };
     this.parties.set(saved.id, saved);
+    return saved;
+  }
+  async updateParty(id: string, revision: number, changes: Pick<FinancialParty, "name" | "kind">) {
+    const current = this.parties.get(id);
+    if (!current || current.revision !== revision || current.archivedAt) {
+      throw new ConflictError("La contraparte ha cambiado. Actualiza el listado y vuelve a editarla.");
+    }
+    const saved = { ...current, ...changes, revision: revision + 1, updatedAt: this.now() };
+    this.parties.set(id, saved);
     return saved;
   }
   async draftCostPlanVersion(projectId: number) { return [...this.costPlanVersions.values()].find(item => item.projectId === projectId && item.status === "draft") ?? null; }

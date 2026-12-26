@@ -280,6 +280,19 @@ describe("project finance migration", () => {
     ))).resolves.toMatchObject({ status: "approved", versionNumber: 1, revision: 2 });
     await expect(store.approvedCostPlanCategories()).resolves.toEqual(expect.arrayContaining(["Histórica", "General"]));
     await expect(store.party('00000000-0000-4000-8000-000000000001')).resolves.toMatchObject({ kind: "client", userId: 2 });
+    const clientPartyId = "00000000-0000-4000-8000-000000000009";
+    await expect(store.updateParty(clientPartyId, 1, { name: "Marisa García", kind: "client" }))
+      .resolves.toMatchObject({ id: clientPartyId, userId: 3, name: "Marisa García", revision: 2 });
+    await expect(store.updateParty(clientPartyId, 1, { name: "Nombre desactualizado", kind: "client" }))
+      .rejects.toBeInstanceOf(ConflictError);
+    const partyAudit = await database.query(`SELECT 1 FROM audit_entries
+      WHERE payload->>'action' = 'DB_FINANCIAL_PARTIES_UPDATE' AND payload->'details'->>'recordId' = $1`, [clientPartyId]);
+    expect(partyAudit.rows).toHaveLength(1);
+    const externalPartyId = "00000000-0000-4000-8000-000000000007";
+    await expect(store.updateParty(externalPartyId, 1, { name: "Otra contraparte", kind: "other" }))
+      .resolves.toMatchObject({ id: externalPartyId, userId: null, kind: "other", revision: 2 });
+    await expect(store.obligation("00000000-0000-4000-8000-000000000008"))
+      .resolves.toMatchObject({ partyId: externalPartyId, grossCents: 1000, status: "posted" });
     await expect(store.addParty({ id: '00000000-0000-4000-8000-000000000010', kind: "client", userId: 2, name: "Duplicado" })).rejects.toBeInstanceOf(ConflictError);
     const obligationRetry = {
       projectId: 1, partyId: '00000000-0000-4000-8000-000000000001', direction: "receivable" as const,

@@ -592,8 +592,16 @@ const RULE_DEFINITIONS = [
     tests: ["apps/api/src/application/use-cases/project-finance.use-cases.test.ts", "apps/api/src/infrastructure/database/project-finance.migration.test.ts", "apps/web/e2e/finance.browser.ts"],
   },
   {
+    id: "HOG-FIN-026", description: "Administración puede corregir el nombre de una contraparte activa y reclasificar registros externos entre Proveedor y Otro.", origin: "business", owner: "administracion", reviewedAt: "2026-12-26",
+    assumption: "El nombre es operativo. La edición comprueba la revisión vigente y conserva la identidad, el usuario vinculado y los vínculos con documentos y movimientos.",
+    validScale: "Contrapartes del control económico.", validFrom: "2026-12-26", validUntil: null, nextReview: "2027-03-26",
+    metrics: [metric("financial_party_updates", "Ediciones de contrapartes", "audit_log")],
+    implementation: ["packages/domain/src/project-finance.ts", "apps/api/src/application/use-cases/project-finance.use-cases.ts"],
+    tests: ["apps/api/src/application/use-cases/project-finance.use-cases.test.ts", "apps/api/src/infrastructure/database/project-finance.migration.test.ts", "apps/web/e2e/finance.browser.ts"],
+  },
+  {
     id: "HOG-PRO-001", description: "Administración puede registrar una ficha con nombre y oficio y asignarla a una obra activa. Sus datos de contacto son opcionales y la asignación contribuye a la planificación de la obra.", origin: "business", owner: "administracion", reviewedAt: "2026-12-26",
-    assumption: "Una ficha operativa sin cuenta carece de credenciales y permisos de acceso. La ficha y sus asignaciones se muestran a administración.",
+    assumption: "Una ficha operativa sin cuenta carece de credenciales y permisos de acceso. La ficha y sus asignaciones se muestran a administración. El alta reutiliza los oficios por nombre normalizado y admite oficios nuevos.",
     validScale: "Directorio interno y equipo de obra.", validFrom: "2026-12-26", validUntil: null, nextReview: "2027-03-26",
     metrics: [metric("professional_profiles_without_access", "Fichas profesionales sin acceso", "database")],
     implementation: ["packages/domain/src/workflows.ts", "apps/api/database/professional-profiles.sql", "apps/api/src/application/use-cases/professional-profile.use-cases.ts"],

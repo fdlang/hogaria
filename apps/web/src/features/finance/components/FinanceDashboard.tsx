@@ -17,7 +17,7 @@ import { useNavigation } from "@/app/Router";
 import type { CashMovementDTO, CostPlanEntryDTO, CostPlanKind, CostPlanStatus, FinanceApi, FinancePage, FinancialAttachmentKind, FinancialObligationDTO, FinancialPartyDTO, ObligationStatus, MovementStatus, PartyKind } from "../api/finance.api";
 import "../finance.css";
 import { financeLocation, financeLocationState, financeProjectOptions, resolveFinanceProject, type FinanceTab } from "../finance-project-selection";
-import { AllocationFormModal, AllocationHistoryModal, CorrectionReasonModal, MovementFormModal, ObligationFormModal, PartyFormModal } from "./FinanceForms";
+import { AllocationFormModal, AllocationHistoryModal, CorrectionReasonModal, EditPartyModal, MovementFormModal, ObligationFormModal, PartyFormModal } from "./FinanceForms";
 import { CostPlanEntryFormModal } from "./CostPlanForms";
 import { FinancialAttachmentModal, type AttachmentTarget } from "./FinancialAttachmentModal";
 import { ExpenseCapturePanel } from "./ExpenseCapturePanel";
@@ -66,6 +66,7 @@ export function FinanceDashboard({ api, projectsApi, usersApi, salesApi, filesAp
   const setProjectId = (nextProjectId: number | null) => navigate(financeLocation(nextProjectId, tab));
   const setTab = (nextTab: FinanceTab) => navigate(financeLocation(projectId, nextTab));
   const [partyForm, setPartyForm] = useState(false); const [obligationForm, setObligationForm] = useState(false); const [movementForm, setMovementForm] = useState(false);
+  const [editingParty, setEditingParty] = useState<FinancialPartyDTO | null>(null);
   const [costPlanForm, setCostPlanForm] = useState<CostPlanKind | null>(null);
   const [attachmentTarget, setAttachmentTarget] = useState<AttachmentTarget | null>(null);
   const [allocationMovement, setAllocationMovement] = useState<CashMovementDTO | null>(null); const [refreshVersion, setRefreshVersion] = useState(0);
@@ -120,9 +121,11 @@ export function FinanceDashboard({ api, projectsApi, usersApi, salesApi, filesAp
         </Fragment> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} />)}
         {tab === "obligations" && (project ? <ObligationsPanel key={`${project.id}:${locationState.obligationId ?? ""}`} api={api} projectId={project.id} obligationId={locationState.obligationId} onShowAll={() => setTab("obligations")} refreshVersion={refreshVersion} onVoid={item => setCorrection({ kind: "obligation", item })} onFiles={setAttachmentTarget} onPay={project.archivedAt ? undefined : setPaymentDocument} /> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} />)}
         {tab === "movements" && <MovementsPanel api={api} refreshVersion={refreshVersion} onReconcile={setAllocationMovement} onHistory={setHistoryMovement} onReverse={item => setCorrection({ kind: "movement", item })} />}
-        {tab === "parties" && <PartiesPanel api={api} refreshVersion={refreshVersion} />}
+        {tab === "parties" && <PartiesPanel api={api} refreshVersion={refreshVersion} onEdit={setEditingParty} />}
       </div>
       {partyForm && <PartyFormModal api={api} usersApi={usersApi} onClose={() => setPartyForm(false)} onCreated={party => { setPartyForm(false); setRefreshVersion(value => value + 1); setTab("parties"); push(`Contraparte ${party.name} creada.`, "success"); }} />}
+      {editingParty && <EditPartyModal api={api} party={editingParty} kindLabel={partyKind[editingParty.kind]} onClose={() => setEditingParty(null)}
+        onSaved={party => { setEditingParty(null); setRefreshVersion(value => value + 1); push(`Contraparte ${party.name} actualizada.`, "success"); }} />}
       {obligationForm && project && <ObligationFormModal api={api} project={project} onClose={() => setObligationForm(false)} onCreated={() => { setObligationForm(false); setRefreshVersion(value => value + 1); setTab("obligations"); push("Documento guardado como borrador.", "success"); }} />}
       {movementForm && <MovementFormModal api={api} onClose={() => setMovementForm(false)} onCreated={() => { setMovementForm(false); setRefreshVersion(value => value + 1); setTab("movements"); push("Movimiento guardado como borrador.", "success"); }} />}
       {paymentDocument && project?.id === paymentDocument.projectId && <DocumentPaymentModal key={paymentDocument.id} api={api} item={paymentDocument} projectName={project.nombre}
@@ -479,10 +482,15 @@ function MovementsPanel({ api, refreshVersion, onReconcile, onHistory, onReverse
   </ListPanel>;
 }
 
-function PartiesPanel({ api, refreshVersion }: { api: FinanceApi; refreshVersion: number }) {
+function PartiesPanel({ api, refreshVersion, onEdit }: { api: FinanceApi; refreshVersion: number; onEdit: (party: FinancialPartyDTO) => void }) {
   const [page, setPage] = useState(1); const [search, setSearch] = useState(""); const [kind, setKind] = useState<PartyKind | "">("");
   const deferred = useDeferredValue(search);
   const resource = useResource(signal => api.parties({ page, limit: 20, search: deferred, kind, status: "active" }, signal), [api, page, deferred, kind, refreshVersion]);
+  useEffect(() => {
+    if (!resource.loading && !resource.error && resource.data?.page === page && page > resource.data.pages) {
+      setPage(resource.data.pages);
+    }
+  }, [page, resource.data, resource.error, resource.loading]);
   const columns: ColumnDef<FinancialPartyDTO>[] = [
     { key: "name", header: "Nombre", render: row => <strong>{row.name}</strong> },
     { key: "kind", header: "Tipo", render: row => partyKind[row.kind] },
@@ -490,7 +498,8 @@ function PartiesPanel({ api, refreshVersion }: { api: FinanceApi; refreshVersion
     { key: "status", header: "Estado", render: row => <Badge color="#47715c">Activa</Badge> },
   ];
   return <ListPanel title="Contrapartes financieras" description="Clientes, profesionales y proveedores disponibles para registrar documentos o movimientos." search={search} setSearch={value => { setSearch(value); setPage(1); }} filter={<Select aria-label="Tipo de contraparte" value={kind} onChange={event => { setKind(event.target.value as typeof kind); setPage(1); }}><option value="">Todos los tipos</option><option value="client">Clientes</option><option value="supplier">Proveedores</option><option value="professional">Profesionales</option><option value="other">Otros</option></Select>}>
-    <DataTable data={resource.data?.items ?? []} columns={columns} rowKey={row => row.id} loading={resource.loading} error={resource.error} emptyMessage="No hay contrapartes que coincidan con los filtros" />
+    <DataTable data={resource.data?.items ?? []} columns={columns} rowKey={row => row.id} loading={resource.loading} error={resource.error} emptyMessage="No hay contrapartes que coincidan con los filtros"
+      actions={row => <Button small variant="ghost" aria-label={`Editar contraparte ${row.name}`} onClick={() => onEdit(row)}>Editar</Button>} />
     <Pagination value={resource.data} page={page} setPage={setPage} loading={resource.loading} />
   </ListPanel>;
 }

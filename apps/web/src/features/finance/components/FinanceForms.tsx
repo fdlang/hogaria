@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { CURRENT_FISCAL_POLICY } from "@reformapro/domain";
+import { canEditFinancialPartyKind, CURRENT_FISCAL_POLICY } from "@reformapro/domain";
 import type { ProjectDTO } from "@/features/projects/api/projects.api";
 import type { UserDTO, UsersApi } from "@/features/users/api/users.api";
 import { useResource } from "@/shared/hooks/useResource";
@@ -55,6 +55,48 @@ export function PartyFormModal({ api, usersApi, onClose, onCreated }: { api: Fin
       {users.error && linked && <p role="alert" className="finance-form__error">{users.error}</p>}
       {error && <p role="alert" className="finance-form__error">{error}</p>}
       <footer className="finance-form__actions"><Button type="button" variant="ghost" onClick={requestClose} disabled={saving}>Cancelar</Button><Button type="submit" loading={saving}>Crear contraparte</Button></footer>
+    </form>
+  </Modal>;
+}
+
+export function EditPartyModal({ api, party, kindLabel, onClose, onSaved }: {
+  api: FinanceApi; party: FinancialPartyDTO; kindLabel: string; onClose: () => void; onSaved: (party: FinancialPartyDTO) => void;
+}) {
+  const [name, setName] = useState(party.name);
+  const [kind, setKind] = useState(party.kind);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const dirty = name.trim() !== party.name || kind !== party.kind;
+  const requestClose = useGuardedClose(onClose, dirty, "la contraparte");
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!dirty || !name.trim() || saving) return;
+    setError(null);
+    setSaving(true);
+    try {
+      onSaved(await api.updateParty(party.id, { name: name.trim(), kind, expectedRevision: party.revision }));
+    } catch (cause) {
+      setError((cause as ApiError).message || "No se pudo guardar la contraparte.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return <Modal open onClose={saving ? undefined : requestClose} title="Editar contraparte" width={560} unclosable={saving}>
+    <form onSubmit={submit} className="finance-form">
+      <Input label="Nombre de la contraparte" value={name} onChange={event => setName(event.target.value)} maxLength={160} required autoFocus disabled={saving} />
+      {canEditFinancialPartyKind(party)
+        ? <Select label="Tipo" value={kind} onChange={event => setKind(event.target.value as PartyKind)} disabled={saving}>
+          <option value="supplier">Proveedor</option>
+          <option value="other">Otro</option>
+        </Select>
+        : <p className="finance-form__intro">Tipo vinculado a la cuenta · {kindLabel}</p>}
+      {error && <p role="alert" className="finance-form__error">{error}</p>}
+      <footer className="finance-form__actions">
+        <Button type="button" variant="ghost" onClick={requestClose} disabled={saving}>Cancelar</Button>
+        <Button type="submit" loading={saving} disabled={!dirty || !name.trim()}>Guardar cambios</Button>
+      </footer>
     </form>
   </Modal>;
 }

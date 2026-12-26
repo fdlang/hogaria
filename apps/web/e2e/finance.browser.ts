@@ -11,6 +11,35 @@ const selected = project(7, "Obra seleccionada");
 const other = project(8, "Otra obra");
 const financePage = <T>(items: T[]) => ({ items, total: items.length, page: 1, limit: 20, pages: 1 });
 
+test("edits a financial party and refreshes the list on mobile", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
+  const id = "00000000-0000-4000-8000-000000000034";
+  let party = { id, kind: "other", userId: null, name: "Nombre anterior", archivedAt: null, revision: 1 };
+  await page.route("**/api/**", route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/auth/me") return route.fulfill({ json: { id: 1, nombre: "Admin", email: "admin@test.invalid", rol: "admin", activo: true } });
+    if (path === "/api/finance/parties") return route.fulfill({ json: financePage([party]) });
+    if (path === `/api/finance/parties/${id}` && request.method() === "PATCH") {
+      expect(request.postDataJSON()).toEqual({ name: "Nombre corregido", kind: "supplier", expectedRevision: 1 });
+      party = { ...party, name: "Nombre corregido", kind: "supplier", revision: 2 };
+      return route.fulfill({ json: party });
+    }
+    return route.fulfill({ json: { count: 0 } });
+  });
+  await page.goto("/#/admin/finance?tab=parties");
+  await page.getByRole("button", { name: "Editar contraparte Nombre anterior" }).click();
+  const dialog = page.getByRole("dialog", { name: "Editar contraparte" });
+  const name = dialog.getByLabel("Nombre de la contraparte");
+  await expect(name).toHaveValue("Nombre anterior");
+  await name.fill("Nombre corregido");
+  await dialog.getByLabel("Tipo").selectOption("supplier");
+  await dialog.getByRole("button", { name: "Guardar cambios" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("button", { name: "Editar contraparte Nombre corregido" })).toBeVisible();
+});
+
 test("checks cash against a count and reloads a changed balance before saving", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));

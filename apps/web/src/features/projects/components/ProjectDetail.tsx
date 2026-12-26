@@ -22,7 +22,7 @@ import { Button, Spinner, Badge, EmptyState, Modal } from "@/shared/ui";
 import { PageHeader } from "@/shared/ui/page-header";
 import { ProjectStatusBadge, ProfesionBadge } from "@/shared/ui/badges";
 import { formatMoney, formatDate, formatBytes } from "@/shared/lib/formatters";
-import { Profesion } from "@reformapro/domain";
+import { Profesion, professionalTradeLabel } from "@reformapro/domain";
 import { ChangeOrders } from "@/features/sales/components/ChangeOrders";
 import { ExclusiveAction } from "@/shared/lib/exclusive-action";
 import { useResource } from "@/shared/hooks/useResource";
@@ -376,7 +376,7 @@ export function ProjectDetail({ apis, projectId, onBack }: Props) {
               </ul>
               {profileAssignments.length > 0 && <ul style={{ listStyle: "none", padding: 0, display: "grid", gap: 6 }}>
                 {profileAssignments.map(item => <li key={item.profileId} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-                  <strong>{item.nombre}</strong><ProfesionBadge profesion={item.profesion as Profesion} />
+                  <strong>{item.nombre}</strong><Badge color="#71685e">{professionalTradeLabel(item.profesion)}</Badge>
                   <Badge color="#71685e">Sin acceso</Badge>
                   {canManageProject && <Button small variant="ghost" aria-label={`Quitar a ${item.nombre}`} disabled={projectSaving}
                     onClick={() => handleUnassignProfessional(item.profileId, true)}>Quitar</Button>}
@@ -387,7 +387,7 @@ export function ProjectDetail({ apis, projectId, onBack }: Props) {
                   <select aria-label="Asignar profesional" value={selectedProfessional} onChange={event => setSelectedProfessional(event.target.value)} style={{ minWidth: 0, flex: 1 }}>
                     <option value="">{professionals.loading || profiles.loading ? "Cargando profesionales…" : "Asignar profesional"}</option>
                     {assignableProfessionals.length > 0 && <optgroup label="Cuentas profesionales">{assignableProfessionals.map(item => <option key={item.id} value={`user:${item.id}`}>{item.nombre} · {item.profesion}</option>)}</optgroup>}
-                    {assignableProfiles.length > 0 && <optgroup label="Fichas sin acceso">{assignableProfiles.map(item => <option key={item.id} value={`profile:${item.id}`}>{item.nombre} · {item.profesion}</option>)}</optgroup>}
+                    {assignableProfiles.length > 0 && <optgroup label="Fichas sin acceso">{assignableProfiles.map(item => <option key={item.id} value={`profile:${item.id}`}>{item.nombre} · {professionalTradeLabel(item.profesion)}</option>)}</optgroup>}
                   </select>
                   <Button small onClick={handleAssignProfessional} disabled={!selectedProfessional || assigning || projectSaving}>{assigning ? "…" : "Añadir"}</Button>
                 </div>

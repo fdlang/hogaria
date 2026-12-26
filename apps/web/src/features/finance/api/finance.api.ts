@@ -415,6 +415,11 @@ export class FinanceApi {
     if (!party(result)) throw new ApiContractError("la contraparte creada");
     return result;
   }
+  async updateParty(id: string, input: { name: string; kind: PartyKind; expectedRevision: number }): Promise<FinancialPartyDTO> {
+    const result = await this.http.patch(`/finance/parties/${encodeURIComponent(id)}`, input);
+    if (!party(result)) throw new ApiContractError("la contraparte actualizada");
+    return result;
+  }
   async createObligation(input: NewFinancialObligationInput): Promise<FinancialMutationDTO> {
     return mutation(await this.http.post("/finance/obligations", input), "el documento financiero creado");
   }

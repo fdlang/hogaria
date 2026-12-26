@@ -179,6 +179,7 @@ function getRuntime(): Promise<Runtime> {
   // Internal financial control. Use cases enforce active administrator access.
   route("GET", "/finance/parties", req => projectFinance.listParties(req as never), { protected: true }),
   route("POST", "/finance/parties", req => projectFinance.createParty(req as never), { protected: true }),
+  route("PATCH", "/finance/parties/:id", req => projectFinance.updateParty(req as never), { protected: true }),
   route("GET", "/finance/cost-plan-entries", req => projectFinance.listCostPlanEntries(req as never), { protected: true }),
   route("POST", "/finance/cost-plan-entries", req => projectFinance.createCostPlanEntry(req as never), { protected: true }),
   route("PATCH", "/finance/cost-plan-entries/:id", req => projectFinance.updateDraftCostPlanEntry(req as never), { protected: true }),

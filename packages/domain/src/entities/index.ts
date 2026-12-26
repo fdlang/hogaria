@@ -8,8 +8,8 @@ export interface User { id: number; email: Email; nombre: string; rol: UserRole;
 
 export type ProjectStatus = "planificacion" | "en_curso" | "pausado" | "finalizado";
 export interface ProjectProfessional { userId: number; profesion?: Profesion; }
-export interface ProfessionalProfile { id: number; nombre: string; profesion: Profesion; email: string | null; telefono: string | null; createdAt: Date; }
-export interface ProjectProfessionalProfile { profileId: number; nombre: string; profesion: Profesion; }
+export interface ProfessionalProfile { id: number; nombre: string; profesion: string; email: string | null; telefono: string | null; createdAt: Date; }
+export interface ProjectProfessionalProfile { profileId: number; nombre: string; profesion: string; }
 export type ProjectMilestoneKind = "manual" | "contractual";
 export interface ProjectMilestoneSource {
   type: "estimate" | "change_order";

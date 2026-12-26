@@ -26,6 +26,7 @@ DROP TABLE IF EXISTS
   catalog_price_history,
   professional_documents,
   professional_profiles,
+  professional_trades,
   client_email_notifications,
   rate_limit_windows,
   work_events,
