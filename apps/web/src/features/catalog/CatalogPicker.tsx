@@ -48,7 +48,8 @@ interface Props {
   onPickItem: (item: CatalogItem, category: string) => void;
   onImportTemplate: (items: TemplateCatalogItem[]) => void;
   loadItems: (search: string, references?: string[]) => Promise<CatalogCategory[]>;
-  browseItems: (page: number) => Promise<CatalogBrowsePage>;
+  browseItems: (page: number, category?: string) => Promise<CatalogBrowsePage>;
+  loadCategories: () => Promise<string[]>;
 }
 
 const templateReferences = [...new Set(ESTIMATE_TEMPLATES.flatMap(template => template.items.map(item => item.reference)))];
@@ -63,7 +64,14 @@ const savePreference = (key: string, references: string[]) => {
   try { localStorage.setItem(key, JSON.stringify(references)); } catch { /* Preferences remain available for this session. */ }
 };
 
-export function CatalogPicker({ onPickItem, onImportTemplate, loadItems, browseItems }: Props) {
+export function CatalogPicker({ onPickItem, onImportTemplate, loadItems, browseItems, loadCategories }: Props) {
+  const [browseCategory, setBrowseCategory] = useState("");
+  const [categoryNames, setCategoryNames] = useState<string[]>([]);
+  const [categoryError, setCategoryError] = useState(false);
+  const reloadCategories = useCallback(async () => {
+    try { setCategoryError(false); setCategoryNames(await loadCategories()); }
+    catch { setCategoryError(true); }
+  }, [loadCategories]);
   const [mode, setMode] = useState<PickerMode>("search");
   const [search, setSearch] = useState("");
   const [searchRetry, setSearchRetry] = useState(0);
@@ -115,7 +123,7 @@ export function CatalogPicker({ onPickItem, onImportTemplate, loadItems, browseI
     setBrowseLoading(true);
     setBrowseError("");
     try {
-      const result = await browseItems(page);
+      const result = await browseItems(page, browseCategory);
       setBrowseCategories(current => page === 0 ? result.categories : mergeCatalogCategories(current, result.categories));
       setBrowsePage(result.page);
       setBrowsePages(result.pages);
@@ -125,8 +133,9 @@ export function CatalogPicker({ onPickItem, onImportTemplate, loadItems, browseI
     } finally {
       setBrowseLoading(false);
     }
-  }, [browseItems]);
+  }, [browseItems, browseCategory]);
   useEffect(() => { if (mode === "browse" && !browseStarted) void loadBrowsePage(0); }, [browseStarted, loadBrowsePage, mode]);
+  useEffect(() => { if (mode === "browse") void reloadCategories(); }, [mode, reloadCategories]);
   useEffect(() => {
     const query = search.trim();
     if (!query) { request.current += 1; setResults([]); setError(""); setLoading(false); return; }
@@ -254,6 +263,17 @@ export function CatalogPicker({ onPickItem, onImportTemplate, loadItems, browseI
           <div><strong>Catálogo por categorías</strong><p>Abre una categoría para consultar sus partidas verificadas.</p></div>
           {browseTotal > 0 && <span>{browseLoaded} de {browseTotal}</span>}
         </header>
+        <label>Categoría <select value={browseCategory} disabled={browseLoading} onChange={event => {
+          setBrowseCategory(event.target.value);
+          setBrowseCategories([]);
+          setBrowseTotal(0);
+          setBrowsePages(1);
+          setBrowseStarted(false);
+        }}>
+          <option value="">Todas las categorías</option>
+          {categoryNames.map(name => <option key={name} value={name}>{name}</option>)}
+        </select></label>
+        {categoryError && <p role="alert">No se pudo cargar el filtro. <Button small variant="ghost" onClick={() => void reloadCategories()}>Reintentar</Button></p>}
         <CatalogLoadState loading={browseLoading && browseLoaded === 0} error={browseError} reload={() => loadBrowsePage(browseRequestedPage)} />
         {browseCategories.map(category => <details className="catalog-browse-category" key={category.categoria}>
           <summary><span>{category.categoria}</span><small>{category.items.length} {category.items.length === 1 ? "partida" : "partidas"}</small></summary>

@@ -138,6 +138,13 @@ export class PostgresOpportunityRepository implements IOpportunityRepository {
 }
 
 export class PostgresCatalogRepository implements ICatalogRepository {
+  async categories(includeInactive: boolean, includeArchived: boolean) {
+    const result = await this.pool.query(`SELECT DISTINCT category FROM catalog_items WHERE
+      ($1 AND ($2 OR review_status<>'archived')) OR
+      (NOT $1 AND active=true AND review_status='verified' AND (valid_from IS NULL OR valid_from<=CURRENT_DATE)
+        AND (valid_until IS NULL OR valid_until>=CURRENT_DATE))`, [includeInactive, includeArchived]);
+    return result.rows.map(row => String(row.category));
+  }
   constructor(private readonly pool: pg.Pool) {}
   private map(row: Row): CatalogItem {
     return {

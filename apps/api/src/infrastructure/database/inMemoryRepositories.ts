@@ -193,18 +193,23 @@ export class InMemoryOpportunityRepository implements IOpportunityRepository {
 }
 
 export class InMemoryCatalogRepository implements ICatalogRepository {
+  async categories(includeInactive: boolean, includeArchived: boolean) {
+    return [...new Set(this.items.filter(item => this.available(item, includeInactive, includeArchived)).map(item => item.category))];
+  }
+  private available(item: CatalogItem, includeInactive: boolean, includeArchived: boolean) {
+    const today = new Date().toISOString().slice(0, 10);
+    return includeInactive ? includeArchived || item.reviewStatus !== "archived"
+      : item.active && item.reviewStatus === "verified" && (!item.evidence.validFrom || item.evidence.validFrom <= today)
+        && (!item.evidence.validUntil || item.evidence.validUntil >= today);
+  }
   private readonly items: CatalogItem[] = []; private nextId = 1;
   async findAll(includeInactive = false) { return this.items.filter(item => includeInactive || item.active); }
   async search(query: import("@reformapro/domain/repositories").CatalogSearchQuery) {
     const normalize = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("es-ES");
     const words = normalize(query.search).trim().split(/\s+/).filter(Boolean);
     const references = new Set((query.references ?? []).map(reference => reference.trim().toUpperCase()));
-    const today = new Date().toISOString().slice(0, 10);
     const filtered = this.items.filter(item => {
-      const evidence = item.evidence;
-      const available = query.includeInactive
-        ? (query.includeArchived || item.reviewStatus !== "archived")
-        : item.active && item.reviewStatus === "verified" && (!evidence.validFrom || evidence.validFrom <= today) && (!evidence.validUntil || evidence.validUntil >= today);
+      const available = this.available(item, Boolean(query.includeInactive), Boolean(query.includeArchived));
       const text = normalize(`${item.reference} ${item.category} ${item.description} ${item.searchTerms.join(" ")}`);
       return available && (!query.category || item.category === query.category) && (!references.size || references.has(item.reference)) && words.every(word => text.includes(word));
     }).sort((left, right) => left.reference.localeCompare(right.reference, "es"));

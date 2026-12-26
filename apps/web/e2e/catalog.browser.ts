@@ -12,6 +12,7 @@ async function setup(page: Page, state: { fail: boolean; items: typeof item[]; g
   await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
   await page.route("**/api/**", async route => {
     const path = new URL(route.request().url()).pathname;
+    if (path === "/api/catalog/categories") return route.fulfill({ json: [...new Set(state.items.map(entry => entry.category))] });
     if (path === "/api/catalog") {
       if (state.gate) await state.gate;
       const params = new URL(route.request().url()).searchParams;
@@ -40,13 +41,32 @@ async function setup(page: Page, state: { fail: boolean; items: typeof item[]; g
     }
     return route.fulfill({ json: path === "/api/auth/me"
       ? { id: 1, nombre: "Admin", rol: "admin", activo: true, email: "admin@test.invalid" }
-      : path === "/api/users" ? [{ id: 2, nombre: "Cliente", rol: "cliente", activo: true }]
+      : path === "/api/users" ? { items: [{ id: 2, nombre: "Cliente", email: "cliente@test.invalid", rol: "cliente", activo: true, createdAt: "2026-10-11T10:00:00.000Z" }], total: 1, page: 1, limit: 100, pages: 1 }
       : path === "/api/opportunities" && route.request().method() === "POST" ? { id: 1, clienteId: 2, nombre: "Reforma prueba", direccion: "Dirección de prueba", tipo: "Reforma", descripcion: "", estado: "nueva", email: null, telefono: null, fechaVisita: null, notasInternas: "", createdAt: "2026-10-11T10:00:00.000Z", updatedAt: "2026-10-11T10:00:00.000Z" }
       : path === "/api/opportunities" ? { items: [{ id: 1, clienteId: 2, nombre: "Reforma prueba", direccion: "Dirección de prueba", tipo: "Reforma", descripcion: "", estado: "nueva", email: null, telefono: null, fechaVisita: null, notasInternas: "", createdAt: "2026-10-07T09:00:00.000Z", updatedAt: "2026-10-07T10:00:00.000Z" }], total: 1, page: 1, limit: 20, pages: 1 }
       : path === "/api/estimates" ? state.estimates ?? []
       : [] });
   });
 }
+
+test("the estimate picker can open a category beyond the first page", async ({ page }) => {
+  const first = Array.from({ length: 50 }, (_, index) => ({ ...item, id: index + 1, reference: `MAT-${index + 1}` }));
+  const late = { ...item, id: 51, reference: "VEN-001", category: "Ventilación", description: "Conducto" };
+  await setup(page, { fail: false, items: [...first, late] });
+  await page.route(/\/api\/catalog\?/, async route => {
+    const query = new URL(route.request().url()).searchParams;
+    if (query.get("references")) return route.fallback();
+    const category = query.get("category");
+    const items = category === "Ventilación" ? [late] : first;
+    return route.fulfill({ json: { items: items.map(entry => ({ ...entry, unitCost: null, priceVersion: 1 })),
+      total: category ? 1 : 51, page: 1, limit: 50, pages: category ? 1 : 2 } });
+  });
+  const picker = await openCatalogPicker(page);
+  await picker.getByRole("tab", { name: "Ver por categorías" }).click();
+  await picker.getByRole("combobox", { name: "Categoría" }).selectOption("Ventilación");
+  await picker.getByText("Ventilación", { exact: true }).filter({ visible: true }).last().click();
+  await expect(picker.getByRole("button", { name: /Añadir VEN-001/ })).toBeVisible();
+});
 
 async function openCatalogPicker(page: Page) {
   await page.goto("/admin/budgets");

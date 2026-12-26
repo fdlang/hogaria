@@ -1,15 +1,14 @@
-- Estado: plan de costes y archivos financieros privados terminados; cambios pendientes de commit y sin migrar en producción.
-- Validación: typecheck y build correctos; 370 pruebas API, 121 web y 61 dominio superadas el 23/12/2026.
-- Migraciones: aplicadas localmente; el primer intento remoto se revirtió y queda pendiente repetirlo con la corrección validada.
-- Hecho: partidas de coste con cantidad, unidad, precio unitario, IVA vigente, fechas y cálculos enteros deterministas.
-- Compatibilidad: históricos permanecen como `1 global × importe existente`, sin IVA inferido ni cambio de total.
-- Hecho: ofertas y pedidos se vinculan a compromisos; facturas y justificantes se vinculan a obligaciones compatibles de la misma obra.
-- Seguridad: solo administración puede vincular archivos privados `reservado`; clientes y profesionales no acceden a ellos.
-- Trazabilidad: cada archivo mantiene un único vínculo activo; retirarlo exige motivo y nunca elimina el Blob ni el histórico.
-- UX: el administrador puede reutilizar un archivo reservado, subir uno nuevo, descargarlo o retirar su vínculo desde control económico.
-- Obras archivadas: documentación en solo lectura, con descarga y corrección trazable pero sin nuevas vinculaciones.
-- Gobierno: reglas `HOG-FIN-005` y `HOG-FIN-011` actualizadas; IVA y margen siguen pendientes de validación por gestor.
-- Hecho: control económico conserva obra/pestaña en URL y separa previsión de caja, caja real y documentos.
-- Siguiente: comparativa por obra y categoría, desviaciones entre presupuesto, compromiso y coste real.
-- Después: alertas de desviación idempotentes por campana/email y calendario de vencimientos validado.
-- Pendiente: definir maker-checker antes de delegar aprobaciones financieras entre varios administradores.
+- Estado: selección y creación de categorías implementadas en local, pendientes de publicar.
+- Validación del bloque de categorías: 574 pruebas, tipos y compilación correctos. Chromium verificó una categoría fuera de la primera página.
+- Migraciones: las mejoras de OCR y categorías reutilizan el esquema de justificantes; no añaden migraciones.
+- Justificantes: administración sube un original privado a una obra, guarda el desglose y confirma el gasto para incorporarlo al coste real.
+- Caja: el pago se registra y concilia por separado; repetir la misma confirmación del gasto es idempotente.
+- OCR local: JPG, PNG y WebP en navegador, con progreso, texto reconocido y revisión manual de los valores dudosos.
+- PDF: revisión manual u OpenAI opcional si está configurado; el envío requiere confirmación por archivo.
+- OpenAI: se conserva `OPENAI_API_KEY`; con `EXPENSE_AI_ENABLED=false` queda disponible solo la lectura local para fotos.
+- Categorías de gasto: administración crea un nombre al guardar el desglose y lo reutiliza mientras figure en un justificante revisado o confirmado.
+- Catálogo: el filtro usa todas las páginas; Administración puede incluir archivadas y presupuestos muestra partidas verificadas y vigentes.
+- Reglas: `HOG-FIN-012` cubre lectura y confirmación; `HOG-FIN-013` cubre categorías y `HOG-CAT-001` su disponibilidad comercial.
+- Pendiente: comprobar categorías y OCR con justificantes reales tras publicar los cambios.
+- Siguiente: comparativa por obra y categoría entre presupuesto, compromiso y coste real.
+- Después: alertas de desviación, calendario de vencimientos y revisión por el gestor de los criterios fiscales.

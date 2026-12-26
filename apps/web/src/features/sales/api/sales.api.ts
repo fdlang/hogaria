@@ -107,9 +107,15 @@ export class SalesApi {
     if (query.includeArchived) params.set("includeArchived", "true");
     return this.http.get<unknown>(`/catalog?${params.toString()}`).then(parseCatalogPage).then(result => ({ ...result, page: result.page - 1 }));
   }
-  catalogSearch(search: string, references: string[] = [], page = 0, limit = 12) {
+  async catalogCategories(includeInactive = false, includeArchived = false, signal?: AbortSignal): Promise<string[]> {
+    const result = await this.http.get<unknown>(`/catalog/categories?includeInactive=${includeInactive}&includeArchived=${includeArchived}`, signal);
+    if (!Array.isArray(result) || !result.every(name => typeof name === "string")) throw new Error("No se pudieron cargar las categorías");
+    return result;
+  }
+  catalogSearch(search: string, references: string[] = [], page = 0, limit = 12, category = "") {
     const params = new URLSearchParams({ picker: "true", pagination: "2", search, page: String(page + 1), limit: String(limit) });
     if (references.length) params.set("references", references.join(","));
+    if (category) params.set("category", category);
     return this.http.get<unknown>(`/catalog?${params.toString()}`).then(parseCatalogPickerPage).then(result => ({ ...result, page: result.page - 1 }));
   }
   createCatalogItem(input: CatalogWriteDTO) { return this.http.post<CatalogItemDTO>("/catalog", input); }

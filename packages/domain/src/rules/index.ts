@@ -268,10 +268,10 @@ const RULE_DEFINITIONS = [
     implementation: ["packages/domain/src/work-tracking.ts", "apps/api/src/application/use-cases/work-tracking.use-cases.ts"], tests: ["apps/api/src/application/use-cases/work-tracking.use-cases.test.ts"],
   },
   {
-    id: "HOG-CAT-001", description: "Solo administración mantiene el catálogo; el estado de revisión determina su disponibilidad y archivar conserva el histórico comercial.", origin: "business", owner: "comercial",
-    assumption: "Existe un catálogo común de precios de venta para una única unidad de negocio.", validScale: "Un mercado y una tarifa comercial; no cubre delegaciones, zonas o listas por cliente.", validFrom: "2026-09-20", validUntil: null, nextReview: "2026-12-20",
+    id: "HOG-CAT-001", description: "Solo administración mantiene el catálogo. Las categorías se consultan en todas las páginas; la gestión incluye pendientes y permite incluir archivadas, y presupuestos solo ofrece categorías con partidas activas, verificadas y vigentes.", origin: "business", owner: "comercial", reviewedAt: "2026-12-26",
+    assumption: "Las categorías agrupan partidas del catálogo común y su disponibilidad depende del contexto de uso. Archivar conserva el histórico comercial.", validScale: "Un mercado y una tarifa comercial; no cubre delegaciones, zonas o listas por cliente.", validFrom: "2026-09-20", validUntil: null, nextReview: "2027-03-26",
     metrics: [metric("catalog_override_rate", "Partidas presupuestadas con precio distinto al catálogo"), metric("catalog_archive_rate", "Partidas archivadas frente a activas", "database")],
-    implementation: ["apps/api/src/application/use-cases/catalog.use-cases.ts"], tests: ["apps/api/src/application/use-cases/catalog.use-cases.test.ts", "apps/web/e2e/catalog.browser.ts"],
+    implementation: ["apps/api/src/application/use-cases/catalog.use-cases.ts", "apps/api/src/infrastructure/database/postgresRepositories.ts", "apps/web/src/features/catalog/CatalogManager.tsx", "apps/web/src/features/catalog/CatalogPicker.tsx"], tests: ["apps/api/src/application/use-cases/catalog.use-cases.test.ts", "apps/web/e2e/catalog.browser.ts"],
   },
   {
     id: "HOG-CAT-002", description: "Solo los precios positivos, contrastados y dentro de vigencia se activan; el resto permanece pendiente o archivado con histórico.", origin: "business", owner: "administracion",
@@ -482,11 +482,18 @@ const RULE_DEFINITIONS = [
     tests: ["packages/domain/src/project-finance.test.ts", "apps/api/src/application/use-cases/project-finance.use-cases.test.ts", "apps/api/src/infrastructure/database/project-finance.migration.test.ts", "apps/api/src/interfaces/http/projectFinanceController.test.ts", "apps/api/src/application/use-cases/security-regressions.test.ts", "apps/web/src/features/finance/api/finance.api.test.ts"],
   },
   {
-    id: "HOG-FIN-012", description: "La revisión de tickets y facturas solo prepara una propuesta privada; ningún importe, impuesto, gasto o pago afecta al control económico hasta la confirmación expresa de administración.", origin: "security", owner: "administracion", status: "draft", reviewedAt: "2026-12-24",
-    blockedReason: "La incorporación al coste real requiere validar el flujo de confirmación con administración y el gestor.",
-    assumption: "La lectura OCR o por IA es probabilística y el justificante original, no su interpretación, es la fuente documental.", validScale: "Miles de justificantes; revisar proveedor, coste, retención y segregación de funciones antes de automatizar aprobaciones.", validFrom: "2026-12-23", validUntil: null, nextReview: "2027-03-23",
+    id: "HOG-FIN-012", description: "Administración revisa los justificantes privados de cada obra. El OCR de fotos se ejecuta en el navegador y el envío opcional a OpenAI exige confirmación por archivo. El gasto se registra con su original tras confirmar el desglose; el pago se registra y concilia aparte.", origin: "security", owner: "administracion", status: "draft", reviewedAt: "2026-12-26",
+    blockedReason: "Flujo de control interno implementado; su validación contable y fiscal sigue pendiente del gestor.",
+    assumption: "El justificante original es la fuente documental. Los valores propuestos se revisan y los conceptos deben sumar la base y el IVA en céntimos antes de registrar el gasto.", validScale: "Justificantes en EUR asignados a una obra, con revisión individual.", validFrom: "2026-12-23", validUntil: null, nextReview: "2027-03-23",
     metrics: [metric("expense_capture_duplicate_rate", "Capturas duplicadas bloqueadas", "database"), metric("expense_capture_correction_rate", "Propuestas automáticas corregidas por administración")], externalValidation: "gestor",
-    implementation: ["packages/domain/src/expense-capture.ts", "apps/api/src/application/use-cases/expense-capture.use-cases.ts", "apps/api/database/project-finance-expense-captures.sql"], tests: ["packages/domain/src/expense-capture.test.ts", "apps/api/src/application/use-cases/expense-capture.use-cases.test.ts"],
+    implementation: ["packages/domain/src/expense-capture.ts", "apps/api/src/application/use-cases/expense-capture.use-cases.ts", "apps/api/src/infrastructure/database/postgresExpenseCaptureStore.ts", "apps/web/src/features/finance/expense-ocr.ts"], tests: ["packages/domain/src/expense-capture.test.ts", "apps/api/src/application/use-cases/expense-capture.use-cases.test.ts", "apps/api/src/infrastructure/database/project-finance.migration.test.ts", "apps/web/src/features/finance/expense-ocr-text.test.ts"],
+  },
+  {
+    id: "HOG-FIN-013", description: "Administración puede crear una categoría de gasto al guardar el desglose. Las categorías personalizadas se ofrecen mientras figuren en justificantes revisados o confirmados, y los nombres equivalentes por mayúsculas y espacios se reutilizan.", origin: "business", owner: "administracion", reviewedAt: "2026-12-26",
+    assumption: "Los conceptos de compra usan una clasificación de costes interna independiente del catálogo de partidas de venta.", validScale: "Un repertorio común de categorías de gasto para las obras de Hogaria.", validFrom: "2026-12-26", validUntil: null, nextReview: "2027-03-23",
+    metrics: [metric("expense_custom_category_count", "Categorías personalizadas presentes en desgloses revisados o confirmados", "database")],
+    implementation: ["packages/domain/src/expense-capture.ts", "apps/api/src/application/use-cases/expense-capture.use-cases.ts", "apps/api/src/infrastructure/database/postgresExpenseCaptureStore.ts", "apps/web/src/features/finance/components/ExpenseCapturePanel.tsx"],
+    tests: ["apps/api/src/application/use-cases/expense-capture.use-cases.test.ts", "apps/api/src/infrastructure/database/project-finance.migration.test.ts"],
   },
   {
     id: "HOG-BIL-001", description: "Facturas y cobros usarán estados explícitos y solo transiciones autorizadas cuando se active el módulo.", origin: "legal_fiscal", owner: "administracion", status: "draft",

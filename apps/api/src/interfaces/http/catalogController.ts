@@ -8,6 +8,11 @@ import { offsetPageResponse, parseOffsetPagination } from "./pagination.js";
 
 export function catalogController(deps: { catalog: CatalogUseCases }) {
   return {
+    async categories(req: HttpRequest & { actorId: number; query: Record<string, string> }): Promise<HttpResponse> {
+      try {
+        return { status: 200, headers: { "Cache-Control": "no-store" }, body: await deps.catalog.categories(req.actorId, req.query.includeInactive === "true", req.query.includeArchived === "true") };
+      } catch (error) { return toHttpError(error); }
+    },
     async list(req: HttpRequest & { actorId: number; query?: { includeInactive?: string; includeArchived?: string; picker?: string; search?: string; category?: string; page?: string; limit?: string; references?: string; pagination?: string } }): Promise<HttpResponse> {
       try {
         const hasPagination = req.query?.page !== undefined || req.query?.limit !== undefined || req.query?.picker === "true";

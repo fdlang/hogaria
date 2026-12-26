@@ -62,6 +62,12 @@ async function confirmedRetry(capture: ExpenseCapture, input: ConfirmExpense, fi
 
 export class PostgresExpenseCaptureStore implements ExpenseCaptureStore {
   constructor(private readonly pool: Pool) {}
+  async categories() {
+    const result = await this.pool.query(`SELECT DISTINCT line->>'category' AS category
+      FROM expense_captures CROSS JOIN LATERAL jsonb_array_elements(review_lines) AS line
+      WHERE status IN ('review_required','approved') AND jsonb_typeof(line->'category')='string'`);
+    return result.rows.map(row => String(row.category));
+  }
   async find(projectId: number, id: string) {
     const row = (await this.pool.query("SELECT * FROM expense_captures WHERE project_id=$1 AND id=$2", [projectId, id])).rows[0];
     return row ? map(row) : null;
@@ -141,6 +147,10 @@ export class PostgresExpenseCaptureStore implements ExpenseCaptureStore {
 }
 
 export class MemoryExpenseCaptureStore implements ExpenseCaptureStore {
+  async categories() {
+    return [...this.items.values()].filter(item => item.status === "review_required" || item.status === "approved")
+      .flatMap(item => item.reviewLines.map(line => line.category));
+  }
   private readonly items = new Map<string, ExpenseCapture>();
   private confirmationQueue: Promise<unknown> = Promise.resolve();
   constructor(private readonly finance?: ProjectFinanceStore) {}

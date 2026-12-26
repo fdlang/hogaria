@@ -19,10 +19,22 @@ export const EXPENSE_CATEGORIES = [
 ] as const;
 
 export type ExpenseCategory = typeof EXPENSE_CATEGORIES[number];
+export const EXPENSE_CATEGORY_LABELS: Record<ExpenseCategory, string> = {
+  materials: "Materiales", tools: "Herramientas", fuel: "Combustible",
+  professional_services: "Profesionales", transport: "Transporte", other: "Otros",
+};
+
+/** HOG-FIN-012. Reviewed expenses may introduce reusable categories. Business
+ * origin: administrative classification. Effective 2026-12-26, review 2027-03-23. */
+export function normalizeExpenseCategory(value: unknown): string | null {
+  if (typeof value !== "string" || /[\p{C}]/u.test(value)) return null;
+  const name = value.normalize("NFC").trim().replace(/\s+/g, " ");
+  return name.length > 0 && name.length <= 80 ? name : null;
+}
 
 export interface ExpenseReviewLine {
   description: string;
-  category: ExpenseCategory;
+  category: string;
   grossCents: number;
 }
 export interface ExpenseSuggestion {
@@ -31,7 +43,7 @@ export interface ExpenseSuggestion {
   baseCents: number | null;
   taxCents: number | null;
   grossCents: number | null;
-  lines: Array<Omit<ExpenseReviewLine, "grossCents"> & { grossCents: number | null }>;
+  lines: Array<Omit<ExpenseReviewLine, "grossCents" | "category"> & { grossCents: number | null; category: ExpenseCategory }>;
 }
 
 /** HOG-FIN-012. Reviewed line amounts must reconcile with the original total. */
@@ -39,7 +51,7 @@ export function expenseReviewTotal(lines: readonly ExpenseReviewLine[]): number 
   if (lines.length < 1 || lines.length > 100) throw new RangeError("Introduce entre 1 y 100 conceptos");
   let total = 0;
   for (const line of lines) {
-    if (!line.description.trim() || line.description.length > 240 || !EXPENSE_CATEGORIES.includes(line.category)
+    if (!line.description.trim() || line.description.length > 240 || !normalizeExpenseCategory(line.category)
       || !Number.isSafeInteger(line.grossCents) || line.grossCents <= 0) throw new RangeError("Concepto de gasto inválido");
     total += line.grossCents;
     if (!Number.isSafeInteger(total)) throw new RangeError("Total de gasto fuera de rango");

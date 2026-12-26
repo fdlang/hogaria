@@ -137,7 +137,7 @@ function expenseCapture(value: unknown): value is ExpenseCaptureDTO {
     nullableInteger(value.taxCents) && nullableInteger(value.grossCents) && nullableInteger(value.confidenceBasisPoints) &&
     nullableString(value.obligationId) && integer(value.revision) && typeof value.createdAt === "string" && typeof value.updatedAt === "string" &&
     Array.isArray(value.reviewLines) && value.reviewLines.every(line => isRecord(line) && typeof line.description === "string" &&
-      EXPENSE_CATEGORIES.some(category => category === line.category) && integer(line.grossCents));
+      typeof line.category === "string" && line.category.length > 0 && line.category.length <= 80 && integer(line.grossCents));
 }
 function summary(value: unknown): ProjectFinancialSummaryDTO {
   const fields = ["contractedRevenueCents", "receivableCents", "customerCreditCents", "committedCostCents", "incurredCostCents", "payableCents", "supplierPrepaymentCents", "currentCashPositionCents"];
@@ -172,6 +172,11 @@ function allocationHistory(value: unknown): value is CashAllocationHistoryDTO {
 
 export class FinanceApi {
   constructor(private readonly http: ApiClient) {}
+  async expenseCategories(signal?: AbortSignal): Promise<string[]> {
+    const result = await this.http.get<unknown>("/finance/expense-categories", signal);
+    if (!Array.isArray(result) || !result.every(item => typeof item === "string")) throw new ApiContractError("las categorías de gasto");
+    return result;
+  }
   async expenseAnalysisAvailable(signal?: AbortSignal): Promise<boolean> {
     const result = await this.http.get("/finance/expense-captures/analysis-availability", signal);
     if (!isRecord(result) || typeof result.enabled !== "boolean") throw new ApiContractError("la disponibilidad de lectura");

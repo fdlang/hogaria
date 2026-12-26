@@ -185,6 +185,14 @@ céntimos y conservan trazabilidad. Aceptar un presupuesto crea un derecho de
 cobro, no un movimiento de caja; la caja solo cambia al confirmar y conciliar
 un cobro o pago.
 
+En **Plan de costes → Justificantes de gasto**, administración puede adjuntar
+un ticket o factura, revisar su desglose y registrar el gasto de la obra. La
+lectura local de fotos JPG, PNG y WebP se ejecuta en el navegador. Los PDF se
+revisan manualmente o con OpenAI si se ha habilitado esa opción y administración
+confirma el envío del archivo. Cada línea admite una categoría existente o un
+nombre nuevo, que se añade al guardar el desglose y se puede reutilizar mientras
+figure en un justificante revisado o confirmado.
+
 Las obras anteriores al módulo se incorporan mediante una acción administrativa
 explícita. La API reconstruye los importes desde la versión firmada y las
 modificaciones aprobadas, conserva sus fechas originales, evita duplicados y
@@ -193,6 +201,11 @@ La sincronización de presupuesto completa importes e IVA de hitos antiguos sin
 cambiar su estado operativo y recalcula el progreso desde las partidas vigentes.
 
 ## Presupuestos: búsqueda y PDF
+
+El filtro de categorías consulta todo el catálogo, con independencia de la
+página de partidas. En Administración se pueden incluir las archivadas.
+El selector de presupuestos ofrece las categorías con partidas activas,
+verificadas y vigentes.
 
 El listado permite buscar, filtrar por estado y recorrer páginas de 20
 resultados sin exponer una página siguiente vacía. Las propuestas publicadas

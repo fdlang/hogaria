@@ -250,6 +250,7 @@ describe("project finance migration", () => {
     const review = { supplierName: "Proveedor", documentKind: "expense_receipt", baseCents: 100, taxCents: 21, grossCents: 121,
       reviewLines: [{ description: "Broca", category: "tools", grossCents: 121 }] } as const;
     await captures.saveReview(1, capture.id, 1, 1, { ...review, reviewLines: [...review.reviewLines] });
+    await expect(captures.categories()).resolves.toEqual(["tools"]);
     await expect(captures.list({ projectId: 1, page: 1, limit: 20 })).resolves.toMatchObject({
       items: [{ fileName: "ticket.jpg", reviewLines: review.reviewLines, revision: 2, obligationId: null }],
     });

@@ -145,6 +145,7 @@ function getRuntime(): Promise<Runtime> {
   route("POST", "/notifications/read-all", req => userNotifications.readAll(req as never), { protected:true }),
   route("POST", "/notifications/:id/read", req => userNotifications.read(req as never), { protected:true }),
   route("GET",   "/catalog",             req => catalog.list(req as never), { protected: true }),
+  route("GET",   "/catalog/categories",  req => catalog.categories(req as never), { protected: true }),
   route("POST",  "/catalog",             req => catalog.create(req as never), { protected: true }),
   route("PATCH", "/catalog/:id",         req => catalog.update(req as never), { protected: true }),
   route("DELETE","/catalog/:id",         req => catalog.archive(req as never), { protected: true }),
@@ -207,6 +208,7 @@ function getRuntime(): Promise<Runtime> {
   route("POST", "/finance/projects/:projectId/expense-captures/:id/review", req => expenseCaptures.saveReview(req as never), { protected: true }),
   route("POST", "/finance/projects/:projectId/expense-captures/:id/confirm", req => expenseCaptures.confirm(req as never), { protected: true }),
   route("GET", "/finance/expense-captures/analysis-availability", req => expenseCaptures.analysisAvailability(req as never), { protected: true }),
+  route("GET", "/finance/expense-categories", req => expenseCaptures.categories(req as never), { protected: true }),
   route("POST", "/finance/projects/:projectId/expense-captures/:id/suggestion", req => expenseCaptures.suggest(req as never), { protected: true }),
 
   // Users

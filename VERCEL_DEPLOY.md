@@ -101,6 +101,13 @@ vista previa antes de incorporarse y **Sincronizar presupuesto** debe recuperar
 los importes de las partidas sin cambiar los hitos ya completados. Estas
 regularizaciones de datos JSON no añaden una migración de esquema.
 
+Para comprobar la lectura local, abre un justificante ficticio JPG, PNG o WebP
+y verifica que Hogaria muestre el texto reconocido y permita corregir el
+desglose. Esta opción usa los recursos OCR del propio despliegue. Conserva
+`OPENAI_API_KEY` como secreto del servidor si se quiere guardar la configuración
+para el futuro y usa `EXPENSE_AI_ENABLED=false` para dejar desactivado OpenAI.
+La lectura local y los filtros de categorías no añaden migraciones.
+
 ## Modo de mantenimiento
 
 No pauses el proyecto en Vercel para mostrar la pantalla de Hogaria: una pausa

@@ -16,6 +16,7 @@ export interface ExpenseCapturePage { items: ExpenseCaptureListItem[]; total: nu
 export interface ExpenseCapturePageQuery { projectId: number; page: number; limit: number; status?: ExpenseCaptureStatus; }
 
 export interface ExpenseCaptureStore {
+  categories(): Promise<string[]>;
   find(projectId: number, id: string): Promise<ExpenseCapture | null>;
   confirm(input: ConfirmExpense): Promise<string>;
   hasFile(fileId: number): Promise<boolean>;

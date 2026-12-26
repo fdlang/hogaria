@@ -3,7 +3,8 @@ import { CATALOG_MEASUREMENT_UNITS, calculateCatalogComposition, calculateCatalo
 import { Button } from "@/shared/ui";
 import { formatMoney } from "@/shared/lib/formatters";
 import { SalesApi, type CatalogItemDTO, type CatalogWriteDTO } from "@/features/sales/api/sales.api";
-import { catalogCategories, filterCatalogItems, groupCatalogItems, validateCatalogForm } from "./catalog-manager.utils";
+import { filterCatalogItems, groupCatalogItems, validateCatalogForm } from "./catalog-manager.utils";
+import { useResource } from "@/shared/hooks/useResource";
 import { useCatalog } from "./useCatalog";
 import { CatalogLoadState } from "./CatalogLoadState";
 
@@ -53,11 +54,13 @@ export function CatalogManager({ api }: { api: SalesApi }) {
   const [includeArchived, setIncludeArchived] = useState(false);
   const [page, setPage] = useState(0);
   const deferredSearch = useDeferredValue(search.trim());
-  const { items, total, pages, loading, error: loadError, reload: load } = useCatalog(api, {
+  const { items, total, pages, loading, error: loadError, reload } = useCatalog(api, {
     page, search: deferredSearch, category, includeInactive: true, includeArchived,
   });
   useEffect(() => { setPage(0); }, [deferredSearch, category, includeArchived]);
-  const categories = useMemo(() => catalogCategories(items), [items]);
+  const categoryDirectory = useResource(signal => api.catalogCategories(true, includeArchived, signal), [api, includeArchived]);
+  const categories = categoryDirectory.data ?? [];
+  const load = async () => { await Promise.all([reload(), categoryDirectory.refresh()]); };
   const displayedItems = useMemo(() => filterCatalogItems(items, { search: "", category: "", includeArchived: true }), [items]);
   const groups = useMemo(() => groupCatalogItems(displayedItems), [displayedItems]);
   const priceCalculation = useMemo(() => { try { return calculateCatalogPrice(effectiveCosts(form)); } catch { return null; } }, [form]);
@@ -215,7 +218,8 @@ export function CatalogManager({ api }: { api: SalesApi }) {
       <div className="catalog-manager__heading"><div><h2>Partidas registradas</h2><p>Organizadas por capítulos para localizar y mantener cada partida con rapidez.</p></div>{!loading && !loadError && <span>{total} {total === 1 ? "partida" : "partidas"}</span>}</div>
       <div className="catalog-manager__filters">
         <label>Buscar partida<input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Referencia, descripción o sinónimo" /></label>
-        <label>Categoría<select value={category} onChange={event => setCategory(event.target.value)}><option value="">Todas las categorías</option>{categories.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
+        <label>Categoría<select value={category} onChange={event => setCategory(event.target.value)}><option value="">Todas las categorías</option>{[...new Set([...categories, ...(category ? [category] : [])])].map(value => <option key={value} value={value}>{value}</option>)}</select></label>
+        {categoryDirectory.error && <p role="alert">No se pudieron cargar las categorías. <Button small variant="ghost" onClick={() => void categoryDirectory.refresh()}>Reintentar</Button></p>}
         <label className="catalog-manager__archived"><input type="checkbox" checked={includeArchived} onChange={event => setIncludeArchived(event.target.checked)} /> Incluir archivadas</label>
         {(search || category || includeArchived) && <Button small variant="ghost" onClick={() => { setSearch(""); setCategory(""); setIncludeArchived(false); setPage(0); }}>Limpiar filtros</Button>}
       </div>

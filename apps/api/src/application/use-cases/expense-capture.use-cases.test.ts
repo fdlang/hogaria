@@ -28,6 +28,23 @@ function setup(actor: User = admin, file: ProjectFile = {
 }
 
 describe("ExpenseCaptureUseCases", () => {
+  it("reuses categories saved in a review and normalizes case and spacing", async () => {
+    const { useCases } = setup();
+    const capture = await useCases.create(admin.id, { projectId: 7, fileId: 9 });
+    await useCases.saveReview(admin.id, 7, capture.id, {
+      expectedRevision: 1, supplierName: "Proveedor", documentKind: "expense_receipt", baseCents: 100, taxCents: 21,
+      lines: [
+        { description: "Guantes", category: "  Protección  laboral ", grossCents: 60 },
+        { description: "Gafas", category: "protección laboral", grossCents: 61 },
+      ],
+    });
+    const names = await useCases.categories(admin.id);
+    expect(names.filter(name => /protección/i.test(name))).toEqual(["Protección laboral"]);
+    await expect(useCases.list(admin.id, { projectId: 7 })).resolves.toMatchObject({
+      items: [{ reviewLines: [{ category: "Protección laboral" }, { category: "Protección laboral" }] }],
+    });
+    await expect(setup(client).useCases.categories(client.id)).rejects.toBeInstanceOf(ForbiddenError);
+  });
   it("returns an explicit private analysis as an unpersisted suggestion", async () => {
     const proposal: ExpenseSuggestion = { supplierName: "Proveedor", documentKind: "expense_receipt", baseCents: null, taxCents: null, grossCents: 121,
       lines: [{ description: "Broca", category: "tools", grossCents: 121 }] };

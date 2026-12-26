@@ -8,6 +8,11 @@ type Request = HttpRequest & { actorId: number; query: Record<string, string>; p
 
 export function expenseCaptureController(useCases: ExpenseCaptureUseCases) {
   return {
+    categories: async (request: Request): Promise<HttpResponse> => {
+      try {
+        return { status: 200, headers: { "Cache-Control": "no-store" }, body: await useCases.categories(request.actorId) };
+      } catch (error) { return toHttpError(error); }
+    },
     analysisAvailability: async (request: Request): Promise<HttpResponse> => {
       try {
         return { status: 200, headers: { "Cache-Control": "no-store" }, body: await useCases.analysisAvailability(request.actorId) };

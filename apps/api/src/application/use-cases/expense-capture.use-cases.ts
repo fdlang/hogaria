@@ -4,6 +4,9 @@ import type { IProjectRepository, IUserRepository } from "@reformapro/domain/rep
 import type { IFileRepository, IFileStorage } from "./file.use-cases.js";
 import { ExpenseAnalysisError, type ExpenseAnalyzer, type ExpenseCaptureStore } from "./expense-capture.ports.js";
 import type { ICooldownGate } from "./solicitud.use-cases.js";
+import { normalizeExpenseCategory, EXPENSE_CATEGORIES, EXPENSE_CATEGORY_LABELS } from "@reformapro/domain";
+
+const categoryKey = (name: string) => name.toLocaleLowerCase("es");
 
 const SUPPORTED_DOCUMENT_MIMES = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
 const analysisMessages: Record<ExpenseAnalysisError["reason"], string> = {
@@ -43,6 +46,20 @@ export class ExpenseCaptureUseCases {
   async analysisAvailability(actorId: number) {
     await this.admin(actorId);
     return { enabled: Boolean(this.analysis) };
+  }
+  async categories(actorId: number) {
+    await this.admin(actorId);
+    return [...new Set((await this.categoryNames()).values())];
+  }
+
+  private async categoryNames() {
+    const names = new Map<string, string>(EXPENSE_CATEGORIES.map(value => [value, value]));
+    for (const value of EXPENSE_CATEGORIES) names.set(categoryKey(EXPENSE_CATEGORY_LABELS[value]), value);
+    for (const raw of (await this.store.categories()).sort((a, b) => a.localeCompare(b, "es"))) {
+      const name = normalizeExpenseCategory(raw);
+      if (name && !names.has(categoryKey(name))) names.set(categoryKey(name), name);
+    }
+    return names;
   }
 
   async suggest(actorId: number, projectId: number, id: string, input: Record<string, unknown>) {
@@ -126,11 +143,17 @@ export class ExpenseCaptureUseCases {
       typeof taxCents !== "number" || !Number.isSafeInteger(taxCents) || taxCents < 0 || !Array.isArray(lines) || lines.length > 100) {
       throw new ValidationError("Revisa los importes y los conceptos");
     }
+    const categoryNames = await this.categoryNames();
     const reviewLines = lines.map((line: unknown) => {
       if (!line || typeof line !== "object") throw new ValidationError("Concepto inválido");
       const { description, category, grossCents } = line as ExpenseReviewLine;
       if (typeof description !== "string") throw new ValidationError("Descripción inválida");
-      return { description: description.trim(), category, grossCents };
+      const name = normalizeExpenseCategory(category);
+      if (!name) throw new ValidationError("Introduce una categoría válida de hasta 80 caracteres");
+      const key = categoryKey(name);
+      const canonical = categoryNames.get(key) ?? name;
+      categoryNames.set(key, canonical);
+      return { description: description.trim(), category: canonical, grossCents };
     });
     let grossCents: number;
     try { grossCents = expenseReviewTotal(reviewLines); }

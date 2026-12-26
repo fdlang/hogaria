@@ -132,6 +132,10 @@ function assertActivatable(item: Pick<CatalogItem, "salePrice" | "costBreakdown"
 }
 
 export class CatalogUseCases {
+  async categories(actorId: number, includeInactive: boolean, includeArchived: boolean) {
+    assertAdmin(await this.users.findById(actorId));
+    return (await this.catalog.categories(includeInactive, includeInactive && includeArchived)).sort((a, b) => a.localeCompare(b, "es"));
+  }
   constructor(private readonly users: IUserRepository, private readonly catalog: ICatalogRepository) {}
   async list(actorId: number, includeInactive = false) { assertAdmin(await this.users.findById(actorId)); return this.catalog.findAll(includeInactive); }
   async search(actorId: number, query: import("@reformapro/domain/repositories").CatalogSearchQuery) {

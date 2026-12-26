@@ -116,8 +116,9 @@ export function SalesPipeline({
     const result = await api.catalogSearch(search, references, 0, references.length ? Math.min(50, Math.max(12, references.length)) : 12);
     return groupCatalogItems(result.items);
   }, [api]);
-  const browseCatalogItems = useCallback(async (page: number) => {
-    const result = await api.catalogSearch("", [], page, 50);
+  const loadCatalogCategories = useCallback(() => api.catalogCategories(), [api]);
+  const browseCatalogItems = useCallback(async (page: number, category?: string) => {
+    const result = await api.catalogSearch("", [], page, 50, category);
     return { categories: groupCatalogItems(result.items), total: result.total, page: result.page, pages: result.pages };
   }, [api]);
   const [step, setStep] = useState(recoveredDraft?.step ?? 0);
@@ -1016,7 +1017,7 @@ export function SalesPipeline({
       >
         <p className="catalog-picker-modal__intro">Busca una partida y añádela en un clic. Los precios mostrados no incluyen IVA.</p>
         {catalogNotice && <p className="estimate-catalog-notice" role="status">{catalogNotice}</p>}
-        <CatalogPicker loadItems={loadCatalogItems} browseItems={browseCatalogItems} onPickItem={addCatalogItem} onImportTemplate={importCatalogTemplate} />
+        <CatalogPicker loadItems={loadCatalogItems} browseItems={browseCatalogItems} loadCategories={loadCatalogCategories} onPickItem={addCatalogItem} onImportTemplate={importCatalogTemplate} />
       </Modal>
       <Modal
         open={retiring !== null}

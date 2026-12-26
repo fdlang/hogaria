@@ -20,6 +20,18 @@ async function setup() {
 }
 
 describe("CatalogUseCases — administración exclusiva", () => {
+  it("lists categories independently of the current page and respects archived visibility", async () => {
+    const { admin, client, catalog } = await setup();
+    await catalog.create(admin.id, input);
+    const late = await catalog.create(admin.id, { ...input, reference: "ZZZ-001", category: "Ventilación" });
+    const page = await catalog.search(admin.id, { page: 0, limit: 1, search: "", includeInactive: true });
+    expect(page.items.map(row => row.category)).toEqual(["Demoliciones"]);
+    await expect(catalog.categories(admin.id, true, false)).resolves.toEqual(["Demoliciones", "Ventilación"]);
+    await catalog.archive(admin.id, late.id, late.updatedAt.toISOString());
+    await expect(catalog.categories(admin.id, true, false)).resolves.toEqual(["Demoliciones"]);
+    await expect(catalog.categories(admin.id, true, true)).resolves.toEqual(["Demoliciones", "Ventilación"]);
+    await expect(catalog.categories(client.id, true, true)).rejects.toBeInstanceOf(ForbiddenError);
+  });
   it("rechaza a usuarios que no son administradores", async () => {
     const { client, catalog } = await setup();
     await expect(catalog.create(client.id, input)).rejects.toBeInstanceOf(ForbiddenError);
