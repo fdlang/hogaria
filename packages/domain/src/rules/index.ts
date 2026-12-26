@@ -497,11 +497,19 @@ const RULE_DEFINITIONS = [
   },
   {
     id: "HOG-FIN-014", description: "Administración compara por obra y categoría el presupuesto de costes aprobado vigente, los compromisos aprobados y los costes contabilizados, en euros sin IVA. La desviación se calcula para categorías presupuestadas.", origin: "business", owner: "administracion", reviewedAt: "2026-12-26",
-    assumption: "Los compromisos pueden solaparse con el coste contabilizado. Si el desglose de un justificante no permite atribuir su base íntegra a una categoría, la base se presenta en una fila sin categoría asignable.",
+    assumption: "Los compromisos pueden solaparse con el coste contabilizado. La base se atribuye según el desglose revisado o la categoría única del justificante. Si falta un desglose válido y hay varias categorías, se presenta como no asignable.",
     validScale: "Control interno de una obra en EUR. Tratamiento contable a validar por gestor.", validFrom: "2026-12-26", validUntil: null, nextReview: "2027-03-26", externalValidation: "gestor",
     metrics: [metric("cost_comparison_unclassified_cents", "Coste contabilizado sin categoría asignable", "database")],
-    implementation: ["packages/domain/src/project-finance.ts", "apps/api/src/infrastructure/database/postgresProjectFinanceStore.ts", "apps/web/src/features/finance/components/CostComparisonPanel.tsx"],
+    implementation: ["packages/domain/src/project-finance.ts", "packages/domain/src/expense-capture.ts", "apps/api/src/infrastructure/database/postgresProjectFinanceStore.ts", "apps/web/src/features/finance/components/CostComparisonPanel.tsx"],
     tests: ["packages/domain/src/project-finance.test.ts", "apps/api/src/application/use-cases/project-finance.use-cases.test.ts", "apps/api/src/infrastructure/database/project-finance.migration.test.ts"],
+  },
+  {
+    id: "HOG-FIN-015", description: "Administración puede registrar el IVA documental por concepto. Si se aporta el desglose, todos los conceptos deben incluirlo y sus importes deben conciliar con la base y el IVA totales antes de confirmar el gasto.", origin: "business", owner: "administracion", reviewedAt: "2026-12-26",
+    assumption: "El IVA por concepto se introduce consultando el original. La base se obtiene al restarlo del importe con IVA. El histórico sin desglose conserva su base documental.",
+    validScale: "Justificantes en EUR con importes en céntimos. Tratamiento contable a validar por gestor.", validFrom: "2026-12-26", validUntil: null, nextReview: "2027-03-26", externalValidation: "gestor",
+    metrics: [metric("expense_tax_breakdown_coverage", "Justificantes confirmados con IVA por concepto conciliado", "database")],
+    implementation: ["packages/domain/src/expense-capture.ts", "apps/api/src/application/use-cases/expense-capture.use-cases.ts", "apps/web/src/features/finance/components/ExpenseCapturePanel.tsx"],
+    tests: ["packages/domain/src/expense-capture.test.ts", "apps/api/src/infrastructure/database/project-finance.migration.test.ts"],
   },
   {
     id: "HOG-BIL-001", description: "Facturas y cobros usarán estados explícitos y solo transiciones autorizadas cuando se active el módulo.", origin: "legal_fiscal", owner: "administracion", status: "draft",

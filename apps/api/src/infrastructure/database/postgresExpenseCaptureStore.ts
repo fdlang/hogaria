@@ -1,5 +1,5 @@
 import type { Pool, QueryResult } from "pg";
-import { canTransitionExpenseCapture, expenseReviewTotal, isFinancialObligationClassificationValid, type ExpenseCapture } from "@reformapro/domain";
+import { canTransitionExpenseCapture, reconcileExpenseReview, isFinancialObligationClassificationValid, type ExpenseCapture } from "@reformapro/domain";
 import { ConflictError } from "@reformapro/domain/errors";
 import type { ConfirmExpense, ExpenseCapturePageQuery, ExpenseCaptureStore, NewExpenseCapture, ExpenseReview } from "../../application/use-cases/expense-capture.ports.js";
 import type { ProjectFinanceRepository, ProjectFinanceStore } from "../../application/use-cases/project-finance.ports.js";
@@ -32,7 +32,9 @@ async function postReviewedExpense(capture: ExpenseCapture, input: ConfirmExpens
     !capture.reviewedBy || !documentKind || baseCents === null || taxCents === null || grossCents === null) {
     throw new ConflictError("Guarda el desglose vigente antes de confirmar el gasto");
   }
-  if (expenseReviewTotal(capture.reviewLines) !== grossCents || baseCents + taxCents !== grossCents) {
+  try {
+    if (reconcileExpenseReview(capture.reviewLines, baseCents, taxCents) !== grossCents) throw new RangeError();
+  } catch {
     throw new ConflictError("Los importes del justificante no coinciden");
   }
   const party = await finance.party(input.partyId);
@@ -147,10 +149,9 @@ export class PostgresExpenseCaptureStore implements ExpenseCaptureStore {
 }
 
 export class MemoryExpenseCaptureStore implements ExpenseCaptureStore {
-  categoryForExpense(obligationId: string): string | null {
-    const expense = [...this.items.values()].find(item => item.obligationId === obligationId && item.status === "approved");
-    const names = new Map(expense?.reviewLines.map(line => [line.category.trim().toLocaleLowerCase("es"), line.category.trim()]));
-    return names.size === 1 ? ([...names.values()][0] || null) : null;
+  reviewedLinesForExpense(projectId: number, obligationId: string): ExpenseCapture["reviewLines"] {
+    const matches = [...this.items.values()].filter(item => item.projectId === projectId && item.obligationId === obligationId && item.status === "approved");
+    return matches.length === 1 ? matches[0]!.reviewLines : [];
   }
   async categories() {
     return [...this.items.values()].filter(item => item.status === "review_required" || item.status === "approved")

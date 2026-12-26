@@ -53,6 +53,7 @@ export interface ExpenseReviewLine {
   description: string;
   category: string;
   grossCents: number;
+  taxCents?: number;
 }
 export interface ExpenseSuggestion {
   supplierName: string | null;
@@ -60,7 +61,40 @@ export interface ExpenseSuggestion {
   baseCents: number | null;
   taxCents: number | null;
   grossCents: number | null;
-  lines: Array<Omit<ExpenseReviewLine, "grossCents" | "category"> & { grossCents: number | null; category: ExpenseCategory }>;
+  lines: Array<Omit<ExpenseReviewLine, "grossCents" | "category" | "taxCents"> & { grossCents: number | null; category: ExpenseCategory }>;
+}
+
+/** HOG-FIN-015. Internal cost attribution from reviewed amounts. Business
+ * origin, effective 2026-12-26, review 2027-03-26. */
+export function reconcileExpenseReview(lines: readonly ExpenseReviewLine[], baseCents: number, taxCents: number): number {
+  const gross = expenseReviewTotal(lines);
+  if (!Number.isSafeInteger(baseCents) || baseCents < 0 || !Number.isSafeInteger(taxCents) || taxCents < 0 ||
+      baseCents + taxCents !== gross) throw new RangeError("Los conceptos deben sumar la base más el IVA del documento");
+  if (lines.some(line => line.taxCents !== undefined)) {
+    let lineTax = 0;
+    for (const [index, line] of lines.entries()) {
+      if (line.taxCents === undefined || !Number.isSafeInteger(line.taxCents) || line.taxCents < 0 || line.taxCents > line.grossCents) {
+        throw new RangeError(`Concepto ${index + 1}: indica un IVA entre cero y su importe con IVA`);
+      }
+      lineTax += line.taxCents;
+    }
+    if (lineTax !== taxCents) throw new RangeError("El IVA de los conceptos debe sumar el IVA del documento");
+  }
+  return gross;
+}
+
+export function expenseNetCosts(baseCents: number, taxCents: number, lines: readonly ExpenseReviewLine[]) {
+  const categories = new Map<string, string>();
+  for (const line of lines) {
+    const category = normalizeExpenseCategory(line?.category);
+    if (category) categories.set(expenseCategoryKey(category), category);
+  }
+  const fallback = [{ category: categories.size === 1 && lines.every(line => normalizeExpenseCategory(line?.category))
+    ? [...categories.values()][0]! : null, cents: baseCents }];
+  if (!lines.length || !lines.every(line => line?.taxCents !== undefined)) return fallback;
+  try { reconcileExpenseReview(lines, baseCents, taxCents); }
+  catch { return fallback; }
+  return lines.map(line => ({ category: line.category, cents: line.grossCents - line.taxCents! }));
 }
 
 /** HOG-FIN-012. Reviewed line amounts must reconcile with the original total. */

@@ -88,9 +88,11 @@ describe("ExpenseCaptureUseCases", () => {
       lines: [{ description: "Broca", category: "tools", grossCents: 1210 }],
     };
     await expect(useCases.saveReview(admin.id, 7, capture.id, { ...input, taxCents: 0 })).rejects.toBeInstanceOf(ValidationError);
-    await useCases.saveReview(admin.id, 7, capture.id, input);
+    await expect(useCases.saveReview(admin.id, 7, capture.id, { ...input, lines: [{ ...input.lines[0]!, taxCents: 211 }] })).rejects.toBeInstanceOf(ValidationError);
+    const detailed = { ...input, lines: [{ ...input.lines[0]!, taxCents: 210 }] };
+    await useCases.saveReview(admin.id, 7, capture.id, detailed);
     await expect(useCases.list(admin.id, { projectId: 7 })).resolves.toMatchObject({
-      items: [{ status: "review_required", grossCents: 1210, reviewLines: input.lines, obligationId: null }],
+      items: [{ status: "review_required", grossCents: 1210, reviewLines: detailed.lines, obligationId: null }],
     });
     await expect(useCases.saveReview(admin.id, 7, capture.id, input)).rejects.toThrow("ha cambiado");
   });

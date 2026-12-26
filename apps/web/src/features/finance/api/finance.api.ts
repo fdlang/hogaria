@@ -140,7 +140,8 @@ function expenseCapture(value: unknown): value is ExpenseCaptureDTO {
     nullableInteger(value.taxCents) && nullableInteger(value.grossCents) && nullableInteger(value.confidenceBasisPoints) &&
     nullableString(value.obligationId) && integer(value.revision) && typeof value.createdAt === "string" && typeof value.updatedAt === "string" &&
     Array.isArray(value.reviewLines) && value.reviewLines.every(line => isRecord(line) && typeof line.description === "string" &&
-      typeof line.category === "string" && line.category.length > 0 && line.category.length <= 80 && integer(line.grossCents));
+      typeof line.category === "string" && line.category.length > 0 && line.category.length <= 80 && integer(line.grossCents) &&
+      (line.taxCents === undefined || (integer(line.taxCents) && Number(line.taxCents) >= 0 && Number(line.taxCents) <= Number(line.grossCents))));
 }
 function summary(value: unknown): ProjectFinancialSummaryDTO {
   const fields = ["contractedRevenueCents", "receivableCents", "customerCreditCents", "committedCostCents", "incurredCostCents", "payableCents", "supplierPrepaymentCents", "currentCashPositionCents"];

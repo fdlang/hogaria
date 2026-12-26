@@ -459,6 +459,24 @@ describe("project finance migration", () => {
       .toBe((comparison.find(row => row.source === "actual" && row.category === null)?.cents ?? 0) + 100);
     expect(mixedComparison).toContainEqual({ category: "tools", source: "actual", cents: 100 });
     expect(mixedComparison).toContainEqual({ category: "General", source: "budget", cents: 9000 });
+    const detailedCapture = { ...capture, id: "00000000-0000-4000-8000-000000000081", fileId: 904, contentSha256: "c".repeat(64) };
+    await database.query("INSERT INTO project_files(id,project_id,payload) VALUES(904,1,$1)", [{
+      nombre: "detallado.jpg", tipo: "image/jpeg", sensitive: true, classification: "reservado", contentSha256: detailedCapture.contentSha256,
+    }]);
+    await captures.add(detailedCapture);
+    await captures.saveReview(1, detailedCapture.id, 1, 1, { ...review, reviewLines: [
+      { description: "Broca", category: "tools", grossCents: 60, taxCents: 10 },
+      { description: "Mortero", category: "materials", grossCents: 61, taxCents: 11 },
+    ] });
+    await captures.confirm({
+      ...expenseConfirmation, id: detailedCapture.id, reference: "TICKET-904",
+      obligationId: "00000000-0000-4000-8000-000000000083", attachmentId: "00000000-0000-4000-8000-000000000084",
+    });
+    const detailed = await store.costComparison(1);
+    expect(detailed).toContainEqual({ category: "tools", source: "actual", cents: 150 });
+    expect(detailed).toContainEqual({ category: "materials", source: "actual", cents: 50 });
+    expect(detailed.filter(row => row.source === "actual").reduce((total, row) => total + row.cents, 0))
+      .toBe(beforeExpense.incurredCostNetCents + 300);
     await database.query("UPDATE projects SET payload=jsonb_set(payload,'{archivedAt}',to_jsonb('2026-12-12T13:00:00.000Z'::text)) WHERE id=1");
     await expect(store.transaction(repository => repository.cancelCostPlanVersion(
       '00000000-0000-4000-8000-000000000028', 4, '2026-12-12T13:01:00.000Z', 'Corrección posterior al archivo',

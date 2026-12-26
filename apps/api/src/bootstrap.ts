@@ -238,7 +238,7 @@ export async function buildApp(): Promise<AppDependencies> {
   const projects: IProjectRepository = pool ? new PostgresProjectRepository(pool) : new InMemoryProjectRepository();
   const audit: IAuditRepository = pool ? new PostgresAuditRepository(pool) : new InMemoryAuditRepository();
   const projectFinanceStore = pool ? new PostgresProjectFinanceStore(pool) : new MemoryProjectFinanceStore(
-    id => expenseCaptureStore instanceof MemoryExpenseCaptureStore ? expenseCaptureStore.categoryForExpense(id) : null,
+    (projectId, id) => expenseCaptureStore instanceof MemoryExpenseCaptureStore ? expenseCaptureStore.reviewedLinesForExpense(projectId, id) : [],
   );
   const expenseCaptureStore: PostgresExpenseCaptureStore | MemoryExpenseCaptureStore = pool
     ? new PostgresExpenseCaptureStore(pool) : new MemoryExpenseCaptureStore(projectFinanceStore);

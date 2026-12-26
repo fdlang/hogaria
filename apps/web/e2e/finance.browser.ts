@@ -88,6 +88,7 @@ test("reads a synthetic receipt locally with OpenAI disabled", async ({ page }) 
   const payload = Buffer.from(image, "base64");
   const externalRequests: string[] = [];
   let suggestionsRequested = 0;
+  const savedReviews: unknown[] = [];
   await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
   await page.route("**/*", route => {
     if (new URL(route.request().url()).origin === "http://127.0.0.1:4179") return route.continue();
@@ -107,6 +108,10 @@ test("reads a synthetic receipt locally with OpenAI disabled", async ({ page }) 
     if (path === "/api/files/2/download") return route.fulfill({ contentType: "image/png", body: payload });
     if (path === "/api/finance/expense-captures/analysis-availability") return route.fulfill({ json: { enabled: false } });
     if (path.endsWith("/suggestion")) suggestionsRequested++;
+    if (path.endsWith("/expense-captures/capture-1/review")) {
+      savedReviews.push(route.request().postDataJSON());
+      return route.fulfill({ status: 204 });
+    }
     if (path === "/api/finance/expense-captures") return route.fulfill({ json: financePage([{
       id: "capture-1", projectId: 7, fileId: 2, fileName: "ticket.png", mimeType: "image/png", status: "pending_analysis",
       category: null, documentKind: null, supplierName: null, documentNumber: null, issuedOn: null, baseCents: null, taxCents: null,
@@ -126,6 +131,17 @@ test("reads a synthetic receipt locally with OpenAI disabled", async ({ page }) 
   await expect(page.getByRole("combobox", { name: "Categoría", exact: true })).toHaveValue("tools");
   await page.getByText("Ver texto reconocido", { exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Texto reconocido del justificante" })).toHaveValue(/Broca/i);
+  await page.getByRole("checkbox", { name: "Desglosar base e IVA por concepto" }).check();
+  const lineTax = page.getByLabel("IVA del concepto (€)", { exact: true });
+  await expect(lineTax).toHaveValue("");
+  await lineTax.fill("0");
+  await page.getByRole("button", { name: "Guardar desglose" }).click();
+  await expect(page.getByText("El IVA de los conceptos debe sumar el IVA del documento")).toBeVisible();
+  expect(savedReviews).toHaveLength(0);
+  await lineTax.fill("2,10");
+  await expect(page.getByText(/^Base sin IVA 10,00/)).toBeVisible();
+  await page.getByRole("button", { name: "Guardar desglose" }).click();
+  await expect.poll(() => savedReviews).toMatchObject([{ lines: [{ grossCents: 1210, taxCents: 210 }] }]);
   expect(suggestionsRequested).toBe(0);
   expect(externalRequests.filter(url => !url.includes("fonts.googleapis.com") && !url.includes("fonts.gstatic.com"))).toEqual([]);
 });

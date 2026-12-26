@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { EXPENSE_CATEGORIES, EXPENSE_CATEGORY_LABELS as categoryLabels, normalizeExpenseCategory, type ExpenseCategory } from "@reformapro/domain";
+import { EXPENSE_CATEGORIES, EXPENSE_CATEGORY_LABELS as categoryLabels, normalizeExpenseCategory, reconcileExpenseReview, type ExpenseCategory } from "@reformapro/domain";
 import type { ProjectDTO } from "@/features/projects/api/projects.api";
 import type { FilesApi } from "@/features/files/api/files.api";
 import { useResource } from "@/shared/hooks/useResource";
@@ -113,7 +113,7 @@ function ConfirmExpenseModal({ item, api, onClose, onPosted }: {
 }
 
 const euros = (cents: number | null) => cents === null ? "" : (cents / 100).toFixed(2);
-const emptyLine = () => ({ description: "", category: "materials", amount: "", creatingCategory: false });
+const emptyLine = () => ({ description: "", category: "materials", amount: "", tax: "", creatingCategory: false });
 const newCategoryOption = "";
 
 function ExpenseReviewModal({ item, filesApi, api, archived, onClose, onSaved }: {
@@ -124,8 +124,9 @@ function ExpenseReviewModal({ item, filesApi, api, archived, onClose, onSaved }:
   const [base, setBase] = useState(euros(item.baseCents));
   const [tax, setTax] = useState(euros(item.taxCents));
   const [lines, setLines] = useState(item.reviewLines.length ? item.reviewLines.map(line => ({
-    description: line.description, category: line.category, amount: euros(line.grossCents), creatingCategory: false,
+    description: line.description, category: line.category, amount: euros(line.grossCents), tax: euros(line.taxCents ?? null), creatingCategory: false,
   })) : [emptyLine()]);
+  const [detailTax, setDetailTax] = useState(item.reviewLines.some(line => line.taxCents !== undefined));
   const [saving, setSaving] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [analysisProgress, setAnalysisProgress] = useState("");
@@ -146,6 +147,7 @@ function ExpenseReviewModal({ item, filesApi, api, archived, onClose, onSaved }:
     setAnalyzing(true); setError(""); setRecognizedText("");
     setAnalysisProgress(source === "local" ? "Preparando lectura local…" : "Preparando análisis con OpenAI…");
     try {
+      if (lines.some(line => line.tax.trim()) && !await confirm({ title: "Volver a leer el justificante", message: "La lectura puede reemplazar los conceptos y el IVA que has introducido. Continúa si quieres volver a revisarlos.", confirmLabel: "Volver a leer" })) return;
       if (source === "openai" && !await confirm({ title: "Leer justificante con OpenAI", message: "Se enviará el archivo original a la API de OpenAI. La propuesta rellenará este formulario. Revisa cada importe antes de guardar.", confirmLabel: "Enviar y analizar" })) return;
       const readLocal = async () => {
         const { readExpenseImage } = await import("../expense-ocr");
@@ -165,7 +167,7 @@ function ExpenseReviewModal({ item, filesApi, api, archived, onClose, onSaved }:
       if (proposal.baseCents !== null) setBase(euros(proposal.baseCents));
       if (proposal.taxCents !== null) setTax(euros(proposal.taxCents));
       if (proposal.lines.length) setLines(proposal.lines.map(line => ({
-        description: line.description, category: line.category, amount: euros(line.grossCents), creatingCategory: false,
+        description: line.description, category: line.category, amount: euros(line.grossCents), tax: "", creatingCategory: false,
       })));
       setDetectedTotal(proposal.grossCents); setSuggested(source);
     } catch (cause) {
@@ -217,6 +219,17 @@ function ExpenseReviewModal({ item, filesApi, api, archived, onClose, onSaved }:
       }
       setSaving(true); setError("");
       try {
+        if (!detailTax && (lines.some(line => line.tax.trim()) || item.reviewLines.some(line => line.taxCents !== undefined)) &&
+          !await confirm({ title: "Quitar el desglose de IVA", message: "Se conservarán los totales del justificante. Si contiene varias categorías, su base quedará sin categoría asignable.", confirmLabel: "Quitar desglose" })) return;
+        const reviewLines = lines.map((line, index) => {
+          const tax = detailTax ? eurosToCents(line.tax) : null;
+          if (detailTax && tax === null) throw new Error(`Concepto ${index + 1}: indica su importe de IVA, incluido 0 cuando corresponda.`);
+          return {
+            description: line.description, category: line.category, grossCents: amounts[index]!,
+            ...(tax === null ? {} : { taxCents: tax }),
+          };
+        });
+        reconcileExpenseReview(reviewLines, baseCents, taxCents);
         const existingNames = new Set([...categories, ...Object.values(categoryLabels)].map(name => name.toLocaleLowerCase("es")));
         const additions = [...new Set(newNames.filter(name => name !== null && !existingNames.has(name.toLocaleLowerCase("es"))))];
         if (additions.length && !await confirm({ title: "Crear categorías de gasto", message: `Se añadirán al guardar el desglose: ${additions.join(", ")}.`, confirmLabel: "Crear y guardar" })) return;
@@ -225,9 +238,7 @@ function ExpenseReviewModal({ item, filesApi, api, archived, onClose, onSaved }:
           if (!accepted) return;
         }
         await api.saveExpenseReview(item.projectId, item.id, { expectedRevision: item.revision, supplierName: supplier,
-          documentKind: kind, baseCents, taxCents, lines: lines.map((line, index) => ({
-            description: line.description, category: line.category, grossCents: amounts[index]!,
-          })) });
+          documentKind: kind, baseCents, taxCents, lines: reviewLines });
         onSaved();
       } catch (cause) { setError((cause as Error).message); }
       finally { setSaving(false); }
@@ -252,7 +263,12 @@ function ExpenseReviewModal({ item, filesApi, api, archived, onClose, onSaved }:
         </select></label>
         <label>Base (€)<input required inputMode="decimal" value={base} onChange={event => setBase(event.target.value)} /></label>
         <label>IVA (€)<input required inputMode="decimal" value={tax} onChange={event => setTax(event.target.value)} /></label>
-        {lines.map((line, index) => <fieldset key={index} className="finance-expense-fields">
+        {!readOnly && <label><span><input type="checkbox" checked={detailTax} onChange={event => setDetailTax(event.target.checked)} /> Desglosar base e IVA por concepto</span></label>}
+        {!readOnly && detailTax && <p>Introduce el IVA de cada concepto según el original. La base se calcula a partir del importe con IVA.</p>}
+        {lines.map((line, index) => {
+          const gross = eurosToCents(line.amount);
+          const vat = eurosToCents(line.tax);
+          return <fieldset key={index} className="finance-expense-fields">
           <legend>Concepto {index + 1}</legend>
           <label>Descripción<input required maxLength={240} value={line.description} onChange={event => updateLine(index, { description: event.target.value })} /></label>
           <label>Categoría<select value={line.creatingCategory ? newCategoryOption : line.category}
@@ -264,8 +280,12 @@ function ExpenseReviewModal({ item, filesApi, api, archived, onClose, onSaved }:
             <input required maxLength={80} value={line.category} onChange={event => updateLine(index, { category: event.target.value })} />
           </label>}
           <label>Importe con IVA (€)<input required inputMode="decimal" value={line.amount} onChange={event => updateLine(index, { amount: event.target.value })} /></label>
+          {detailTax && <>
+            <label>IVA del concepto (€)<input inputMode="decimal" value={line.tax} onChange={event => updateLine(index, { tax: event.target.value })} /></label>
+            <p>Base sin IVA {gross !== null && vat !== null && vat <= gross ? formatMoney((gross - vat) / 100) : "—"}</p>
+          </>}
           {!readOnly && lines.length > 1 && <Button type="button" small variant="ghost" onClick={() => setLines(current => current.filter((_, position) => position !== index))}>Quitar concepto</Button>}
-        </fieldset>)}
+        </fieldset>; })}
         {!readOnly && <Button type="button" variant="ghost" disabled={lines.length >= 100} onClick={() => setLines(current => [...current, emptyLine()])}>Añadir concepto</Button>}
       </fieldset>
       {error && <p role="alert">{error}</p>}

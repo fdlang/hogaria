@@ -1,4 +1,4 @@
-import { EXPENSE_CAPTURE_STATUSES, expenseReviewTotal, isExpenseCaptureHash, type ExpenseCaptureStatus, type ExpenseReviewLine } from "@reformapro/domain";
+import { EXPENSE_CAPTURE_STATUSES, reconcileExpenseReview, isExpenseCaptureHash, type ExpenseCaptureStatus, type ExpenseReviewLine } from "@reformapro/domain";
 import { ConflictError, ForbiddenError, NotFoundError, RateLimitError, ValidationError } from "@reformapro/domain/errors";
 import type { IProjectRepository, IUserRepository } from "@reformapro/domain/repositories";
 import type { IFileRepository, IFileStorage } from "./file.use-cases.js";
@@ -144,19 +144,18 @@ export class ExpenseCaptureUseCases {
     const categoryNames = await this.categoryNames();
     const reviewLines = lines.map((line: unknown) => {
       if (!line || typeof line !== "object") throw new ValidationError("Concepto inválido");
-      const { description, category, grossCents } = line as ExpenseReviewLine;
+      const { description, category, grossCents, taxCents: lineTax } = line as ExpenseReviewLine;
       if (typeof description !== "string") throw new ValidationError("Descripción inválida");
       const name = normalizeExpenseCategory(category);
       if (!name) throw new ValidationError("Introduce una categoría válida de hasta 80 caracteres");
       const key = expenseCategoryKey(name);
       const canonical = categoryNames.get(key) ?? name;
       categoryNames.set(key, canonical);
-      return { description: description.trim(), category: canonical, grossCents };
+      return { description: description.trim(), category: canonical, grossCents, ...(lineTax === undefined ? {} : { taxCents: lineTax }) };
     });
     let grossCents: number;
-    try { grossCents = expenseReviewTotal(reviewLines); }
+    try { grossCents = reconcileExpenseReview(reviewLines, baseCents, taxCents); }
     catch (error) { throw new ValidationError((error as Error).message); }
-    if (baseCents + taxCents !== grossCents) throw new ValidationError("Los conceptos deben sumar la base más el IVA del documento");
     await this.store.saveReview(projectId, id, revision, actorId, { supplierName, documentKind, baseCents, taxCents, grossCents, reviewLines });
   }
 

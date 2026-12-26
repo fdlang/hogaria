@@ -29,7 +29,7 @@ export function CostComparisonPanel({ api, projectId, refreshVersion }: {
           </tr>)}</tbody>
         </table>
       </div>
-      <p>La desviación es el coste contabilizado menos el presupuesto. Los gastos sin clasificación y los justificantes con varias categorías figuran como «Sin categoría asignable».</p>
+      <p>La desviación es el coste contabilizado menos el presupuesto. Los justificantes con varias categorías se distribuyen según el desglose revisado. Si falta el desglose, su base figura como «Sin categoría asignable».</p>
     </>}
   </section>;
 }
