@@ -1,5 +1,6 @@
 import {
   calculateCashAllocation,
+  canRecordDocumentPayment,
   compareProjectCosts,
   calculateProjectFinancialSummary,
   reconcileHistoricalFinancialSummary,
@@ -720,54 +721,99 @@ export class ProjectFinanceUseCases {
     const obligationId = uuid(value.obligationId, "obligationId");
     const amountCents = cents(value.amountCents, "amountCents", false);
     const idempotencyKey = text(value.idempotencyKey, "idempotencyKey", 160);
-    return this.store.transaction(async (repository) => {
-      const movement = await repository.movement(movementId);
+    return this.store.transaction(repository => this.allocateWith(repository, actor.id, movementId, obligationId, amountCents, idempotencyKey));
+  }
+
+  async recordDocumentPayment(actorId: number, id: string, input: unknown) {
+    const actor = await this.admin(actorId);
+    const obligationId = uuid(id, "obligationId");
+    const value = record(input);
+    const projectId = positiveId(value.projectId, "projectId");
+    const occurredOn = localDate(value.occurredOn);
+    const amountCents = cents(value.amountCents, "amountCents", false);
+    const method = enumValue(value.method, CASH_METHODS, "method");
+    const reference = optionalText(value.reference, "reference", 200);
+    const idempotencyKey = `document-payment:${uuid(value.idempotencyKey, "idempotencyKey")}`;
+    const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Madrid" }).format(this.clock());
+    if (occurredOn > today) throw new ValidationError("Indica la fecha en la que se realizó el pago", "occurredOn");
+    const project = await this.projects.findById(projectId);
+    if (!project) throw new NotFoundError("Obra");
+
+    return this.store.transaction(async repository => {
       const obligation = await repository.obligation(obligationId);
-      if (!movement || movement.status !== "confirmed") throw new ConflictError("El movimiento no está confirmado");
-      if (!obligation || obligation.status !== "posted") throw new ConflictError("La obligación no está contabilizada");
-      if (movement.partyId !== obligation.partyId) throw new ValidationError("La contraparte no coincide", "partyId");
-      if ((obligation.direction === "receivable" ? "inflow" : "outflow") !== movement.direction) throw new ValidationError("La dirección de cobro o pago no coincide", "direction");
-      const existing = await repository.allocationByIdempotencyKey(idempotencyKey);
-      if (existing) {
-        if (existing.cashMovementId === movement.id && existing.obligationId === obligation.id && existing.amountCents === amountCents && !existing.reversalOf && existing.createdBy === actor.id) return existing;
-        throw new ConflictError("La clave idempotente corresponde a otra conciliación");
+      if (!obligation || obligation.projectId !== projectId) throw new NotFoundError("Obligación financiera");
+      const party = await repository.party(obligation.partyId);
+      if (!party) throw new NotFoundError("Contraparte financiera");
+      const existing = await repository.movementByIdempotencyKey(idempotencyKey);
+      const movementId = uuid(this.newId());
+      if (!existing) {
+        if (project.archivedAt) throw new ConflictError("La obra está archivada");
+        if (party.archivedAt) throw new ConflictError("La contraparte está archivada");
       }
-      await repository.lockAllocationBalances(movement.id, obligation.id);
-      const committedRetry = await repository.allocationByIdempotencyKey(idempotencyKey);
-      if (committedRetry) {
-        if (committedRetry.cashMovementId === movement.id && committedRetry.obligationId === obligation.id && committedRetry.amountCents === amountCents && !committedRetry.reversalOf && committedRetry.createdBy === actor.id) return committedRetry;
-        throw new ConflictError("La clave idempotente corresponde a otra conciliación");
-      }
-      const [movementAllocated, obligationAllocated] = await Promise.all([
-        repository.allocatedToMovement(movement.id), repository.allocatedToObligation(obligation.id),
-      ]);
-      const movementAvailableCents = movement.amountCents - movementAllocated;
-      const obligationOutstandingCents = obligation.grossCents - obligationAllocated;
-      if (movementAvailableCents < 0 || obligationOutstandingCents < 0) {
-        throw new ConflictError("Los saldos conciliados no son coherentes. Revisa el historial antes de continuar.");
-      }
-      if (amountCents > movementAvailableCents) {
-        throw new ValidationError("El importe supera el saldo disponible del cobro o pago", "amountCents");
-      }
-      if (amountCents > obligationOutstandingCents) {
-        throw new ValidationError("El importe supera el saldo pendiente del documento", "amountCents");
-      }
-      try {
-        calculateCashAllocation({
-          movementAmountCents: movement.amountCents,
-          previouslyAllocatedCents: movementAllocated,
-          allocations: [{ documentId: obligation.id, amountCents, outstandingCents: obligationOutstandingCents }],
-        });
-      } catch (error) {
-        if (error instanceof RangeError) {
-          throw new ConflictError("La conciliación ha cambiado. Actualiza los datos antes de continuar.");
-        }
-        throw error;
-      }
-      return repository.addAllocation({
-        id: uuid(this.newId()), idempotencyKey, cashMovementId: movement.id, obligationId: obligation.id,
-        amountCents, reversalOf: null, reason: null, createdBy: actor.id,
+      const movement = existing ?? await repository.addMovement({
+        id: movementId, partyId: party.id, direction: "outflow", occurredOn, amountCents, currency: "EUR",
+        method, reference, status: "draft", idempotencyKey, createdBy: actor.id,
       });
+      if (existing || movement.id !== movementId) {
+        const allocation = await repository.allocationByIdempotencyKey(idempotencyKey);
+        if (movement.partyId === party.id && movement.direction === "outflow" && movement.occurredOn === occurredOn &&
+          movement.amountCents === amountCents && movement.method === method && movement.reference === reference &&
+          movement.createdBy === actor.id && allocation?.cashMovementId === movement.id &&
+          allocation.obligationId === obligationId && allocation.amountCents === amountCents &&
+          allocation.createdBy === actor.id && !allocation.reversalOf) return allocation;
+        throw new ConflictError("La clave idempotente corresponde a otro pago");
+      }
+      await repository.transitionMovement(movement.id, movement.revision, "confirmed", this.now());
+      return this.allocateWith(repository, actor.id, movement.id, obligationId, amountCents, idempotencyKey, true);
+    });
+  }
+
+  private async allocateWith(repository: ProjectFinanceRepository, actorId: number, movementId: string, obligationId: string, amountCents: number, idempotencyKey: string, documentPayment = false) {
+    await repository.lockAllocationBalances(movementId, obligationId);
+    const movement = await repository.movement(movementId);
+    const obligation = await repository.obligation(obligationId);
+    if (!movement || movement.status !== "confirmed") throw new ConflictError("El movimiento no está confirmado");
+    if (!obligation || obligation.status !== "posted") throw new ConflictError("La obligación no está contabilizada");
+    if (movement.partyId !== obligation.partyId) throw new ValidationError("La contraparte no coincide", "partyId");
+    if ((obligation.direction === "receivable" ? "inflow" : "outflow") !== movement.direction) throw new ValidationError("La dirección de cobro o pago no coincide", "direction");
+    const existing = await repository.allocationByIdempotencyKey(idempotencyKey);
+    if (existing) {
+      if (existing.cashMovementId === movement.id && existing.obligationId === obligation.id && existing.amountCents === amountCents && !existing.reversalOf && existing.createdBy === actorId) return existing;
+      throw new ConflictError("La clave idempotente corresponde a otra conciliación");
+    }
+    const [movementAllocated, obligationAllocated] = await Promise.all([
+      repository.allocatedToMovement(movement.id), repository.allocatedToObligation(obligation.id),
+    ]);
+    const movementAvailableCents = movement.amountCents - movementAllocated;
+    const obligationOutstandingCents = obligation.grossCents - obligationAllocated;
+    if (movementAvailableCents < 0 || obligationOutstandingCents < 0) {
+      throw new ConflictError("Los saldos conciliados no son coherentes. Revisa el historial antes de continuar.");
+    }
+    if (documentPayment && !canRecordDocumentPayment(obligation, obligationAllocated)) {
+      throw new ConflictError("El documento ya no tiene un pago pendiente.");
+    }
+    if (amountCents > movementAvailableCents) {
+      throw new ValidationError("El importe supera el saldo disponible del cobro o pago", "amountCents");
+    }
+    if (amountCents > obligationOutstandingCents) {
+      if (documentPayment) throw new ConflictError("El importe supera el saldo pendiente del documento. Consulta el saldo actualizado.");
+      throw new ValidationError("El importe supera el saldo pendiente del documento", "amountCents");
+    }
+    try {
+      calculateCashAllocation({
+        movementAmountCents: movement.amountCents,
+        previouslyAllocatedCents: movementAllocated,
+        allocations: [{ documentId: obligation.id, amountCents, outstandingCents: obligationOutstandingCents }],
+      });
+    } catch (error) {
+      if (error instanceof RangeError) {
+        throw new ConflictError("La conciliación ha cambiado. Actualiza los datos antes de continuar.");
+      }
+      throw error;
+    }
+    return repository.addAllocation({
+      id: uuid(this.newId()), idempotencyKey, cashMovementId: movement.id, obligationId: obligation.id,
+      amountCents, reversalOf: null, reason: null, createdBy: actorId,
     });
   }
 

@@ -53,6 +53,7 @@ export interface NewFinancialObligationInput { projectId: number; partyId: strin
 export type CashMethod = "transfer" | "cash" | "card" | "direct_debit" | "other";
 export interface NewCashMovementInput { partyId: string; direction: "inflow" | "outflow"; occurredOn: string; amountCents: number; method: CashMethod; reference?: string; idempotencyKey: string; }
 export interface NewCashAllocationInput { movementId: string; obligationId: string; amountCents: number; idempotencyKey: string; }
+export type DocumentPaymentInput = Omit<NewCashMovementInput, "partyId" | "direction"> & { projectId: number };
 export interface CashAllocationDTO { id: string; cashMovementId: string; obligationId: string; amountCents: number; reversalOf: string | null; reason: string | null; createdAt: string; }
 export interface CashAllocationHistoryDTO extends CashAllocationDTO { projectId: number; projectName?: string | null; obligationSourceId: string; reversed: boolean; reversalReason: string | null; }
 export interface FinancialMutationDTO { id: string; status: string; revision: number; }
@@ -334,6 +335,9 @@ export class FinanceApi {
   }
   async allocate(input: NewCashAllocationInput): Promise<CashAllocationDTO> {
     return allocation(await this.http.post("/finance/allocations", input));
+  }
+  async recordDocumentPayment(id: string, input: DocumentPaymentInput): Promise<CashAllocationDTO> {
+    return allocation(await this.http.post(`/finance/obligations/${id}/payments`, input));
   }
   async allocations(movementId: string, pageNumber = 1, signal?: AbortSignal): Promise<FinancePage<CashAllocationHistoryDTO>> {
     return page(await this.http.get(`/finance/allocations?${params({ movementId, page: pageNumber, limit: 20 })}`, signal), allocationHistory, "el histórico de conciliaciones");

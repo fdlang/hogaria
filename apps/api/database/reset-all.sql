@@ -4,9 +4,7 @@ BEGIN;
 DROP TABLE IF EXISTS account_access_outbox CASCADE;
 DROP TABLE IF EXISTS
   expense_capture_reclassifications,
-  expense_capture_reclassifications,
   expense_captures,
-  financial_attachments,
   financial_attachments,
   cash_allocations,
   cash_movements,
@@ -42,4 +40,9 @@ DROP TABLE IF EXISTS
   users,
   schema_migrations
 CASCADE;
+DROP FUNCTION IF EXISTS
+  validate_financial_attachment(),
+  guard_financial_attachment_history(),
+  validate_expense_capture_file(),
+  guard_expense_capture_original();
 COMMIT;

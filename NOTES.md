@@ -1,7 +1,7 @@
 - Estado: categorías de gasto y comparativa económica por obra implementadas en local, pendientes de publicar.
 - Migraciones pendientes de publicar: `project-finance-due-dates.sql` y `project-finance-expense-reclassifications.sql`.
 - Justificantes: administración sube un original privado a una obra, guarda el desglose y confirma el gasto para incorporarlo al coste real.
-- Caja: Administración puede registrar una devolución y conciliarla con un saldo a favor del cliente. El pago de justificantes se registra y concilia por separado.
+- Caja: Administración registra pagos realizados, totales o parciales, desde Documentos o Pagos pendientes. Hogaria confirma y concilia el movimiento en una operación. Los justificantes enlazan a su documento. Regla `HOG-FIN-019`.
 - OCR local: el lector conserva importes legibles en tickets de Obramat con lectura parcial y deja pendientes los importes dudosos. La revisión manual sigue siendo obligatoria.
 - PDF: revisión manual u OpenAI opcional si está configurado; el envío requiere confirmación por archivo.
 - OpenAI: se conserva `OPENAI_API_KEY`; con `EXPENSE_AI_ENABLED=false` queda disponible solo la lectura local para fotos.
@@ -10,7 +10,7 @@
 - Reglas: `HOG-FIN-012` cubre lectura y confirmación, `HOG-FIN-013` categorías y `HOG-FIN-014` la comparativa económica.
 - Comparativa: administración consulta presupuesto aprobado vigente, compromisos aprobados y costes contabilizados sin IVA. La desviación se calcula en categorías presupuestadas.
 - Justificantes mixtos: el desglose opcional de IVA por concepto permite atribuir bases conciliadas. Sin desglose, conservan su base íntegra en «Sin categoría asignable». Regla `HOG-FIN-015`.
-- Pendiente: comprobar categorías y OCR con justificantes reales tras publicar los cambios.
+- Estabilización: protegidos los cambios sin guardar en justificantes y verificada la reconstrucción tras reinicio local. Pendiente comprobar categorías y OCR con justificantes reales.
 - Alertas visuales en la comparativa: sobrecoste contabilizado, gasto sin partida aprobada y gasto sin categoría asignable. Regla `HOG-FIN-016`.
 - Calendario: vencimientos explícitos con historial. Ante una edición simultánea se puede consultar la fecha vigente y conservar la propuesta antes de volver a guardar. Regla `HOG-FIN-017`.
 - Reclasificación: administración puede consultar el desglose original y los conceptos de cada revisión, con autor, fecha y motivo. Regla `HOG-FIN-018`. Validación contable por el gestor pendiente.

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   calculateCashAllocation,
+  canRecordDocumentPayment,
   calculateProjectCashForecast,
   calculateProjectFinancialSummary,
   compareProjectCosts,
@@ -22,6 +23,15 @@ import {
 } from "./project-finance.js";
 
 describe("project financial governance", () => {
+  it("offers a recorded payment only for a posted payable with a positive balance", () => {
+    const document = { direction: "payable", status: "posted", grossCents: 500 } as const;
+    expect(canRecordDocumentPayment(document, 0)).toBe(true);
+    expect(canRecordDocumentPayment(document, 499)).toBe(true);
+    expect(canRecordDocumentPayment(document, 500)).toBe(false);
+    expect(canRecordDocumentPayment(document, -1)).toBe(false);
+    expect(canRecordDocumentPayment({ ...document, direction: "receivable" }, 0)).toBe(false);
+    expect(canRecordDocumentPayment({ ...document, status: "draft" }, 0)).toBe(false);
+  });
   it("distinguishes calendar days without inferring an absent due date", () => {
     expect(cashDueStatus(null, "2027-01-16")).toBe("undated");
     expect(cashDueStatus("2027-01-15", "2027-01-16")).toBe("overdue");

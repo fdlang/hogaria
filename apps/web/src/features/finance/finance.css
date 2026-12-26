@@ -71,6 +71,7 @@
 .finance-form__context { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 16px; padding: 11px 13px; border: 1px solid var(--line); border-radius: 8px; background: rgba(243,233,222,.45); }
 .finance-form__context span { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; }
 .finance-form__grid { display: grid; grid-template-columns: minmax(0,1.4fr) minmax(150px,.6fr); gap: 12px; }
+.finance-form fieldset.finance-form__grid { border: 0; min-inline-size: 0; margin: 0; padding: 0; }
 .finance-form__total { display: flex; justify-content: space-between; margin: 2px 0 16px; padding: 13px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); color: var(--graphite); }
 .finance-form__total strong { color: var(--ink); font-size: 18px; }
 .finance-form__loading { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }

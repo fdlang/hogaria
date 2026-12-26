@@ -120,7 +120,7 @@ export function ObligationFormModal({ api, project, onClose, onCreated }: { api:
   </Modal>;
 }
 
-const cashMethods: ReadonlyArray<{ value: CashMethod; label: string }> = [
+export const cashMethods: ReadonlyArray<{ value: CashMethod; label: string }> = [
   { value: "transfer", label: "Transferencia" }, { value: "card", label: "Tarjeta" },
   { value: "direct_debit", label: "Domiciliación" }, { value: "cash", label: "Efectivo" }, { value: "other", label: "Otro" },
 ];

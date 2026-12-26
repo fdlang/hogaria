@@ -287,6 +287,10 @@ function assertSafeCalculation(value: number, field: string): void {
   }
 }
 
+export function canRecordDocumentPayment(document: Pick<FinancialObligation, "direction" | "status" | "grossCents">, allocatedCents: number): boolean {
+  return document.direction === "payable" && document.status === "posted" && allocatedCents >= 0 && allocatedCents < document.grossCents;
+}
+
 export interface CashAllocationDraft {
   documentId: string;
   amountCents: number;

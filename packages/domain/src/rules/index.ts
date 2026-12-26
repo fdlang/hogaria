@@ -536,6 +536,14 @@ const RULE_DEFINITIONS = [
     tests: ["apps/api/src/application/use-cases/expense-capture.use-cases.test.ts", "apps/api/src/infrastructure/database/project-finance.migration.test.ts", "apps/web/e2e/finance.browser.ts"],
   },
   {
+    id: "HOG-FIN-019", description: "Administración puede registrar un pago ya realizado, total o parcial, sobre el saldo de un documento de pago contabilizado en una obra activa. El movimiento confirmado y su conciliación se registran juntos.", origin: "business", owner: "administracion", reviewedAt: "2026-12-26",
+    assumption: "El medio y la fecha describen un pago realizado y la fecha se valida con el día civil de Madrid. La anotación es de tesorería interna.",
+    validScale: "Pagos en EUR hasta el saldo pendiente. Validación contable por gestor pendiente.", validFrom: "2026-12-26", validUntil: null, nextReview: "2027-03-26", externalValidation: "gestor",
+    metrics: [metric("document_payment_count", "Pagos registrados desde documentos", "database")],
+    implementation: ["packages/domain/src/project-finance.ts", "apps/api/src/application/use-cases/project-finance.use-cases.ts", "apps/web/src/features/finance/components/DocumentPaymentModal.tsx"],
+    tests: ["packages/domain/src/project-finance.test.ts", "apps/api/src/application/use-cases/project-finance.use-cases.test.ts", "apps/web/e2e/finance.browser.ts"],
+  },
+  {
     id: "HOG-BIL-001", description: "Facturas y cobros usarán estados explícitos y solo transiciones autorizadas cuando se active el módulo.", origin: "legal_fiscal", owner: "administracion", status: "draft",
     blockedReason: "El control económico interno ya persiste obligaciones, movimientos y conciliaciones, pero la emisión de facturas fiscales sigue fuera de alcance hasta la validación del gestor.",
     assumption: "La tesorería interna se mantiene separada de la emisión fiscal de facturas.", validScale: "Una entidad fiscal y pagos en euros; pendiente de validar por gestor antes de activar la facturación fiscal.", validFrom: "2026-09-26", validUntil: null, nextReview: "2027-03-12", externalValidation: "gestor",

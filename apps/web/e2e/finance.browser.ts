@@ -175,6 +175,10 @@ test("completes the classification of an approved receipt without editing its to
   await expect(dialog.getByLabel("Base (€)", { exact: true })).toHaveAttribute("readonly", "");
   await dialog.getByLabel("IVA del concepto (€)").fill("0,21");
   await dialog.getByLabel("Motivo de la corrección").fill("Revisado con el ticket");
+  await dialog.getByRole("button", { name: "Cerrar modal" }).click();
+  await page.getByRole("button", { name: "Seguir editando" }).click();
+  await expect(dialog.getByLabel("IVA del concepto (€)")).toHaveValue("0,21");
+  await expect(dialog.getByLabel("Motivo de la corrección")).toHaveValue("Revisado con el ticket");
   await dialog.getByRole("button", { name: "Guardar desglose" }).click();
   await expect(page.getByRole("button", { name: "Corregir desglose" })).toBeVisible();
   await expect(page.getByRole("rowheader", { name: "Herramientas" })).toBeVisible();
@@ -187,6 +191,54 @@ test("completes the classification of an approved receipt without editing its to
   await expect(history.getByText(/Base 1,00.*IVA 0,21/)).toBeVisible();
   await history.getByText("Desglose original confirmado").click();
   await expect(history.getByText(/IVA por concepto sin desglose/)).toBeVisible();
+});
+
+test("records a partial document payment and retries with the same key after a lost response", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
+  const documentId = "00000000-0000-4000-8000-000000000002";
+  let allocatedCents = 0;
+  let sentPayment: unknown;
+  await page.route("**/api/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/auth/me") return route.fulfill({ json: { id: 1, nombre: "Admin", email: "admin@test.invalid", rol: "admin", activo: true } });
+    if (path === "/api/projects") return route.fulfill({ json: financePage([selected]) });
+    if (path === "/api/projects/7") return route.fulfill({ json: selected });
+    if (path === "/api/finance/obligations") return route.fulfill({ json: financePage([{
+      id: documentId, projectId: 7, partyId: "party-1", partyName: "Proveedor", direction: "payable",
+      sourceType: "expense_receipt", sourceId: "T-1", baseCents: 2913, taxCents: 612, grossCents: 3525,
+      allocatedCents, status: "posted", revision: 1, createdAt: "2026-12-20T09:00:00.000Z",
+    }]) });
+    if (path === `/api/finance/obligations/${documentId}/payments`) {
+      const body = route.request().postDataJSON();
+      expect(body).toMatchObject({ projectId: 7, amountCents: 1000, method: "card", idempotencyKey: expect.any(String) });
+      if (!sentPayment) {
+        sentPayment = body;
+        allocatedCents = body.amountCents;
+        return route.abort("failed");
+      }
+      expect(body).toEqual(sentPayment);
+      return route.fulfill({ status: 201, json: {
+        id: "allocation-1", cashMovementId: "movement-1", obligationId: documentId,
+        amountCents: 1000, reversalOf: null, reason: null, createdAt: "2026-12-20T09:00:00.000Z",
+      } });
+    }
+    return route.fulfill({ json: { count: 0 } });
+  });
+  await page.goto(`/#/admin/finance?project=7&tab=obligations&document=${documentId}`);
+  await page.getByRole("button", { name: "Registrar pago" }).click();
+  const dialog = page.getByRole("dialog", { name: "Registrar pago" });
+  await expect(dialog.getByText("Proveedor", { exact: true })).toBeVisible();
+  const amount = dialog.getByLabel("Importe pagado (€)");
+  await expect(amount).toHaveValue("35.25");
+  await amount.fill("10,00");
+  await dialog.getByLabel("Medio de pago").selectOption("card");
+  await dialog.getByRole("button", { name: "Confirmar pago realizado" }).click();
+  await expect(dialog.getByText(/No se pudo verificar el resultado/)).toBeVisible();
+  await expect(amount).toBeDisabled();
+  await dialog.getByRole("button", { name: "Reintentar registro" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText(/Pendiente 25,25/)).toBeVisible();
 });
 
 test("records and removes a cash forecast due date after resolving a concurrent edit", async ({ page }) => {
@@ -381,6 +433,9 @@ test("reads a synthetic receipt locally with OpenAI disabled", async ({ page }) 
   await expect(page.getByRole("combobox", { name: "Categoría", exact: true })).toHaveValue("tools");
   await page.getByText("Ver texto reconocido", { exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Texto reconocido del justificante" })).toHaveValue(/Broca/i);
+  await page.getByRole("dialog").getByRole("button", { name: "Cerrar modal" }).click();
+  await page.getByRole("button", { name: "Seguir editando" }).click();
+  await expect(page.getByLabel("Importe con IVA (€)", { exact: true })).toHaveValue("12.10");
   await page.getByRole("checkbox", { name: "Desglosar base e IVA por concepto" }).check();
   const lineTax = page.getByLabel("IVA del concepto (€)", { exact: true });
   await expect(lineTax).toHaveValue("");

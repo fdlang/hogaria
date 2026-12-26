@@ -3,12 +3,15 @@ import { EXPENSE_CATEGORIES, EXPENSE_CATEGORY_LABELS as categoryLabels, normaliz
 import type { ProjectDTO } from "@/features/projects/api/projects.api";
 import type { FilesApi } from "@/features/files/api/files.api";
 import { useResource } from "@/shared/hooks/useResource";
+import { useGuardedClose } from "@/shared/hooks/useGuardedClose";
 import { Badge, Button, Modal } from "@/shared/ui";
 import { useNotifications } from "@/shared/ui/notifications";
 import { useConfirm } from "@/shared/ui/confirm";
 import { formatMoney } from "@/shared/lib/formatters";
+import { useNavigation } from "@/app/Router";
 import type { ExpenseCaptureDTO, ExpenseCaptureStatus, FinanceApi } from "../api/finance.api";
 import { eurosToCents } from "../finance-form";
+import { financeLocation } from "../finance-project-selection";
 import { ExpenseClassificationHistory } from "./ExpenseClassificationHistory";
 
 const status: Record<ExpenseCaptureStatus, { label: string; color: string }> = {
@@ -21,6 +24,7 @@ const status: Record<ExpenseCaptureStatus, { label: string; color: string }> = {
 };
 
 export function ExpenseCapturePanel({ api, filesApi, project, onExpensePosted }: { api: FinanceApi; filesApi: FilesApi; project: ProjectDTO; onExpensePosted: () => void }) {
+  const { navigate } = useNavigation();
   const [open, setOpen] = useState(false); const [file, setFile] = useState<File | null>(null); const [saving, setSaving] = useState(false);
   const [uploadedId, setUploadedId] = useState<number | null>(null);
   const [page, setPage] = useState(1);
@@ -50,6 +54,8 @@ export function ExpenseCapturePanel({ api, filesApi, project, onExpensePosted }:
     {captures.data && captures.data.items.length > 0 && <ul className="finance-capture-list">{captures.data.items.map(item => <li key={item.id}>
       <span><strong>{item.fileName}</strong><Badge color={status[item.status].color}>{status[item.status].label}</Badge></span>
       <div className="finance-row-actions">
+        {item.status === "approved" && item.obligationId && <Button small variant="ghost"
+          onClick={() => navigate(financeLocation(project.id, "obligations", item.obligationId ?? undefined))}>Ver documento y pagos</Button>}
         <Button small variant="ghost" onClick={() => { setReclassifying(false); setReview(item); }}>Ver justificante</Button>
         {(item.classificationRevision ?? 0) > 0 && <Button small variant="ghost" onClick={() => setHistory(item)}>Ver historial</Button>}
         {!project.archivedAt && item.status === "approved" && item.canReclassify && <Button small variant="ghost" onClick={() => { setReclassifying(true); setReview(item); }}>
@@ -131,14 +137,22 @@ const newCategoryOption = "";
 function ExpenseReviewModal({ item, filesApi, api, archived, reclassifying, onClose, onSaved }: {
   item: ExpenseCaptureDTO; filesApi: FilesApi; api: FinanceApi; archived: boolean; reclassifying: boolean; onClose: () => void; onSaved: () => void;
 }) {
-  const [supplier, setSupplier] = useState(item.supplierName ?? "");
-  const [kind, setKind] = useState(item.documentKind ?? (item.status === "pending_analysis" ? "expense_receipt" : ""));
-  const [base, setBase] = useState(euros(item.baseCents));
-  const [tax, setTax] = useState(euros(item.taxCents));
-  const [lines, setLines] = useState(item.reviewLines.length ? item.reviewLines.map(line => ({
-    description: line.description, category: line.category, amount: euros(line.grossCents), tax: euros(line.taxCents ?? null), creatingCategory: false,
-  })) : [emptyLine()]);
-  const [detailTax, setDetailTax] = useState(reclassifying || item.reviewLines.some(line => line.taxCents !== undefined));
+  const [initial] = useState(() => ({
+    supplier: item.supplierName ?? "",
+    kind: item.documentKind ?? (item.status === "pending_analysis" ? "expense_receipt" : ""),
+    base: euros(item.baseCents),
+    tax: euros(item.taxCents),
+    lines: item.reviewLines.length ? item.reviewLines.map(line => ({
+      description: line.description, category: line.category, amount: euros(line.grossCents), tax: euros(line.taxCents ?? null), creatingCategory: false,
+    })) : [emptyLine()],
+    detailTax: reclassifying || item.reviewLines.some(line => line.taxCents !== undefined),
+  }));
+  const [supplier, setSupplier] = useState(initial.supplier);
+  const [kind, setKind] = useState(initial.kind);
+  const [base, setBase] = useState(initial.base);
+  const [tax, setTax] = useState(initial.tax);
+  const [lines, setLines] = useState(initial.lines);
+  const [detailTax, setDetailTax] = useState(initial.detailTax);
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
@@ -150,6 +164,10 @@ function ExpenseReviewModal({ item, filesApi, api, archived, reclassifying, onCl
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewImage, setPreviewImage] = useState<Blob | null>(null);
   const readOnly = archived || (!reclassifying && !["pending_analysis", "review_required"].includes(item.status));
+  const dirty = !readOnly && (supplier !== initial.supplier || kind !== initial.kind || base !== initial.base ||
+    tax !== initial.tax || detailTax !== initial.detailTax || reason.trim() !== "" ||
+    JSON.stringify(lines) !== JSON.stringify(initial.lines));
+  const requestClose = useGuardedClose(onClose, dirty, "la revisión del justificante");
   const isImage = ["image/jpeg", "image/png", "image/webp"].includes(item.mimeType);
   const analysis = useResource(signal => readOnly || reclassifying ? Promise.resolve(false) : api.expenseAnalysisAvailable(signal), [api, readOnly, reclassifying]);
   const directory = useResource(signal => readOnly ? Promise.resolve([] as string[]) : api.expenseCategories(signal), [api, readOnly]);
@@ -160,7 +178,7 @@ function ExpenseReviewModal({ item, filesApi, api, archived, reclassifying, onCl
     setAnalyzing(true); setError(""); setRecognizedText("");
     setAnalysisProgress(source === "local" ? "Preparando lectura local…" : "Preparando análisis con OpenAI…");
     try {
-      if (lines.some(line => line.tax.trim()) && !await confirm({ title: "Volver a leer el justificante", message: "La lectura puede reemplazar los conceptos y el IVA que has introducido. Continúa si quieres volver a revisarlos.", confirmLabel: "Volver a leer" })) return;
+      if ((dirty || lines.some(line => line.tax.trim())) && !await confirm({ title: "Volver a leer el justificante", message: "La lectura puede reemplazar los conceptos y los importes que has introducido. Continúa si quieres volver a revisarlos.", confirmLabel: "Volver a leer" })) return;
       if (source === "openai" && !await confirm({ title: "Leer justificante con OpenAI", message: "Se enviará el archivo original a la API de OpenAI. La propuesta rellenará este formulario. Revisa cada importe antes de guardar.", confirmLabel: "Enviar y analizar" })) return;
       const readLocal = async () => {
         const { readExpenseImage } = await import("../expense-ocr");
@@ -214,7 +232,8 @@ function ExpenseReviewModal({ item, filesApi, api, archived, reclassifying, onCl
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (cause) { setError((cause as Error).message); }
   };
-  return <Modal open onClose={() => { if (!saving && !analyzing) onClose(); }} title={reclassifying ? "Completar desglose del gasto confirmado" : "Revisar justificante"} width={720}>
+  return <Modal open onClose={saving || analyzing ? undefined : requestClose} unclosable={saving || analyzing}
+    title={reclassifying ? "Completar desglose del gasto confirmado" : "Revisar justificante"} width={720}>
     <form className="finance-form" onSubmit={async event => {
       event.preventDefault();
       if (saving || analyzing || readOnly) return;

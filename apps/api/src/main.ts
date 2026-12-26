@@ -189,6 +189,7 @@ function getRuntime(): Promise<Runtime> {
   route("POST", "/finance/attachments/:id/remove", req => projectFinance.removeFinancialAttachment(req as never), { protected: true }),
   route("GET", "/finance/obligations", req => projectFinance.listObligations(req as never), { protected: true }),
   route("POST", "/finance/obligations/:id/due-date", req => projectFinance.recordDueDate(req as never), { protected: true }),
+  route("POST", "/finance/obligations/:id/payments", req => projectFinance.recordDocumentPayment(req as never), { protected: true }),
   route("POST", "/finance/obligations", req => projectFinance.createObligation(req as never), { protected: true }),
   route("POST", "/finance/obligations/:id/post", req => projectFinance.postObligation(req as never), { protected: true }),
   route("POST", "/finance/obligations/:id/void", req => projectFinance.voidObligation(req as never), { protected: true }),

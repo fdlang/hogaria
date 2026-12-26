@@ -530,5 +530,9 @@ describe("project finance migration", () => {
       FROM cash_allocations
     `);
     expect(effective.rows[0]?.amount).toBe(0);
+
+    const reset = await readFile(new URL("../../../database/reset-all.sql", import.meta.url), "utf8");
+    await database.exec(reset);
+    await expect(applyMigrations(adapter)).resolves.toEqual([...MIGRATIONS]);
   });
 });

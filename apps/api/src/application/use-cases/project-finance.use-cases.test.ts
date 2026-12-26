@@ -36,6 +36,37 @@ function setup(actor: User = admin, files?: { findById(id: number): Promise<unkn
 }
 
 describe("ProjectFinanceUseCases", () => {
+  it("records partial and final payments together with their allocations, and rolls back an excess payment", async () => {
+    const store = new MemoryProjectFinanceStore();
+    const supplier = await store.addParty({ id: party.id, kind: "supplier", userId: null, name: "Proveedor" });
+    const obligationId = "00000000-0000-4000-8000-000000000002";
+    await store.addObligation({
+      id: obligationId, projectId: project.id, partyId: supplier.id, direction: "payable", sourceType: "expense_receipt",
+      sourceId: "T-1", currency: "EUR", baseCents: 2_913, taxCents: 612, grossCents: 3_525, status: "posted", createdBy: admin.id,
+    });
+    const users = { findById: async (id: number) => id === admin.id ? admin : client } as IUserRepository;
+    const projects = { findById: async () => project } as unknown as IProjectRepository;
+    let sequence = 10;
+    const service = new ProjectFinanceUseCases(users, projects, store, () => `00000000-0000-4000-8000-${String(sequence++).padStart(12, "0")}`, () => new Date(now));
+    const payment = { projectId: project.id, occurredOn: "2026-12-11", amountCents: 1_000, method: "card", idempotencyKey: "00000000-0000-4000-8000-000000000003" };
+    const remainder = { ...payment, amountCents: 2_525, idempotencyKey: "00000000-0000-4000-8000-000000000004" };
+    await expect(service.recordDocumentPayment(client.id, obligationId, payment)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(service.recordDocumentPayment(admin.id, obligationId, { ...payment, occurredOn: "2026-12-12" })).rejects.toBeInstanceOf(ValidationError);
+    await expect(service.recordDocumentPayment(admin.id, obligationId, { ...payment, projectId: project.id + 1 })).rejects.toBeInstanceOf(NotFoundError);
+    const allocation = await service.recordDocumentPayment(admin.id, obligationId, payment);
+    await expect(store.movement(allocation.cashMovementId)).resolves.toMatchObject({
+      status: "confirmed", direction: "outflow", partyId: supplier.id, amountCents: 1_000, method: "card",
+    });
+    await expect(service.recordDocumentPayment(admin.id, obligationId, { ...payment, amountCents: 500 })).rejects.toBeInstanceOf(ConflictError);
+    await expect(service.recordDocumentPayment(admin.id, obligationId, { ...remainder, amountCents: 2_526 })).rejects.toBeInstanceOf(ConflictError);
+    await expect(store.allocatedToObligation(obligationId)).resolves.toBe(1_000);
+    await expect(store.listMovements({ page: 1, limit: 20, search: "" })).resolves.toMatchObject({ total: 1 });
+    await expect(service.recordDocumentPayment(admin.id, obligationId, remainder)).resolves.toMatchObject({ amountCents: 2_525 });
+    await expect(service.recordDocumentPayment(admin.id, obligationId, payment)).resolves.toEqual(allocation);
+    await expect(store.allocatedToObligation(obligationId)).resolves.toBe(3_525);
+    await expect(store.listMovements({ page: 1, limit: 20, search: "" })).resolves.toMatchObject({ total: 2 });
+  });
+
   it("only lets an active administrator register an explicit date on an active project", async () => {
     const id = "00000000-0000-4000-8000-000000000002";
     const deadline = { projectId: project.id, expectedRevision: 0, dueOn: "2027-01-15" };
@@ -385,8 +416,7 @@ describe("ProjectFinanceUseCases", () => {
     store.movement = vi.fn(async () => movement);
     store.obligation = vi.fn(async () => obligation);
     store.allocationByIdempotencyKey = vi.fn()
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce(concurrent);
+      .mockImplementation(async () => vi.mocked(store.lockAllocationBalances).mock.calls.length > 0 ? concurrent : null);
 
     await expect(service.allocate(admin.id, {
       movementId: movement.id, obligationId: obligation.id, amountCents: concurrent.amountCents,

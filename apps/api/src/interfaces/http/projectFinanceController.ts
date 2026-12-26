@@ -39,6 +39,7 @@ export function projectFinanceController(finance: ProjectFinanceUseCases) {
     removeFinancialAttachment: command(200, request => finance.removeFinancialAttachment(request.actorId, request.params.id!, body(request))),
     listObligations: command(200, request => finance.listObligations(request.actorId, query(request))),
     recordDueDate: command(204, request => finance.recordDueDate(request.actorId, request.params.id!, body(request))),
+    recordDocumentPayment: command(201, request => finance.recordDocumentPayment(request.actorId, request.params.id!, body(request))),
     createObligation: command(201, request => finance.createObligation(request.actorId, body(request))),
     postObligation: command(200, request => finance.postObligation(request.actorId, request.params.id!, body(request).expectedRevision as number)),
     voidObligation: command(200, request => { const value = body(request); return finance.voidObligation(request.actorId, request.params.id!, value.expectedRevision as number, value.reason); }),
