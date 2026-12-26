@@ -332,6 +332,7 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
     const add = (value: unknown) => { values.push(value); return `$${values.length}`; };
     if (query.search) { const term = add(this.searchTerm(query.search)); where.push(`(o.source_id ILIKE ${term} ESCAPE '\\' OR p.name ILIKE ${term} ESCAPE '\\')`); }
     if (query.projectId !== undefined) where.push(`o.project_id=${add(query.projectId)}`);
+    if (query.obligationId) where.push(`o.id=${add(query.obligationId)}`);
     if (query.partyId) where.push(`o.party_id=${add(query.partyId)}`);
     if (query.direction) where.push(`o.direction=${add(query.direction)}`);
     if (query.status) where.push(`o.status=${add(query.status)}`);
@@ -653,7 +654,8 @@ export class MemoryProjectFinanceStore implements ProjectFinanceStore {
     const items: FinancialObligationListItem[] = [...this.obligations.values()].filter(item => {
       const party = this.parties.get(item.partyId);
       return (!search || item.sourceId.toLocaleLowerCase("es").includes(search) || party?.name.toLocaleLowerCase("es").includes(search)) &&
-        (query.projectId === undefined || item.projectId === query.projectId) && (!query.partyId || item.partyId === query.partyId) &&
+        (query.projectId === undefined || item.projectId === query.projectId) && (!query.obligationId || item.id === query.obligationId) &&
+        (!query.partyId || item.partyId === query.partyId) &&
         (!query.direction || item.direction === query.direction) && (!query.status || item.status === query.status);
     }).map(item => ({
       ...item, partyName: this.parties.get(item.partyId)?.name ?? "", allocatedCents: this.allocated("obligationId", item.id),

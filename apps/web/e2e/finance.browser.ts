@@ -65,11 +65,12 @@ test("completes the classification of an approved receipt without editing its to
   await expect(history.getByText(/IVA por concepto sin desglose/)).toBeVisible();
 });
 
-test("records and removes a cash forecast due date", async ({ page }) => {
+test("records and removes a cash forecast due date after resolving a concurrent edit", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
   let dueOn: string | null = null;
   let dueDateRevision = 0;
+  let concurrentEdit = true;
   await page.route("**/api/**", route => {
     const url = new URL(route.request().url());
     const path = url.pathname;
@@ -82,7 +83,10 @@ test("records and removes a cash forecast due date", async ({ page }) => {
     } });
     if (path === "/api/finance/obligations") {
       expect(url.searchParams.get("pendingOnly")).toBe("true");
-      return route.fulfill({ json: financePage(url.searchParams.get("direction") === "receivable" ? [{
+      const byId = url.searchParams.get("obligationId");
+      if (byId !== null) expect(byId).toBe("doc-1");
+      expect(url.searchParams.get("projectId")).toBe("7");
+      return route.fulfill({ json: financePage(byId !== null || url.searchParams.get("direction") === "receivable" ? [{
         id: "doc-1", projectId: 7, partyId: "party-1", partyName: "Cliente", direction: "receivable",
         sourceType: "estimate", sourceId: "FAC-1", baseCents: 10000, taxCents: 2100,
         grossCents: 12100, allocatedCents: 0, status: "posted", revision: 1,
@@ -92,6 +96,12 @@ test("records and removes a cash forecast due date", async ({ page }) => {
     if (path === "/api/finance/obligations/doc-1/due-date") {
       const body = route.request().postDataJSON();
       expect(body).toMatchObject({ projectId: 7, expectedRevision: dueDateRevision });
+      if (concurrentEdit) {
+        concurrentEdit = false;
+        dueOn = "2025-01-10";
+        dueDateRevision++;
+        return route.fulfill({ status: 409, json: { code: "CONFLICT", message: "El vencimiento ha cambiado." } });
+      }
       dueOn = body.dueOn;
       dueDateRevision++;
       return route.fulfill({ status: 204 });
@@ -105,14 +115,21 @@ test("records and removes a cash forecast due date", async ({ page }) => {
   const field = page.getByLabel("Fecha de vencimiento");
   await expect(field).toHaveValue("");
   await field.fill("2025-01-15");
-  await page.getByRole("button", { name: "Guardar vencimiento" }).click();
+  const save = page.getByRole("button", { name: "Guardar vencimiento" });
+  await save.click();
+  await expect(page.getByText("El vencimiento ha cambiado.", { exact: true })).toBeVisible();
+  await expect(save).toBeDisabled();
+  await page.getByRole("button", { name: "Consultar fecha vigente" }).click();
+  await expect(page.getByText(/Fecha vigente: 10\/01\/2025/)).toBeVisible();
+  await expect(field).toHaveValue("2025-01-15");
+  await save.click();
   await expect(page.getByText("Vencido", { exact: true })).toBeVisible();
   await edit.click();
   await expect(field).toHaveValue("2025-01-15");
   await page.getByRole("button", { name: "Quitar fecha" }).click();
   await page.getByRole("button", { name: "Guardar vencimiento" }).click();
   await expect(page.getByText("Sin vencimiento", { exact: true })).toBeVisible();
-  expect(dueDateRevision).toBe(2);
+  expect(dueDateRevision).toBe(3);
 });
 
 test("reuses expense categories in the cost plan form after retry", async ({ page }) => {

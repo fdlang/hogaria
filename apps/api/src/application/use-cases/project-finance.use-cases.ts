@@ -336,12 +336,13 @@ export class ProjectFinanceUseCases {
     const projectId = value.projectId == null || value.projectId === "" ? undefined : positiveId(typeof value.projectId === "string" ? Number(value.projectId) : value.projectId, "projectId");
     if (projectId !== undefined && !(await this.projects.findById(projectId))) throw new NotFoundError("Obra");
     const partyId = optionalUuid(value.partyId, "partyId");
+    const obligationId = optionalUuid(value.obligationId, "obligationId");
     const direction = optionalEnum(value.direction, FINANCIAL_DIRECTIONS, "direction");
     const pendingOnly = optionalEnum(value.pendingOnly, ["true", "false"], "pendingOnly") === "true";
     const status = optionalEnum(value.status, DOCUMENT_STATUSES, "status");
     return this.store.listObligations({
       page: page(value.page), limit: limit(value.limit), search: search(value.search),
-      ...(projectId !== undefined ? { projectId } : {}), ...(partyId ? { partyId } : {}),
+      ...(projectId !== undefined ? { projectId } : {}), ...(partyId ? { partyId } : {}), ...(obligationId ? { obligationId } : {}),
       ...(direction ? { direction } : {}), ...(status ? { status } : {}), ...(pendingOnly ? { pendingOnly } : {}),
     });
   }

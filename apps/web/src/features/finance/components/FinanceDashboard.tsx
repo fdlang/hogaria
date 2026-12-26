@@ -239,8 +239,10 @@ function CashForecastPanel({ api, project, refreshVersion, onRegularize, onCash,
       </article>
     </div>
     <p className="finance-disclaimer">El calendario ordena los saldos pendientes por fecha acordada. Los documentos sin vencimiento aparecen al final.</p>
-    {editing && <DueDateModal api={api} item={editing} onClose={() => setEditing(null)} onSaved={() => {
-      setEditing(null); setReceivablePage(1); setPayablePage(1); setCalendarVersion(value => value + 1);
+    {editing && <DueDateModal api={api} item={editing} onClose={() => {
+      setEditing(null); setCalendarVersion(value => value + 1);
+    }} onSaved={() => {
+      setEditing(null); setCalendarVersion(value => value + 1);
     }} />}
   </section>;
 }

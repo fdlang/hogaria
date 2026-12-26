@@ -372,6 +372,10 @@ describe("project finance migration", () => {
     await expect(store.recordDueDate({ ...deadline, revision: 3 })).rejects.toBeInstanceOf(ConflictError);
     await expect(store.recordDueDate({ ...deadline, projectId: 999 })).rejects.toBeInstanceOf(ConflictError);
     await store.recordDueDate(deadline);
+    await expect(store.listObligations({ ...pending, obligationId: datedId })).resolves.toMatchObject({
+      total: 1, items: [{ id: datedId, projectId: 1, dueOn: deadline.dueOn, dueDateRevision: 1 }],
+    });
+    await expect(store.listObligations({ ...pending, obligationId: datedId, projectId: 2 })).resolves.toMatchObject({ total: 0, items: [] });
     await expect(store.recordDueDate(deadline)).rejects.toBeInstanceOf(ConflictError);
     await expect(store.listObligations(pending)).resolves.toMatchObject({
       items: expect.arrayContaining([expect.objectContaining({ id: datedId, dueOn: "2027-01-15", dueDateRevision: 1, allocatedCents: 6000 })]),
