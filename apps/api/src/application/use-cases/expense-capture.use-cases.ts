@@ -183,6 +183,22 @@ export class ExpenseCaptureUseCases {
     await this.store.reclassify({ projectId, id, revision, actorId, reason, lines });
   }
 
+  async classificationHistory(actorId: number, projectId: number, id: string, beforeValue: unknown) {
+    await this.admin(actorId);
+    if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id)) throw new ValidationError("Justificante inválido");
+    const before = beforeValue === undefined ? null : positiveInteger(beforeValue, "before", 2147483647);
+    const capture = await this.store.find(projectId, id);
+    if (capture?.status !== "approved") throw new NotFoundError("Justificante confirmado");
+    const pageSize = 20;
+    const entries = await this.store.classificationHistory(projectId, id, before, pageSize + 1);
+    const visible = entries.slice(0, pageSize);
+    const actors = new Map(await Promise.all([...new Set(visible.map(entry => entry.actorId))]
+      .map(async id => [id, (await this.users.findById(id))?.nombre ?? null] as const)));
+    const items = visible.map(entry => ({ ...entry, actorName: actors.get(entry.actorId) ?? null }));
+    const nextBefore = entries.length > pageSize ? items[pageSize - 1]!.revision : null;
+    return { items, nextBefore, originalLines: nextBefore === null ? capture.reviewLines : null };
+  }
+
   async confirm(actorId: number, projectId: number, id: string, input: Record<string, unknown>) {
     await this.admin(actorId);
     const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;

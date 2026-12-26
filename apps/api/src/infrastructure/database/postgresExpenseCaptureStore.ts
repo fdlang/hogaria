@@ -1,7 +1,7 @@
 import type { Pool, QueryResult } from "pg";
 import { canTransitionExpenseCapture, reconcileExpenseReview, isFinancialObligationClassificationValid, type ExpenseCapture } from "@reformapro/domain";
 import { ConflictError } from "@reformapro/domain/errors";
-import type { ConfirmExpense, ExpenseCapturePageQuery, ExpenseCaptureStore, NewExpenseCapture, ExpenseReview, ExpenseReclassification } from "../../application/use-cases/expense-capture.ports.js";
+import type { ConfirmExpense, ExpenseCapturePageQuery, ExpenseCaptureStore, NewExpenseCapture, ExpenseReview, ExpenseReclassification, ExpenseClassificationEvent } from "../../application/use-cases/expense-capture.ports.js";
 import type { ProjectFinanceRepository, ProjectFinanceStore } from "../../application/use-cases/project-finance.ports.js";
 import { PgProjectFinanceRepository } from "./postgresProjectFinanceStore.js";
 
@@ -64,6 +64,17 @@ async function confirmedRetry(capture: ExpenseCapture, input: ConfirmExpense, fi
 
 export class PostgresExpenseCaptureStore implements ExpenseCaptureStore {
   constructor(private readonly pool: Pool) {}
+  async classificationHistory(projectId: number, id: string, before: number | null, limit: number): Promise<ExpenseClassificationEvent[]> {
+    const { rows } = await this.pool.query(`
+      SELECT history.revision, history.reason, history.changed_by, history.changed_at, history.review_lines
+      FROM expense_capture_reclassifications history
+      JOIN expense_captures capture ON capture.id=history.capture_id
+      WHERE capture.project_id=$1 AND capture.id=$2 AND capture.status='approved'
+        AND ($3::integer IS NULL OR history.revision<$3)
+      ORDER BY history.revision DESC LIMIT $4
+    `, [projectId, id, before, limit]);
+    return rows.map(row => ({ revision: Number(row.revision), reason: String(row.reason), actorId: Number(row.changed_by), changedAt: iso(row.changed_at), lines: row.review_lines as ExpenseClassificationEvent["lines"] }));
+  }
   async reclassify(input: ExpenseReclassification) {
     try {
       const { rowCount } = await this.pool.query(`
@@ -179,7 +190,14 @@ export class PostgresExpenseCaptureStore implements ExpenseCaptureStore {
 }
 
 export class MemoryExpenseCaptureStore implements ExpenseCaptureStore {
-  private readonly classifications = new Map<string, ExpenseReclassification[]>();
+  private readonly classifications = new Map<string, Array<ExpenseReclassification & { changedAt: string }>>();
+  async classificationHistory(projectId: number, id: string, before: number | null, limit: number): Promise<ExpenseClassificationEvent[]> {
+    const capture = this.items.get(id);
+    if (capture?.projectId !== projectId || capture.status !== "approved") return [];
+    return [...(this.classifications.get(id) ?? [])].reverse()
+      .filter(event => before === null || event.revision + 1 < before).slice(0, limit)
+      .map(event => ({ revision: event.revision + 1, reason: event.reason, actorId: event.actorId, changedAt: event.changedAt, lines: event.lines }));
+  }
   async reclassify(input: ExpenseReclassification) {
     const item = this.items.get(input.id);
     const obligation = item?.obligationId ? await this.finance?.obligation(item.obligationId) : null;
@@ -189,7 +207,7 @@ export class MemoryExpenseCaptureStore implements ExpenseCaptureStore {
       obligation.baseCents !== item.baseCents || obligation.taxCents !== item.taxCents || obligation.grossCents !== item.grossCents) {
       throw new ConflictError("La clasificación ha cambiado o el documento ya no está disponible. Actualiza los justificantes.");
     }
-    this.classifications.set(input.id, [...history, input]);
+    this.classifications.set(input.id, [...history, { ...input, changedAt: new Date().toISOString() }]);
   }
   reviewedLinesForExpense(projectId: number, obligationId: string): ExpenseCapture["reviewLines"] {
     const matches = [...this.items.values()].filter(item => item.projectId === projectId && item.obligationId === obligationId && item.status === "approved");

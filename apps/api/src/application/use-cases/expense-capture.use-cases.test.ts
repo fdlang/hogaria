@@ -28,6 +28,27 @@ function setup(actor: User = admin, file: ProjectFile = {
 }
 
 describe("ExpenseCaptureUseCases", () => {
+  it("only exposes classification history to administrators and pages by revision", async () => {
+    const id = "00000000-0000-4000-8000-000000000001";
+    const denied = setup(client);
+    const deniedLookup = vi.spyOn(denied.store, "find");
+    await expect(denied.useCases.classificationHistory(client.id, 7, id, undefined)).rejects.toBeInstanceOf(ForbiddenError);
+    expect(deniedLookup).not.toHaveBeenCalled();
+    const { useCases, store } = setup();
+    const capture = await useCases.create(admin.id, { projectId: 7, fileId: 9 });
+    const find = vi.spyOn(store, "find").mockImplementation(async projectId => projectId === 7 ? { ...capture, status: "approved" } : null);
+    const entries = Array.from({ length: 21 }, (_, index) => ({ revision: 21 - index, actorId: 1, changedAt: "2026-12-26T11:00:00Z", reason: "Revisado", lines: [] }));
+    const history = vi.spyOn(store, "classificationHistory").mockResolvedValue(entries);
+    await expect(useCases.classificationHistory(admin.id, 7, id, undefined)).resolves.toMatchObject({
+      items: expect.arrayContaining([expect.objectContaining({ revision: 21, actorName: "Admin" })]), nextBefore: 2, originalLines: null,
+    });
+    expect(history).toHaveBeenCalledWith(7, id, null, 21);
+    await expect(useCases.classificationHistory(admin.id, 8, id, "2")).rejects.toThrow("Justificante confirmado");
+    expect(history).toHaveBeenCalledTimes(1);
+    await useCases.classificationHistory(admin.id, 7, id, "2");
+    expect(history).toHaveBeenLastCalledWith(7, id, 2, 21);
+    expect(find).toHaveBeenCalledWith(7, id);
+  });
   it("reuses approved plan categories in reviewed expense lines for administrators", async () => {
     const approvedCostPlanCategories = vi.fn(async () => ["Gestión de residuos"]);
     const source = { approvedCostPlanCategories };

@@ -209,6 +209,7 @@ function getRuntime(): Promise<Runtime> {
   route("POST", "/finance/expense-captures", req => expenseCaptures.create(req as never), { protected: true }),
   route("POST", "/finance/projects/:projectId/expense-captures/:id/review", req => expenseCaptures.saveReview(req as never), { protected: true }),
   route("POST", "/finance/projects/:projectId/expense-captures/:id/reclassify", req => expenseCaptures.reclassify(req as never), { protected: true }),
+  route("GET", "/finance/projects/:projectId/expense-captures/:id/classification-history", req => expenseCaptures.classificationHistory(req as never), { protected: true }),
   route("POST", "/finance/projects/:projectId/expense-captures/:id/confirm", req => expenseCaptures.confirm(req as never), { protected: true }),
   route("GET", "/finance/expense-captures/analysis-availability", req => expenseCaptures.analysisAvailability(req as never), { protected: true }),
   route("GET", "/finance/expense-categories", req => expenseCaptures.categories(req as never), { protected: true }),

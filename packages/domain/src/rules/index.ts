@@ -528,12 +528,12 @@ const RULE_DEFINITIONS = [
     tests: ["packages/domain/src/project-finance.test.ts", "apps/api/src/infrastructure/database/project-finance.migration.test.ts", "apps/web/e2e/finance.browser.ts"],
   },
   {
-    id: "HOG-FIN-018", description: "Administración puede completar el desglose de un justificante confirmado mediante una revisión con motivo. La comparativa utiliza el último desglose válido conciliado con los totales originales.", origin: "business", owner: "administracion", reviewedAt: "2026-12-26",
+    id: "HOG-FIN-018", description: "Administración puede completar el desglose de un justificante confirmado mediante una revisión con motivo y consultar el original y todos los desgloses registrados. La comparativa utiliza el último desglose válido conciliado con los totales originales.", origin: "business", owner: "administracion", reviewedAt: "2026-12-26",
     assumption: "La clasificación distribuye la base contabilizada entre categorías y conserva el documento, sus importes y sus conciliaciones.",
     validScale: "Justificantes de obras activas con obligación contabilizada en EUR.", validFrom: "2026-12-26", validUntil: null, nextReview: "2027-03-26", externalValidation: "gestor",
     metrics: [metric("expense_reclassification_count", "Revisiones de clasificación de justificantes confirmados", "database")],
-    implementation: ["packages/domain/src/expense-capture.ts", "apps/api/database/project-finance-expense-reclassifications.sql", "apps/web/src/features/finance/components/ExpenseCapturePanel.tsx"],
-    tests: ["apps/api/src/infrastructure/database/project-finance.migration.test.ts"],
+    implementation: ["packages/domain/src/expense-capture.ts", "apps/api/database/project-finance-expense-reclassifications.sql", "apps/api/src/application/use-cases/expense-capture.use-cases.ts", "apps/web/src/features/finance/components/ExpenseClassificationHistory.tsx"],
+    tests: ["apps/api/src/application/use-cases/expense-capture.use-cases.test.ts", "apps/api/src/infrastructure/database/project-finance.migration.test.ts", "apps/web/e2e/finance.browser.ts"],
   },
   {
     id: "HOG-BIL-001", description: "Facturas y cobros usarán estados explícitos y solo transiciones autorizadas cuando se active el módulo.", origin: "legal_fiscal", owner: "administracion", status: "draft",

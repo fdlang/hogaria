@@ -13,4 +13,4 @@
 - Pendiente: comprobar categorías y OCR con justificantes reales tras publicar los cambios.
 - Alertas visuales en la comparativa: sobrecoste contabilizado, gasto sin partida aprobada y gasto sin categoría asignable. Regla `HOG-FIN-016`.
 - Calendario: fecha explícita por documento contabilizado, historial de cambios y orden por vencimiento de cobros y pagos pendientes. Regla `HOG-FIN-017`.
-- Reclasificación: administración puede completar el desglose de un gasto confirmado con motivo e historial. Regla `HOG-FIN-018`. Validación contable por el gestor pendiente.
+- Reclasificación: administración puede consultar el desglose original y los conceptos de cada revisión, con autor, fecha y motivo. Regla `HOG-FIN-018`. Validación contable por el gestor pendiente.

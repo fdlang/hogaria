@@ -2,6 +2,12 @@ import { ApiClient } from "@/shared/lib/api-client";
 import { ApiContractError, isRecord } from "@/shared/lib/contracts";
 import { EXPENSE_CATEGORIES, type ExpenseReviewLine, type ExpenseSuggestion } from "@reformapro/domain";
 
+interface ExpenseClassificationHistory {
+  items: Array<{ revision: number; reason: string; actorId: number; actorName: string | null; changedAt: string; lines: ExpenseReviewLine[] }>;
+  nextBefore: number | null;
+  originalLines: ExpenseReviewLine[] | null;
+}
+
 export type PartyKind = "client" | "supplier" | "professional" | "other";
 export type ObligationStatus = "draft" | "posted" | "voided";
 export type MovementStatus = "draft" | "confirmed" | "reversed";
@@ -135,6 +141,12 @@ function financialAttachment(value: unknown): value is FinancialAttachmentDTO {
     ["cost_plan_entry", "obligation"].includes(String(value.targetType)) && typeof value.targetId === "string" &&
     integer(value.revision) && typeof value.fileName === "string" && typeof value.mimeType === "string" && integer(value.size) && typeof value.createdAt === "string";
 }
+function expenseReviewLines(value: unknown): value is ExpenseReviewLine[] {
+  return Array.isArray(value) && value.every(line => isRecord(line) && typeof line.description === "string" &&
+    typeof line.category === "string" && line.category.length > 0 && line.category.length <= 80 && integer(line.grossCents) &&
+    (line.taxCents === undefined || (integer(line.taxCents) && Number(line.taxCents) >= 0 && Number(line.taxCents) <= Number(line.grossCents))));
+}
+
 function expenseCapture(value: unknown): value is ExpenseCaptureDTO {
   return isRecord(value) && typeof value.id === "string" && integer(value.projectId) && integer(value.fileId) &&
     typeof value.fileName === "string" && typeof value.mimeType === "string" &&
@@ -145,9 +157,7 @@ function expenseCapture(value: unknown): value is ExpenseCaptureDTO {
     nullableString(value.obligationId) && integer(value.revision) && typeof value.createdAt === "string" && typeof value.updatedAt === "string" &&
     (value.classificationRevision === undefined || (integer(value.classificationRevision) && value.classificationRevision >= 0)) &&
     (value.canReclassify === undefined || typeof value.canReclassify === "boolean") &&
-    Array.isArray(value.reviewLines) && value.reviewLines.every(line => isRecord(line) && typeof line.description === "string" &&
-      typeof line.category === "string" && line.category.length > 0 && line.category.length <= 80 && integer(line.grossCents) &&
-      (line.taxCents === undefined || (integer(line.taxCents) && Number(line.taxCents) >= 0 && Number(line.taxCents) <= Number(line.grossCents))));
+    expenseReviewLines(value.reviewLines);
 }
 function summary(value: unknown): ProjectFinancialSummaryDTO {
   const fields = ["contractedRevenueCents", "receivableCents", "customerCreditCents", "committedCostCents", "incurredCostCents", "payableCents", "supplierPrepaymentCents", "currentCashPositionCents"];
@@ -247,6 +257,18 @@ export class FinanceApi {
     await this.http.post(`/finance/projects/${item.projectId}/expense-captures/${encodeURIComponent(item.id)}/reclassify`, {
       expectedRevision: item.classificationRevision ?? 0, reason, lines,
     });
+  }
+  async expenseClassificationHistory(projectId: number, id: string, before: number | null, signal?: AbortSignal): Promise<ExpenseClassificationHistory> {
+    const result = await this.http.get<unknown>(`/finance/projects/${projectId}/expense-captures/${encodeURIComponent(id)}/classification-history${before === null ? "" : `?before=${before}`}`, signal);
+    if (!isRecord(result) || !Array.isArray(result.items) ||
+      !(result.nextBefore === null || (integer(result.nextBefore) && result.nextBefore > 0)) ||
+      !(result.originalLines === null || expenseReviewLines(result.originalLines)) ||
+      !result.items.every(item => isRecord(item) && integer(item.revision) && item.revision > 0 && integer(item.actorId) && item.actorId > 0 &&
+        nullableString(item.actorName) && typeof item.reason === "string" && typeof item.changedAt === "string" &&
+        Number.isFinite(Date.parse(item.changedAt)) && expenseReviewLines(item.lines))) {
+      throw new ApiContractError("el historial de clasificación");
+    }
+    return result as unknown as ExpenseClassificationHistory;
   }
   async confirmExpense(projectId: number, id: string, input: { expectedRevision: number; partyId: string; reference: string }): Promise<void> {
     const result = await this.http.post(`/finance/projects/${projectId}/expense-captures/${encodeURIComponent(id)}/confirm`, { ...input, confirm: true });

@@ -501,6 +501,11 @@ describe("project finance migration", () => {
     const summaryBefore = await store.summaryInput(1);
     await expect(captures.reclassify({ ...correction, projectId: 999 })).rejects.toBeInstanceOf(ConflictError);
     await captures.reclassify(correction);
+    await expect(captures.classificationHistory(1, mixedCapture.id, null, 20)).resolves.toEqual([
+      { revision: 1, reason: correction.reason, actorId: 1, changedAt: expect.any(String), lines: correction.lines },
+    ]);
+    await expect(captures.classificationHistory(2, mixedCapture.id, null, 20)).resolves.toEqual([]);
+    await expect(captures.classificationHistory(1, mixedCapture.id, 1, 20)).resolves.toEqual([]);
     await expect(captures.reclassify(correction)).rejects.toBeInstanceOf(ConflictError);
     await expect(captures.find(1, mixedCapture.id)).resolves.toEqual(original);
     await expect(store.summaryInput(1)).resolves.toEqual(summaryBefore);

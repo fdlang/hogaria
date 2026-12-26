@@ -9,6 +9,7 @@ import { useConfirm } from "@/shared/ui/confirm";
 import { formatMoney } from "@/shared/lib/formatters";
 import type { ExpenseCaptureDTO, ExpenseCaptureStatus, FinanceApi } from "../api/finance.api";
 import { eurosToCents } from "../finance-form";
+import { ExpenseClassificationHistory } from "./ExpenseClassificationHistory";
 
 const status: Record<ExpenseCaptureStatus, { label: string; color: string }> = {
   pending_analysis: { label: "Pendiente de revisión", color: "#8b674f" },
@@ -24,6 +25,7 @@ export function ExpenseCapturePanel({ api, filesApi, project, onExpensePosted }:
   const [uploadedId, setUploadedId] = useState<number | null>(null);
   const [page, setPage] = useState(1);
   const [review, setReview] = useState<ExpenseCaptureDTO | null>(null);
+  const [history, setHistory] = useState<ExpenseCaptureDTO | null>(null);
   const [reclassifying, setReclassifying] = useState(false);
   const [posting, setPosting] = useState<ExpenseCaptureDTO | null>(null);
   const [version, setVersion] = useState(0); const { push } = useNotifications();
@@ -49,6 +51,7 @@ export function ExpenseCapturePanel({ api, filesApi, project, onExpensePosted }:
       <span><strong>{item.fileName}</strong><Badge color={status[item.status].color}>{status[item.status].label}</Badge></span>
       <div className="finance-row-actions">
         <Button small variant="ghost" onClick={() => { setReclassifying(false); setReview(item); }}>Ver justificante</Button>
+        {(item.classificationRevision ?? 0) > 0 && <Button small variant="ghost" onClick={() => setHistory(item)}>Ver historial</Button>}
         {!project.archivedAt && item.status === "approved" && item.canReclassify && <Button small variant="ghost" onClick={() => { setReclassifying(true); setReview(item); }}>
           {item.reviewLines.every(line => line.taxCents !== undefined) ? "Corregir desglose" : "Completar desglose"}
         </Button>}
@@ -67,6 +70,7 @@ export function ExpenseCapturePanel({ api, filesApi, project, onExpensePosted }:
         if (reclassifying) onExpensePosted();
         push(reclassifying ? "Clasificación actualizada." : "Desglose guardado para revisión contable.", "success");
       }} />}
+    {history && <ExpenseClassificationHistory key={history.id} api={api} item={history} onClose={() => setHistory(null)} />}
     {posting && <ConfirmExpenseModal item={posting} api={api} onClose={() => setPosting(null)}
       onPosted={() => { setPosting(null); void captures.refresh(); onExpensePosted(); push("Gasto registrado en los documentos de la obra.", "success"); }} />}
     {open && <Modal open onClose={() => !saving && setOpen(false)} title="Digitalizar ticket o factura" width={560}>

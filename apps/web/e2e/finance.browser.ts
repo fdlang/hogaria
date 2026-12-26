@@ -38,6 +38,11 @@ test("completes the classification of an approved receipt without editing its to
       saved = true;
       return route.fulfill({ status: 204 });
     }
+    if (path.endsWith("/capture-1/classification-history")) return route.fulfill({ json: {
+      items: [{ revision: 1, reason: "Revisado con el ticket", actorId: 1, actorName: "Admin", changedAt: "2026-12-26T10:00:00Z",
+        lines: [{ description: "Broca", category: "tools", grossCents: 121, taxCents: 21 }] }],
+      nextBefore: null, originalLines: [{ description: "Broca", category: "tools", grossCents: 121 }],
+    } });
     return route.fulfill({ json: path.endsWith("unread-count") ? { count: 0 } : financePage([]) });
   });
   await page.goto("/#/admin/finance?project=7&tab=cost-plan");
@@ -49,6 +54,15 @@ test("completes the classification of an approved receipt without editing its to
   await dialog.getByRole("button", { name: "Guardar desglose" }).click();
   await expect(page.getByRole("button", { name: "Corregir desglose" })).toBeVisible();
   await expect(page.getByRole("rowheader", { name: "Herramientas" })).toBeVisible();
+  await page.getByRole("button", { name: "Ver historial" }).click();
+  const history = page.getByRole("dialog", { name: "Historial de clasificación" });
+  await expect(history.getByText("Revisión 1")).toBeVisible();
+  await expect(history.getByText("Revisado con el ticket")).toBeVisible();
+  await expect(history.getByText(/^Admin ·/)).toBeVisible();
+  await history.getByText("Conceptos de esta revisión").click();
+  await expect(history.getByText(/Base 1,00.*IVA 0,21/)).toBeVisible();
+  await history.getByText("Desglose original confirmado").click();
+  await expect(history.getByText(/IVA por concepto sin desglose/)).toBeVisible();
 });
 
 test("records and removes a cash forecast due date", async ({ page }) => {
