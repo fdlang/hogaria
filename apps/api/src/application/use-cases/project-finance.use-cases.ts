@@ -157,10 +157,10 @@ function enumValue<T extends string>(value: unknown, values: readonly T[], field
   if (typeof value !== "string" || !values.includes(value as T)) throw new ValidationError("Valor financiero inválido", field);
   return value as T;
 }
-function localDate(value: unknown): string {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new ValidationError("Fecha inválida", "occurredOn");
+function localDate(value: unknown, field = "occurredOn"): string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith("0000-")) throw new ValidationError("Fecha inválida", field);
   const parsed = new Date(`${value}T00:00:00.000Z`);
-  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) throw new ValidationError("Fecha inválida", "occurredOn");
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) throw new ValidationError("Fecha inválida", field);
   return value;
 }
 function page(value: unknown): number {
@@ -337,12 +337,23 @@ export class ProjectFinanceUseCases {
     if (projectId !== undefined && !(await this.projects.findById(projectId))) throw new NotFoundError("Obra");
     const partyId = optionalUuid(value.partyId, "partyId");
     const direction = optionalEnum(value.direction, FINANCIAL_DIRECTIONS, "direction");
+    const pendingOnly = optionalEnum(value.pendingOnly, ["true", "false"], "pendingOnly") === "true";
     const status = optionalEnum(value.status, DOCUMENT_STATUSES, "status");
     return this.store.listObligations({
       page: page(value.page), limit: limit(value.limit), search: search(value.search),
       ...(projectId !== undefined ? { projectId } : {}), ...(partyId ? { partyId } : {}),
-      ...(direction ? { direction } : {}), ...(status ? { status } : {}),
+      ...(direction ? { direction } : {}), ...(status ? { status } : {}), ...(pendingOnly ? { pendingOnly } : {}),
     });
+  }
+
+  async recordDueDate(actorId: number, id: string, input: unknown) {
+    await this.admin(actorId);
+    const value = record(input);
+    const projectId = positiveId(value.projectId, "projectId");
+    const expected = value.expectedRevision === 0 ? 0 : revision(value.expectedRevision);
+    const dueOn = value.dueOn === null ? null : localDate(value.dueOn, "dueOn");
+    await this.activeProject(projectId);
+    await this.store.recordDueDate({ id: uuid(id), projectId, revision: expected, dueOn, actorId });
   }
 
   async listMovements(actorId: number, input: unknown) {

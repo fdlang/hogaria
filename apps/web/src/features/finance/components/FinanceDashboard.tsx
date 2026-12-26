@@ -1,5 +1,5 @@
 import { Fragment, useDeferredValue, useEffect, useMemo, useState, type ReactNode } from "react";
-import { calculateProjectCashForecast } from "@reformapro/domain";
+import { calculateProjectCashForecast, cashDueStatus } from "@reformapro/domain";
 import type { ProjectsApi, ProjectDTO } from "@/features/projects/api/projects.api";
 import type { SalesApi } from "@/features/sales/api/sales.api";
 import type { FilesApi } from "@/features/files/api/files.api";
@@ -22,6 +22,7 @@ import { CostPlanEntryFormModal } from "./CostPlanForms";
 import { FinancialAttachmentModal, type AttachmentTarget } from "./FinancialAttachmentModal";
 import { ExpenseCapturePanel } from "./ExpenseCapturePanel";
 import { CostComparisonPanel } from "./CostComparisonPanel";
+import { DueDateModal } from "./DueDateModal";
 
 const projectTabs: ReadonlyArray<readonly [FinanceTab, string]> = [["summary", "Resumen"], ["forecast", "Previsión de caja"], ["cost-plan", "Plan de costes"], ["obligations", "Documentos"]];
 const globalTabs: ReadonlyArray<readonly [FinanceTab, string]> = [["movements", "Caja real"], ["parties", "Contrapartes"]];
@@ -101,7 +102,7 @@ export function FinanceDashboard({ api, projectsApi, usersApi, salesApi, filesAp
       <p className="finance-scope-notice" role="status">{tab === "movements" || tab === "parties" ? "Vista general de la empresa: los datos no están filtrados por la obra seleccionada." : project ? `Vista de obra: ${project.nombre}.` : "Selecciona una obra para consultar o registrar información vinculada a ella."}</p>
       <div className="finance-panel">
         {tab === "summary" && (project ? <SummaryPanel api={api} project={project} refreshVersion={refreshVersion} onRegularized={() => setRefreshVersion(value => value + 1)} /> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} hint="El resumen económico se calcula a partir de sus documentos y movimientos confirmados." />)}
-        {tab === "forecast" && (project ? <CashForecastPanel api={api} project={project} refreshVersion={refreshVersion} onRegularize={() => setTab("summary")} onCash={() => setTab("movements")} onNewMovement={() => setMovementForm(true)} /> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} hint="Elige una obra para consultar sus cobros y pagos previstos." />)}
+        {tab === "forecast" && (project ? <CashForecastPanel key={project.id} api={api} project={project} refreshVersion={refreshVersion} onRegularize={() => setTab("summary")} onCash={() => setTab("movements")} onNewMovement={() => setMovementForm(true)} /> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} hint="Elige una obra para consultar sus cobros y pagos previstos." />)}
         {tab === "cost-plan" && (project ? <Fragment key={project.id}>
           <CostPlanPanel api={api} filesApi={filesApi} project={project} refreshVersion={refreshVersion} onCreate={setCostPlanForm} onFiles={setAttachmentTarget} onCostsChanged={() => setRefreshVersion(value => value + 1)} />
           <CostComparisonPanel api={api} projectId={project.id} refreshVersion={refreshVersion} />
@@ -178,9 +179,13 @@ function CashForecastPanel({ api, project, refreshVersion, onRegularize, onCash,
   onRegularize: () => void; onCash: () => void; onNewMovement: () => void;
 }) {
   const detailLimit = 50;
+  const [receivablePage, setReceivablePage] = useState(1);
+  const [payablePage, setPayablePage] = useState(1);
+  const [editing, setEditing] = useState<FinancialObligationDTO | null>(null);
+  const [calendarVersion, setCalendarVersion] = useState(0);
   const summary = useResource(signal => api.projectSummary(project.id, signal), [api, project.id, refreshVersion]);
-  const receivables = useResource(signal => api.obligations({ page: 1, limit: detailLimit, projectId: project.id, direction: "receivable", status: "posted" }, signal), [api, project.id, refreshVersion]);
-  const payables = useResource(signal => api.obligations({ page: 1, limit: detailLimit, projectId: project.id, direction: "payable", status: "posted" }, signal), [api, project.id, refreshVersion]);
+  const receivables = useResource(signal => api.obligations({ page: receivablePage, limit: detailLimit, projectId: project.id, direction: "receivable", pendingOnly: true }, signal), [api, project.id, refreshVersion, calendarVersion, receivablePage]);
+  const payables = useResource(signal => api.obligations({ page: payablePage, limit: detailLimit, projectId: project.id, direction: "payable", pendingOnly: true }, signal), [api, project.id, refreshVersion, calendarVersion, payablePage]);
   if (summary.loading) return <Loading />;
   if (summary.error) return <ErrorState message={summary.error} retry={summary.refresh} />;
   if (!summary.data) return <EmptyState title="Sin previsión disponible" />;
@@ -194,11 +199,20 @@ function CashForecastPanel({ api, project, refreshVersion, onRegularize, onCash,
   const pending = (items: FinancialObligationDTO[] | undefined) => (items ?? []).filter(item => item.grossCents > item.allocatedCents);
   const expectedReceivables = pending(receivables.data?.items);
   const expectedPayables = pending(payables.data?.items);
+  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Madrid", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
   const columns: ColumnDef<FinancialObligationDTO>[] = [
     { key: "document", header: "Documento", render: row => <><strong>{sourceLabel[row.sourceType] ?? row.sourceType}</strong><small className="finance-cell-note">{row.sourceId}</small></> },
     { key: "party", header: "Contraparte", render: row => row.partyName },
     { key: "outstanding", header: "Pendiente", align: "right", render: row => <strong>{cents(row.grossCents - row.allocatedCents)}</strong> },
+    { key: "dueDate", header: "Vencimiento", render: row => {
+      const state = cashDueStatus(row.dueOn ?? null, today);
+      return row.dueOn ? <><time dateTime={row.dueOn}>{row.dueOn.split("-").reverse().join("/")}</time>
+        {state === "overdue" && <small className="finance-cell-note">Vencido</small>}
+        {state === "today" && <small className="finance-cell-note">Vence hoy</small>}</> : "Sin vencimiento";
+    } },
   ];
+  const editAction = project.archivedAt ? undefined : (row: FinancialObligationDTO) =>
+    <Button small variant="ghost" aria-label={`Editar vencimiento de ${row.sourceId}`} onClick={() => setEditing(row)}>Editar fecha</Button>;
 
   return <section>
     <div className="finance-section-heading">
@@ -214,14 +228,20 @@ function CashForecastPanel({ api, project, refreshVersion, onRegularize, onCash,
     {unregisteredContractCents > 1 && <div className="finance-integrity-warning" role="alert"><div><strong>Contrato histórico pendiente de regularizar</strong><p>La obra contiene {cents(unregisteredContractCents)} sin IVA que todavía no figuran como derecho de cobro. No se incluyen en la previsión para evitar duplicidades.</p></div><Button small variant="ghost" onClick={onRegularize}>Revisar e incorporar</Button></div>}
     <div className="finance-forecast-grid">
       <article><div className="finance-forecast-heading"><div><h3>Cobros pendientes</h3><p>Presupuestos y ampliaciones ya aceptados.</p></div><strong>{cents(forecast.expectedInflowsCents)}</strong></div>
-        <DataTable data={expectedReceivables} columns={columns} rowKey={row => row.id} loading={receivables.loading} error={receivables.error} emptyMessage="No hay cobros pendientes para esta obra" />
+        <DataTable data={expectedReceivables} columns={columns} rowKey={row => row.id} loading={receivables.loading} error={receivables.error} actions={editAction} emptyMessage="No hay cobros pendientes para esta obra" />
+        {receivables.error && <Button small variant="ghost" onClick={() => void receivables.refresh()}>Reintentar cobros</Button>}
+        <Pagination value={receivables.data} page={receivablePage} setPage={setReceivablePage} loading={receivables.loading} />
       </article>
       <article><div className="finance-forecast-heading"><div><h3>Pagos pendientes</h3><p>Facturas, gastos y créditos de clientes aún no liquidados.</p></div><strong>{cents(forecast.expectedOutflowsCents)}</strong></div>
-        <DataTable data={expectedPayables} columns={columns} rowKey={row => row.id} loading={payables.loading} error={payables.error} emptyMessage="No hay pagos pendientes para esta obra" />
+        <DataTable data={expectedPayables} columns={columns} rowKey={row => row.id} loading={payables.loading} error={payables.error} actions={editAction} emptyMessage="No hay pagos pendientes para esta obra" />
+        {payables.error && <Button small variant="ghost" onClick={() => void payables.refresh()}>Reintentar pagos</Button>}
+        <Pagination value={payables.data} page={payablePage} setPage={setPayablePage} loading={payables.loading} />
       </article>
     </div>
-    {((receivables.data?.pages ?? 0) > 1 || (payables.data?.pages ?? 0) > 1) && <p className="finance-form__notice">Hay más de {detailLimit} documentos. Consulta la pestaña Documentos para revisar el histórico completo; los totales de previsión sí incluyen todos los registros.</p>}
-    <p className="finance-disclaimer">Previsión interna sin calendario de vencimientos. Las fechas previstas se incorporarán cuando cada documento disponga de fecha de vencimiento validada.</p>
+    <p className="finance-disclaimer">El calendario ordena los saldos pendientes por fecha acordada. Los documentos sin vencimiento aparecen al final.</p>
+    {editing && <DueDateModal api={api} item={editing} onClose={() => setEditing(null)} onSaved={() => {
+      setEditing(null); setReceivablePage(1); setPayablePage(1); setCalendarVersion(value => value + 1);
+    }} />}
   </section>;
 }
 

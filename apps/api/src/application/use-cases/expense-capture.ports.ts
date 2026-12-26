@@ -11,11 +11,15 @@ export class ExpenseAnalysisError extends Error {
 }
 
 export type NewExpenseCapture = Pick<ExpenseCapture, "id" | "projectId" | "fileId" | "contentSha256" | "status" | "createdBy">;
-export type ExpenseCaptureListItem = ExpenseCapture & { fileName: string; mimeType: string };
+export type ExpenseCaptureListItem = ExpenseCapture & { fileName: string; mimeType: string; classificationRevision?: number; canReclassify?: boolean };
+export interface ExpenseReclassification {
+  projectId: number; id: string; revision: number; actorId: number; reason: string; lines: ExpenseCapture["reviewLines"];
+}
 export interface ExpenseCapturePage { items: ExpenseCaptureListItem[]; total: number; page: number; limit: number; pages: number; }
 export interface ExpenseCapturePageQuery { projectId: number; page: number; limit: number; status?: ExpenseCaptureStatus; }
 
 export interface ExpenseCaptureStore {
+  reclassify(input: ExpenseReclassification): Promise<void>;
   categories(): Promise<string[]>;
   find(projectId: number, id: string): Promise<ExpenseCapture | null>;
   confirm(input: ConfirmExpense): Promise<string>;

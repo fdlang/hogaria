@@ -27,6 +27,7 @@ function setup(actor: User = admin, files?: { findById(id: number): Promise<unkn
     allocatedToMovement: vi.fn(async () => 0), allocatedToObligation: vi.fn(async () => 0),
     summaryInput: vi.fn(),
     costComparison: vi.fn(async () => [{ category: "tools", source: "actual", cents: 100 }]),
+    recordDueDate: vi.fn(async () => undefined),
     transaction: vi.fn(async (operation) => operation(store)),
   } as unknown as ProjectFinanceStore;
   let sequence = 10;
@@ -35,6 +36,21 @@ function setup(actor: User = admin, files?: { findById(id: number): Promise<unkn
 }
 
 describe("ProjectFinanceUseCases", () => {
+  it("only lets an active administrator register an explicit date on an active project", async () => {
+    const id = "00000000-0000-4000-8000-000000000002";
+    const deadline = { projectId: project.id, expectedRevision: 0, dueOn: "2027-01-15" };
+    const { service, store, projects } = setup();
+    for (const actor of [client, { ...admin, rol: "profesional" } as User, { ...admin, activo: false }]) {
+      const denied = setup(actor);
+      await expect(denied.service.recordDueDate(actor.id, id, deadline)).rejects.toBeInstanceOf(ForbiddenError);
+      expect(denied.store.recordDueDate).not.toHaveBeenCalled();
+    }
+    await expect(service.recordDueDate(admin.id, id, { ...deadline, dueOn: "2027-02-29" })).rejects.toBeInstanceOf(ValidationError);
+    await expect(service.recordDueDate(admin.id, id, deadline)).resolves.toBeUndefined();
+    vi.mocked(projects.findById).mockResolvedValueOnce({ ...project, archivedAt: new Date() } as Project);
+    await expect(service.recordDueDate(admin.id, id, deadline)).rejects.toBeInstanceOf(ConflictError);
+    expect(store.recordDueDate).toHaveBeenCalledExactlyOnceWith({ id, projectId: project.id, revision: 0, dueOn: deadline.dueOn, actorId: admin.id });
+  });
   it("exposes only aggregated costs of the requested project to an active administrator", async () => {
     const { service, store } = setup();
     await expect(service.costComparison(admin.id, project.id + 1)).rejects.toBeInstanceOf(NotFoundError);

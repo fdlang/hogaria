@@ -8,6 +8,13 @@ type Request = HttpRequest & { actorId: number; query: Record<string, string>; p
 
 export function expenseCaptureController(useCases: ExpenseCaptureUseCases) {
   return {
+    reclassify: async (request: Request): Promise<HttpResponse> => {
+      try {
+        if (!request.body || typeof request.body !== "object" || Array.isArray(request.body)) throw new ValidationError("Objeto JSON obligatorio");
+        await useCases.reclassify(request.actorId, positiveId(request.params.projectId), request.params.id!, request.body as Record<string, unknown>);
+        return { status: 204, headers: { "Cache-Control": "no-store" }, body: null };
+      } catch (error) { return toHttpError(error); }
+    },
     categories: async (request: Request): Promise<HttpResponse> => {
       try {
         return { status: 200, headers: { "Cache-Control": "no-store" }, body: await useCases.categories(request.actorId) };

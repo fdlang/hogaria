@@ -97,6 +97,13 @@ export function expenseNetCosts(baseCents: number, taxCents: number, lines: read
   return lines.map(line => ({ category: line.category, cents: line.grossCents - line.taxCents! }));
 }
 
+/** HOG-FIN-018. Business origin: complete a confirmed expense classification
+ * using its original amounts. Effective 2026-12-26; review 2027-03-26. */
+export function validateExpenseReclassification(lines: readonly ExpenseReviewLine[], baseCents: number, taxCents: number) {
+  if (lines.some(line => line.taxCents === undefined)) throw new RangeError("Introduce el IVA de cada concepto, incluido cero cuando corresponda");
+  reconcileExpenseReview(lines, baseCents, taxCents);
+}
+
 /** HOG-FIN-012. Reviewed line amounts must reconcile with the original total. */
 export function expenseReviewTotal(lines: readonly ExpenseReviewLine[]): number {
   if (lines.length < 1 || lines.length > 100) throw new RangeError("Introduce entre 1 y 100 conceptos");

@@ -3,11 +3,14 @@
 BEGIN;
 DROP TABLE IF EXISTS account_access_outbox CASCADE;
 DROP TABLE IF EXISTS
+  expense_capture_reclassifications,
+  expense_capture_reclassifications,
   expense_captures,
   financial_attachments,
   financial_attachments,
   cash_allocations,
   cash_movements,
+  financial_obligation_due_dates,
   financial_obligations,
   project_cost_plan_entries,
   project_cost_plan_versions,

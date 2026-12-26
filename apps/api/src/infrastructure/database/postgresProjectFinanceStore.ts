@@ -63,8 +63,10 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
 
   async costComparison(projectId: number): Promise<CostComparisonAmount[]> {
     const result = await this.db.query(`WITH reviewed AS (
-      SELECT expense.obligation_id, jsonb_agg(expense.review_lines)->0 AS lines
+      SELECT expense.obligation_id, jsonb_agg(COALESCE(latest.review_lines,expense.review_lines))->0 AS lines
       FROM expense_captures expense
+      LEFT JOIN LATERAL (SELECT review_lines FROM expense_capture_reclassifications
+        WHERE capture_id=expense.id ORDER BY revision DESC LIMIT 1) latest ON true
       WHERE expense.project_id=$1 AND expense.status='approved'
       GROUP BY expense.obligation_id
       HAVING COUNT(*)=1
@@ -313,6 +315,18 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
   }
   async obligation(id: string) { const row = await this.one("SELECT * FROM financial_obligations WHERE id=$1", [id]); return row ? this.mapObligation(row) : null; }
   async obligationBySource(partyId: string, sourceType: FinancialObligation["sourceType"], sourceId: string) { const row = await this.one("SELECT * FROM financial_obligations WHERE party_id=$1 AND source_type=$2 AND source_id=$3", [partyId, sourceType, sourceId]); return row ? this.mapObligation(row) : null; }
+  async recordDueDate(input: { id: string; projectId: number; revision: number; dueOn: string | null; actorId: number }) {
+    const row = await this.writeOne(`
+      INSERT INTO financial_obligation_due_dates(obligation_id, revision, due_on, changed_by)
+      SELECT o.id, $3::integer+1, $4::date, $5
+      FROM financial_obligations o JOIN projects p ON p.id=o.project_id
+      WHERE o.id=$1 AND o.project_id=$2 AND o.status='posted' AND p.payload->>'archivedAt' IS NULL
+        AND COALESCE((SELECT max(revision) FROM financial_obligation_due_dates WHERE obligation_id=o.id),0)=$3
+      FOR SHARE OF p
+      RETURNING revision
+    `, [input.id, input.projectId, input.revision, input.dueOn, input.actorId], "El vencimiento ha cambiado o el documento ya no está disponible");
+    if (!row) throw new ConflictError("El vencimiento ha cambiado o el documento ya no está disponible");
+  }
   async listObligations(query: FinancialObligationPageQuery) {
     const values: unknown[] = []; const where: string[] = [];
     const add = (value: unknown) => { values.push(value); return `$${values.length}`; };
@@ -321,13 +335,18 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
     if (query.partyId) where.push(`o.party_id=${add(query.partyId)}`);
     if (query.direction) where.push(`o.direction=${add(query.direction)}`);
     if (query.status) where.push(`o.status=${add(query.status)}`);
+    const allocated = "COALESCE((SELECT SUM(CASE WHEN a.reversal_of IS NULL THEN a.amount_cents ELSE -a.amount_cents END) FROM cash_allocations a WHERE a.obligation_id=o.id),0)";
+    if (query.pendingOnly) where.push(`o.status='posted' AND o.gross_cents>${allocated}`);
     const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
-    const count = await this.one(`SELECT COUNT(*)::int total FROM financial_obligations o JOIN financial_parties p ON p.id=o.party_id ${clause}`, values);
+    const from = `FROM financial_obligations o JOIN financial_parties p ON p.id=o.party_id`;
+    const count = await this.one(`SELECT COUNT(*)::int total ${from} ${clause}`, values);
     const offset = add((query.page - 1) * query.limit); const limit = add(query.limit);
-    const result = await this.db.query(`SELECT o.*,p.name party_name,COALESCE((SELECT SUM(CASE WHEN a.reversal_of IS NULL THEN a.amount_cents ELSE -a.amount_cents END) FROM cash_allocations a WHERE a.obligation_id=o.id),0) allocated_cents
-      FROM financial_obligations o JOIN financial_parties p ON p.id=o.party_id ${clause}
-      ORDER BY o.created_at DESC,o.id DESC OFFSET ${offset} LIMIT ${limit}`, values) as QueryResult<Row>;
-    const items: FinancialObligationListItem[] = result.rows.map(row => ({ ...this.mapObligation(row), partyName: String(row.party_name), allocatedCents: safeCents(row.allocated_cents) }));
+    const result = await this.db.query(`SELECT o.*,p.name party_name,${allocated} allocated_cents,due.due_on::text due_on,COALESCE(due.revision,0) due_date_revision
+      ${from}
+      LEFT JOIN LATERAL (SELECT due_on,revision FROM financial_obligation_due_dates WHERE obligation_id=o.id ORDER BY revision DESC LIMIT 1) due ON true
+      ${clause}
+      ORDER BY ${query.pendingOnly ? "due.due_on ASC NULLS LAST," : ""}o.created_at DESC,o.id DESC OFFSET ${offset} LIMIT ${limit}`, values) as QueryResult<Row>;
+    const items: FinancialObligationListItem[] = result.rows.map(row => ({ ...this.mapObligation(row), partyName: String(row.party_name), allocatedCents: safeCents(row.allocated_cents), dueOn: row.due_on == null ? null : String(row.due_on), dueDateRevision: Number(row.due_date_revision) }));
     return this.page(items, Number(count?.total ?? 0), query.page, query.limit);
   }
   async addObligation(value: NewFinancialObligation) {
@@ -481,6 +500,16 @@ export class PostgresProjectFinanceStore extends PgProjectFinanceRepository impl
 }
 
 export class MemoryProjectFinanceStore implements ProjectFinanceStore {
+  private readonly dueDates = new Map<string, { dueOn: string | null; dueDateRevision: number }[]>();
+
+  async recordDueDate(input: { id: string; projectId: number; revision: number; dueOn: string | null; actorId: number }) {
+    const item = this.obligations.get(input.id);
+    const history = this.dueDates.get(input.id) ?? [];
+    if (item?.projectId !== input.projectId || item.status !== "posted" || history.length !== input.revision) {
+      throw new ConflictError("El vencimiento ha cambiado o el documento ya no está disponible");
+    }
+    this.dueDates.set(input.id, [...history, { dueOn: input.dueOn, dueDateRevision: input.revision + 1 }]);
+  }
   constructor(private readonly reviewedLines: (projectId: number, id: string) => readonly ExpenseReviewLine[] = () => []) {}
   async approvedCostPlanCategories(): Promise<string[]> {
     return [...new Set([...this.costPlanEntries.values()]
@@ -626,8 +655,12 @@ export class MemoryProjectFinanceStore implements ProjectFinanceStore {
       return (!search || item.sourceId.toLocaleLowerCase("es").includes(search) || party?.name.toLocaleLowerCase("es").includes(search)) &&
         (query.projectId === undefined || item.projectId === query.projectId) && (!query.partyId || item.partyId === query.partyId) &&
         (!query.direction || item.direction === query.direction) && (!query.status || item.status === query.status);
-    }).sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
-      .map(item => ({ ...item, partyName: this.parties.get(item.partyId)?.name ?? "", allocatedCents: this.allocated("obligationId", item.id) }));
+    }).map(item => ({
+      ...item, partyName: this.parties.get(item.partyId)?.name ?? "", allocatedCents: this.allocated("obligationId", item.id),
+      ...(this.dueDates.get(item.id)?.at(-1) ?? { dueOn: null, dueDateRevision: 0 }),
+    })).filter(item => !query.pendingOnly || (item.status === "posted" && item.grossCents > item.allocatedCents))
+      .sort((a, b) => (query.pendingOnly ? (a.dueOn ?? "9999-99-99").localeCompare(b.dueOn ?? "9999-99-99") : 0) ||
+        b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
     return this.page(items, query.page, query.limit);
   }
   async addObligation(value: NewFinancialObligation) {

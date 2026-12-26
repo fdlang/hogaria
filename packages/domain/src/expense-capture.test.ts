@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { canTransitionExpenseCapture, expenseCategoryDirectory, expenseNetCosts, isExpenseCaptureHash, reconcileExpenseReview } from "./expense-capture.js";
+import { canTransitionExpenseCapture, expenseCategoryDirectory, expenseNetCosts, isExpenseCaptureHash, reconcileExpenseReview, validateExpenseReclassification } from "./expense-capture.js";
 
 describe("expense capture", () => {
+  it("requires explicit line tax and exact reconciliation for a confirmed correction", () => {
+    const line = { description: "Broca", category: "tools", grossCents: 121 };
+    expect(() => validateExpenseReclassification([line], 100, 21)).toThrow("IVA de cada concepto");
+    expect(() => validateExpenseReclassification([{ ...line, taxCents: 20 }], 100, 21)).toThrow("IVA de los conceptos");
+    expect(() => validateExpenseReclassification([{ ...line, taxCents: 21 }], 100, 21)).not.toThrow();
+  });
   it("allocates documented net costs and preserves the historical fallback", () => {
     const lines = [
       { description: "Broca", category: "tools", grossCents: 121, taxCents: 21 },

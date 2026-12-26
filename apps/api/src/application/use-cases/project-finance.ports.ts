@@ -18,16 +18,17 @@ export type NewCostPlanVersion = Omit<CostPlanVersion, "versionNumber" | "status
 export type NewFinancialAttachment = Omit<FinancialAttachment, "revision" | "removedAt" | "removalReason" | "removedBy" | "createdAt">;
 export interface FinancePage<T> { items: T[]; total: number; page: number; limit: number; pages: number; }
 export interface FinancialPartyPageQuery { page: number; limit: number; search: string; kind?: FinancialParty["kind"]; status?: "active" | "archived" | "all"; }
-export interface FinancialObligationPageQuery { page: number; limit: number; search: string; projectId?: number; partyId?: string; direction?: FinancialObligation["direction"]; status?: FinancialObligation["status"]; }
+export interface FinancialObligationPageQuery { page: number; limit: number; search: string; projectId?: number; partyId?: string; direction?: FinancialObligation["direction"]; status?: FinancialObligation["status"]; pendingOnly?: boolean; }
 export interface CashMovementPageQuery { page: number; limit: number; search: string; partyId?: string; direction?: CashMovement["direction"]; status?: CashMovement["status"]; unallocatedOnly?: boolean; }
 export interface CostPlanEntryPageQuery { page: number; limit: number; search: string; projectId: number; kind?: CostPlanEntry["kind"]; status?: CostPlanEntry["status"]; versionStatus?: CostPlanVersion["status"]; }
-export type FinancialObligationListItem = FinancialObligation & { partyName: string; allocatedCents: number };
+export type FinancialObligationListItem = FinancialObligation & { partyName: string; allocatedCents: number; dueOn: string | null; dueDateRevision: number };
 export type CashMovementListItem = CashMovement & { partyName: string; allocatedCents: number };
 export type CashAllocationListItem = CashAllocation & { projectId: number; obligationSourceId: string; reversed: boolean; reversalReason: string | null };
 export type CostPlanEntryListItem = CostPlanEntry & { partyName: string | null };
 export type FinancialAttachmentListItem = FinancialAttachment & { fileName: string; mimeType: string; size: number };
 
 export interface ProjectFinanceRepository {
+  recordDueDate(input: { id: string; projectId: number; revision: number; dueOn: string | null; actorId: number }): Promise<void>;
   approvedCostPlanCategories(): Promise<string[]>;
   costComparison(projectId: number): Promise<import("@reformapro/domain").CostComparisonAmount[]>;
   party(id: string): Promise<FinancialParty | null>;

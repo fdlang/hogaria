@@ -5,7 +5,7 @@ import type { IFileRepository, IFileStorage } from "./file.use-cases.js";
 import { ExpenseAnalysisError, type ExpenseAnalyzer, type ExpenseCaptureStore } from "./expense-capture.ports.js";
 import type { ICooldownGate } from "./solicitud.use-cases.js";
 import type { ProjectFinanceRepository } from "./project-finance.ports.js";
-import { expenseCategoryDirectory, expenseCategoryKey, normalizeExpenseCategory } from "@reformapro/domain";
+import { expenseCategoryDirectory, expenseCategoryKey, normalizeExpenseCategory, validateExpenseReclassification } from "@reformapro/domain";
 
 const SUPPORTED_DOCUMENT_MIMES = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
 const analysisMessages: Record<ExpenseAnalysisError["reason"], string> = {
@@ -141,8 +141,16 @@ export class ExpenseCaptureUseCases {
       typeof taxCents !== "number" || !Number.isSafeInteger(taxCents) || taxCents < 0 || !Array.isArray(lines) || lines.length > 100) {
       throw new ValidationError("Revisa los importes y los conceptos");
     }
+    const reviewLines = await this.parseReviewLines(lines);
+    let grossCents: number;
+    try { grossCents = reconcileExpenseReview(reviewLines, baseCents, taxCents); }
+    catch (error) { throw new ValidationError((error as Error).message); }
+    await this.store.saveReview(projectId, id, revision, actorId, { supplierName, documentKind, baseCents, taxCents, grossCents, reviewLines });
+  }
+
+  private async parseReviewLines(lines: unknown[]) {
     const categoryNames = await this.categoryNames();
-    const reviewLines = lines.map((line: unknown) => {
+    return lines.map((line: unknown) => {
       if (!line || typeof line !== "object") throw new ValidationError("Concepto inválido");
       const { description, category, grossCents, taxCents: lineTax } = line as ExpenseReviewLine;
       if (typeof description !== "string") throw new ValidationError("Descripción inválida");
@@ -153,10 +161,26 @@ export class ExpenseCaptureUseCases {
       categoryNames.set(key, canonical);
       return { description: description.trim(), category: canonical, grossCents, ...(lineTax === undefined ? {} : { taxCents: lineTax }) };
     });
-    let grossCents: number;
-    try { grossCents = reconcileExpenseReview(reviewLines, baseCents, taxCents); }
+  }
+
+  async reclassify(actorId: number, projectId: number, id: string, input: Record<string, unknown>) {
+    await this.admin(actorId);
+    if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id)) throw new ValidationError("Justificante inválido");
+    const project = await this.projects.findById(projectId);
+    if (!project) throw new NotFoundError("Obra");
+    if (project.archivedAt) throw new ConflictError("La obra está archivada");
+    const revision = input.expectedRevision === 0 ? 0 : positiveInteger(input.expectedRevision, "expectedRevision", 2147483646);
+    const reason = typeof input.reason === "string" ? input.reason.trim() : "";
+    if (reason.length < 5 || reason.length > 500 || !Array.isArray(input.lines) || input.lines.length > 100) {
+      throw new ValidationError("Indica el motivo y revisa los conceptos");
+    }
+    const capture = await this.store.find(projectId, id);
+    if (!capture) throw new NotFoundError("Justificante");
+    if (capture.status !== "approved" || capture.baseCents === null || capture.taxCents === null) throw new ConflictError("El justificante debe estar confirmado");
+    const lines = await this.parseReviewLines(input.lines);
+    try { validateExpenseReclassification(lines, capture.baseCents, capture.taxCents); }
     catch (error) { throw new ValidationError((error as Error).message); }
-    await this.store.saveReview(projectId, id, revision, actorId, { supplierName, documentKind, baseCents, taxCents, grossCents, reviewLines });
+    await this.store.reclassify({ projectId, id, revision, actorId, reason, lines });
   }
 
   async confirm(actorId: number, projectId: number, id: string, input: Record<string, unknown>) {

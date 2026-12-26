@@ -1,7 +1,7 @@
 import type { Pool, QueryResult } from "pg";
 import { canTransitionExpenseCapture, reconcileExpenseReview, isFinancialObligationClassificationValid, type ExpenseCapture } from "@reformapro/domain";
 import { ConflictError } from "@reformapro/domain/errors";
-import type { ConfirmExpense, ExpenseCapturePageQuery, ExpenseCaptureStore, NewExpenseCapture, ExpenseReview } from "../../application/use-cases/expense-capture.ports.js";
+import type { ConfirmExpense, ExpenseCapturePageQuery, ExpenseCaptureStore, NewExpenseCapture, ExpenseReview, ExpenseReclassification } from "../../application/use-cases/expense-capture.ports.js";
 import type { ProjectFinanceRepository, ProjectFinanceStore } from "../../application/use-cases/project-finance.ports.js";
 import { PgProjectFinanceRepository } from "./postgresProjectFinanceStore.js";
 
@@ -64,10 +64,33 @@ async function confirmedRetry(capture: ExpenseCapture, input: ConfirmExpense, fi
 
 export class PostgresExpenseCaptureStore implements ExpenseCaptureStore {
   constructor(private readonly pool: Pool) {}
+  async reclassify(input: ExpenseReclassification) {
+    try {
+      const { rowCount } = await this.pool.query(`
+        INSERT INTO expense_capture_reclassifications(capture_id,revision,review_lines,reason,changed_by)
+        SELECT e.id,$3::integer+1,$4::jsonb,$5,$6
+        FROM expense_captures e
+        JOIN projects p ON p.id=e.project_id
+        JOIN financial_obligations o ON o.id=e.obligation_id AND o.project_id=e.project_id
+        WHERE e.project_id=$1 AND e.id=$2 AND e.status='approved' AND o.status='posted'
+          AND o.base_cents=e.base_cents AND o.tax_cents=e.tax_cents AND o.gross_cents=e.gross_cents
+          AND NULLIF(p.payload->>'archivedAt','') IS NULL
+          AND COALESCE((SELECT max(revision) FROM expense_capture_reclassifications WHERE capture_id=e.id),0)=$3
+        FOR SHARE OF p,o
+      `, [input.projectId, input.id, input.revision, JSON.stringify(input.lines), input.reason, input.actorId]);
+      if (rowCount === 1) return;
+    } catch (error) {
+      if ((error as { code?: string }).code !== "23505") throw error;
+    }
+    throw new ConflictError("La clasificación ha cambiado o el documento ya no está disponible. Actualiza los justificantes.");
+  }
   async categories() {
     const result = await this.pool.query(`SELECT DISTINCT line->>'category' AS category
-      FROM expense_captures CROSS JOIN LATERAL jsonb_array_elements(review_lines) AS line
-      WHERE status IN ('review_required','approved') AND jsonb_typeof(line->'category')='string'`);
+      FROM expense_captures capture
+      LEFT JOIN LATERAL (SELECT review_lines FROM expense_capture_reclassifications
+        WHERE capture_id=capture.id ORDER BY revision DESC LIMIT 1) latest ON true
+      CROSS JOIN LATERAL jsonb_array_elements(COALESCE(latest.review_lines,capture.review_lines)) AS line
+      WHERE capture.status IN ('review_required','approved') AND jsonb_typeof(line->'category')='string'`);
     return result.rows.map(row => String(row.category));
   }
   async find(projectId: number, id: string) {
@@ -126,10 +149,17 @@ export class PostgresExpenseCaptureStore implements ExpenseCaptureStore {
     if (query.status) { values.push(query.status); where.push(`status=$${values.length}`); }
     const count = Number((await this.pool.query(`SELECT COUNT(*)::int total FROM expense_captures WHERE ${where.join(" AND ")}`, values)).rows[0]?.total ?? 0);
     values.push((query.page - 1) * query.limit, query.limit);
-    const result = await this.pool.query(`SELECT capture.*,file.payload->>'nombre' file_name,file.payload->>'tipo' mime_type
+    const result = await this.pool.query(`SELECT capture.*,file.payload->>'nombre' file_name,file.payload->>'tipo' mime_type,
+      latest.review_lines AS classified_lines, COALESCE(latest.revision,0) AS classification_revision,
+      (obligation.status IS NOT DISTINCT FROM 'posted') AS can_reclassify
       FROM expense_captures capture JOIN project_files file ON file.id=capture.file_id
+      LEFT JOIN financial_obligations obligation ON obligation.id=capture.obligation_id AND obligation.project_id=capture.project_id
+      LEFT JOIN LATERAL (SELECT review_lines,revision FROM expense_capture_reclassifications
+        WHERE capture_id=capture.id ORDER BY revision DESC LIMIT 1) latest ON true
       WHERE ${where.map(value => `capture.${value}`).join(" AND ")} ORDER BY capture.created_at DESC,capture.id DESC OFFSET $${values.length - 1} LIMIT $${values.length}`, values) as QueryResult<Row>;
-    return { items: result.rows.map(row => ({ ...map(row), fileName: String(row.file_name), mimeType: String(row.mime_type) })), total: count, page: query.page, limit: query.limit, pages: Math.max(1, Math.ceil(count / query.limit)) };
+    return { items: result.rows.map(row => ({ ...map({ ...row, review_lines: row.classified_lines ?? row.review_lines }),
+      classificationRevision: Number(row.classification_revision), canReclassify: row.can_reclassify === true,
+      fileName: String(row.file_name), mimeType: String(row.mime_type) })), total: count, page: query.page, limit: query.limit, pages: Math.max(1, Math.ceil(count / query.limit)) };
   }
   async add(value: NewExpenseCapture) {
     try {
@@ -149,13 +179,26 @@ export class PostgresExpenseCaptureStore implements ExpenseCaptureStore {
 }
 
 export class MemoryExpenseCaptureStore implements ExpenseCaptureStore {
+  private readonly classifications = new Map<string, ExpenseReclassification[]>();
+  async reclassify(input: ExpenseReclassification) {
+    const item = this.items.get(input.id);
+    const obligation = item?.obligationId ? await this.finance?.obligation(item.obligationId) : null;
+    const history = this.classifications.get(input.id) ?? [];
+    if (item?.projectId !== input.projectId || item.status !== "approved" || obligation?.status !== "posted" ||
+      obligation.projectId !== input.projectId || history.length !== input.revision ||
+      obligation.baseCents !== item.baseCents || obligation.taxCents !== item.taxCents || obligation.grossCents !== item.grossCents) {
+      throw new ConflictError("La clasificación ha cambiado o el documento ya no está disponible. Actualiza los justificantes.");
+    }
+    this.classifications.set(input.id, [...history, input]);
+  }
   reviewedLinesForExpense(projectId: number, obligationId: string): ExpenseCapture["reviewLines"] {
     const matches = [...this.items.values()].filter(item => item.projectId === projectId && item.obligationId === obligationId && item.status === "approved");
-    return matches.length === 1 ? matches[0]!.reviewLines : [];
+    if (matches.length !== 1) return [];
+    return this.classifications.get(matches[0]!.id)?.at(-1)?.lines ?? matches[0]!.reviewLines;
   }
   async categories() {
     return [...this.items.values()].filter(item => item.status === "review_required" || item.status === "approved")
-      .flatMap(item => item.reviewLines.map(line => line.category));
+      .flatMap(item => (this.classifications.get(item.id)?.at(-1)?.lines ?? item.reviewLines).map(line => line.category));
   }
   private readonly items = new Map<string, ExpenseCapture>();
   private confirmationQueue: Promise<unknown> = Promise.resolve();
@@ -200,7 +243,13 @@ export class MemoryExpenseCaptureStore implements ExpenseCaptureStore {
     const all = [...this.items.values()].filter(item => item.projectId === query.projectId && (!query.status || item.status === query.status))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
     const start = (query.page - 1) * query.limit;
-    return { items: all.slice(start, start + query.limit).map(item => ({ ...item, fileName: `Archivo ${item.fileId}`, mimeType: "application/octet-stream" })), total: all.length, page: query.page, limit: query.limit, pages: Math.max(1, Math.ceil(all.length / query.limit)) };
+    const items = await Promise.all(all.slice(start, start + query.limit).map(async item => {
+      const history = this.classifications.get(item.id) ?? [];
+      const obligation = item.obligationId ? await this.finance?.obligation(item.obligationId) : null;
+      return { ...item, reviewLines: history.at(-1)?.lines ?? item.reviewLines, classificationRevision: history.length,
+        canReclassify: obligation?.status === "posted", fileName: `Archivo ${item.fileId}`, mimeType: "application/octet-stream" };
+    }));
+    return { items, total: all.length, page: query.page, limit: query.limit, pages: Math.max(1, Math.ceil(all.length / query.limit)) };
   }
   async add(value: NewExpenseCapture) {
     const existing = [...this.items.values()].find(item => item.projectId === value.projectId &&

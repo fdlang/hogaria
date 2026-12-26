@@ -4,6 +4,8 @@ import {
   calculateProjectCashForecast,
   calculateProjectFinancialSummary,
   compareProjectCosts,
+  cashDueStatus,
+  projectCostAlert,
   reconcileHistoricalFinancialSummary,
   canTransitionCashMovement,
   canDiscardCashMovement,
@@ -20,6 +22,27 @@ import {
 } from "./project-finance.js";
 
 describe("project financial governance", () => {
+  it("distinguishes calendar days without inferring an absent due date", () => {
+    expect(cashDueStatus(null, "2027-01-16")).toBe("undated");
+    expect(cashDueStatus("2027-01-15", "2027-01-16")).toBe("overdue");
+    expect(cashDueStatus("2027-01-16", "2027-01-16")).toBe("today");
+    expect(cashDueStatus("2027-01-17", "2027-01-16")).toBe("scheduled");
+  });
+  it.each([
+    ["Materiales", 100, 101, "over_budget"],
+    ["Materiales", 100, 100, null],
+    ["Materiales", 100, 99, null],
+    ["Materiales", 0, 1, "over_budget"],
+    ["Materiales", null, 1, "unbudgeted"],
+    ["Materiales", null, 0, null],
+    [null, null, 1, "unclassified"],
+  ] as const)("classifies actual cost alerts for %s with budget %s and actual %s", (category, budgetCents, actualCents, expected) => {
+    expect(projectCostAlert({ category, budgetCents, actualCents }, true)).toBe(expected);
+  });
+  it("does not flag a missing category budget when the whole project has no approved plan", () => {
+    expect(projectCostAlert({ category: "Materiales", budgetCents: null, actualCents: 100 }, false)).toBeNull();
+    expect(projectCostAlert({ category: null, budgetCents: null, actualCents: 100 }, false)).toBe("unclassified");
+  });
   it("preserves zero budgets, unattributed costs and separate commitments", () => {
     expect(compareProjectCosts([
       { category: "Materiales", source: "budget", cents: 100 },

@@ -11,6 +11,96 @@ const selected = project(7, "Obra seleccionada");
 const other = project(8, "Otra obra");
 const financePage = <T>(items: T[]) => ({ items, total: items.length, page: 1, limit: 20, pages: 1 });
 
+test("completes the classification of an approved receipt without editing its totals", async ({ page }) => {
+  await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
+  let saved = false;
+  await page.route("**/api/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/auth/me") return route.fulfill({ json: { id: 1, nombre: "Admin", email: "admin@test.invalid", rol: "admin", activo: true } });
+    if (path === "/api/projects") return route.fulfill({ json: financePage([selected]) });
+    if (path === "/api/projects/7") return route.fulfill({ json: selected });
+    if (path === "/api/finance/expense-categories") return route.fulfill({ json: ["tools", "materials"] });
+    if (path === "/api/finance/projects/7/cost-comparison") return route.fulfill({ json: { projectId: 7, rows: [
+      { category: saved ? "Herramientas" : null, budgetCents: null, committedCents: 0, actualCents: 100, deviationCents: null },
+    ] } });
+    if (path === "/api/finance/expense-captures") return route.fulfill({ json: financePage([{
+      id: "capture-1", projectId: 7, fileId: 2, fileName: "ticket.pdf", mimeType: "application/pdf", status: "approved",
+      category: null, documentKind: "expense_receipt", supplierName: "Ferretería", documentNumber: null, issuedOn: null,
+      baseCents: 100, taxCents: 21, grossCents: 121, confidenceBasisPoints: null, obligationId: "doc-1",
+      reviewLines: [{ description: "Broca", category: "tools", grossCents: 121, ...(saved ? { taxCents: 21 } : {}) }],
+      revision: 3, classificationRevision: saved ? 1 : 0, canReclassify: true,
+      createdAt: "2026-12-24T10:00:00.000Z", updatedAt: "2026-12-24T10:00:00.000Z",
+    }]) });
+    if (path.endsWith("/capture-1/reclassify")) {
+      expect(route.request().postDataJSON()).toEqual({
+        expectedRevision: 0, reason: "Revisado con el ticket", lines: [{ description: "Broca", category: "tools", grossCents: 121, taxCents: 21 }],
+      });
+      saved = true;
+      return route.fulfill({ status: 204 });
+    }
+    return route.fulfill({ json: path.endsWith("unread-count") ? { count: 0 } : financePage([]) });
+  });
+  await page.goto("/#/admin/finance?project=7&tab=cost-plan");
+  await page.getByRole("button", { name: "Completar desglose" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("Base (€)", { exact: true })).toHaveAttribute("readonly", "");
+  await dialog.getByLabel("IVA del concepto (€)").fill("0,21");
+  await dialog.getByLabel("Motivo de la corrección").fill("Revisado con el ticket");
+  await dialog.getByRole("button", { name: "Guardar desglose" }).click();
+  await expect(page.getByRole("button", { name: "Corregir desglose" })).toBeVisible();
+  await expect(page.getByRole("rowheader", { name: "Herramientas" })).toBeVisible();
+});
+
+test("records and removes a cash forecast due date", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
+  let dueOn: string | null = null;
+  let dueDateRevision = 0;
+  await page.route("**/api/**", route => {
+    const url = new URL(route.request().url());
+    const path = url.pathname;
+    if (path === "/api/auth/me") return route.fulfill({ json: { id: 1, nombre: "Admin", email: "admin@test.invalid", rol: "admin", activo: true } });
+    if (path === "/api/projects") return route.fulfill({ json: financePage([selected]) });
+    if (path === "/api/projects/7") return route.fulfill({ json: selected });
+    if (path === "/api/finance/projects/7/summary") return route.fulfill({ json: {
+      contractedRevenueCents: 100000, receivableCents: 12100, customerCreditCents: 0, costBudgetCents: null, committedCostCents: 0,
+      incurredCostCents: 0, payableCents: 0, supplierPrepaymentCents: 0, projectedMarginCents: null, currentCashPositionCents: 0,
+    } });
+    if (path === "/api/finance/obligations") {
+      expect(url.searchParams.get("pendingOnly")).toBe("true");
+      return route.fulfill({ json: financePage(url.searchParams.get("direction") === "receivable" ? [{
+        id: "doc-1", projectId: 7, partyId: "party-1", partyName: "Cliente", direction: "receivable",
+        sourceType: "estimate", sourceId: "FAC-1", baseCents: 10000, taxCents: 2100,
+        grossCents: 12100, allocatedCents: 0, status: "posted", revision: 1,
+        createdAt: "2026-12-20T09:00:00.000Z", dueOn, dueDateRevision,
+      }] : []) });
+    }
+    if (path === "/api/finance/obligations/doc-1/due-date") {
+      const body = route.request().postDataJSON();
+      expect(body).toMatchObject({ projectId: 7, expectedRevision: dueDateRevision });
+      dueOn = body.dueOn;
+      dueDateRevision++;
+      return route.fulfill({ status: 204 });
+    }
+    return route.fulfill({ json: { count: 0 } });
+  });
+  await page.goto("/#/admin/finance?project=7&tab=forecast");
+  await expect(page.getByText("Sin vencimiento", { exact: true })).toBeVisible();
+  const edit = page.getByRole("button", { name: "Editar vencimiento de FAC-1" });
+  await edit.click();
+  const field = page.getByLabel("Fecha de vencimiento");
+  await expect(field).toHaveValue("");
+  await field.fill("2025-01-15");
+  await page.getByRole("button", { name: "Guardar vencimiento" }).click();
+  await expect(page.getByText("Vencido", { exact: true })).toBeVisible();
+  await edit.click();
+  await expect(field).toHaveValue("2025-01-15");
+  await page.getByRole("button", { name: "Quitar fecha" }).click();
+  await page.getByRole("button", { name: "Guardar vencimiento" }).click();
+  await expect(page.getByText("Sin vencimiento", { exact: true })).toBeVisible();
+  expect(dueDateRevision).toBe(2);
+});
+
 test("reuses expense categories in the cost plan form after retry", async ({ page }) => {
   await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
   let requests = 0;
@@ -50,10 +140,11 @@ test("retries the cost comparison and keeps the table within a mobile viewport",
     if (path === "/api/projects/7") return route.fulfill({ json: selected });
     if (path === "/api/finance/projects/7/cost-comparison") {
       if (++requests === 1) return route.fulfill({ status: 500, json: { message: "Error temporal" } });
-      const actualCents = requests === 2 ? 1234 : 1527;
+      const actualCents = requests === 2 ? 1234 : 927;
       return route.fulfill({ json: { projectId: 7, rows: [
         { category: "Materiales", budgetCents: 1000, committedCents: 900, actualCents, deviationCents: actualCents - 1000 },
         { category: null, budgetCents: null, committedCents: 0, actualCents: 100, deviationCents: null },
+        { category: "Pintura", budgetCents: null, committedCents: 0, actualCents: 150, deviationCents: null },
       ] } });
     }
     return route.fulfill({ json: path.endsWith("unread-count") ? { count: 0 } : financePage([]) });
@@ -63,12 +154,16 @@ test("retries the cost comparison and keeps the table within a mobile viewport",
   await comparison.getByRole("button", { name: "Reintentar" }).click();
   await expect(comparison.getByRole("rowheader", { name: "Materiales" })).toBeVisible();
   await expect(comparison.getByRole("rowheader", { name: "Sin categoría asignable" })).toBeVisible();
-  await expect(comparison.getByText("Sin presupuesto", { exact: true })).toBeVisible();
+  await expect(comparison.getByRole("status")).toHaveText("1 categoría supera su presupuesto aprobado.");
+  await expect(comparison.getByText("Sobre el presupuesto", { exact: true })).toBeVisible();
+  await expect(comparison.getByText("Gasto sin partida aprobada", { exact: true })).toBeVisible();
+  await expect(comparison.getByText("Revisar clasificación", { exact: true })).toBeVisible();
   const tableRegion = comparison.getByRole("region", { name: "Importes por categoría" });
   expect(await tableRegion.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   await page.getByRole("button", { name: /Actualizar$/ }).first().click();
-  await expect(comparison.getByText(/^15,27/)).toBeVisible();
+  await expect(comparison.getByText(/^9,27/)).toBeVisible();
+  await expect(comparison.getByText("Sobre el presupuesto", { exact: true })).toHaveCount(0);
 });
 
 test("reads a synthetic receipt locally with OpenAI disabled", async ({ page }) => {

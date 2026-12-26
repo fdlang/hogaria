@@ -1,5 +1,5 @@
 - Estado: categorías de gasto y comparativa económica por obra implementadas en local, pendientes de publicar.
-- Migraciones: OCR, categorías y comparativa reutilizan el esquema de justificantes.
+- Migraciones pendientes de publicar: `project-finance-due-dates.sql` y `project-finance-expense-reclassifications.sql`.
 - Justificantes: administración sube un original privado a una obra, guarda el desglose y confirma el gasto para incorporarlo al coste real.
 - Caja: el pago se registra y concilia por separado; repetir la misma confirmación del gasto es idempotente.
 - OCR local: el lector conserva importes legibles en tickets de Obramat con lectura parcial y deja pendientes los importes dudosos. La revisión manual sigue siendo obligatoria.
@@ -11,4 +11,6 @@
 - Comparativa: administración consulta presupuesto aprobado vigente, compromisos aprobados y costes contabilizados sin IVA. La desviación se calcula en categorías presupuestadas.
 - Justificantes mixtos: el desglose opcional de IVA por concepto permite atribuir bases conciliadas. Sin desglose, conservan su base íntegra en «Sin categoría asignable». Regla `HOG-FIN-015`.
 - Pendiente: comprobar categorías y OCR con justificantes reales tras publicar los cambios.
-- Siguiente: alertas de desviación, calendario de vencimientos y revisión por el gestor de los criterios fiscales.
+- Alertas visuales en la comparativa: sobrecoste contabilizado, gasto sin partida aprobada y gasto sin categoría asignable. Regla `HOG-FIN-016`.
+- Calendario: fecha explícita por documento contabilizado, historial de cambios y orden por vencimiento de cobros y pagos pendientes. Regla `HOG-FIN-017`.
+- Reclasificación: administración puede completar el desglose de un gasto confirmado con motivo e historial. Regla `HOG-FIN-018`. Validación contable por el gestor pendiente.

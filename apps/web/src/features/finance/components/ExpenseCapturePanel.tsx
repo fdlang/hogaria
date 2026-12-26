@@ -24,6 +24,7 @@ export function ExpenseCapturePanel({ api, filesApi, project, onExpensePosted }:
   const [uploadedId, setUploadedId] = useState<number | null>(null);
   const [page, setPage] = useState(1);
   const [review, setReview] = useState<ExpenseCaptureDTO | null>(null);
+  const [reclassifying, setReclassifying] = useState(false);
   const [posting, setPosting] = useState<ExpenseCaptureDTO | null>(null);
   const [version, setVersion] = useState(0); const { push } = useNotifications();
   const captures = useResource(signal => api.expenseCaptures(project.id, signal, page), [api, project.id, version, page]);
@@ -47,7 +48,10 @@ export function ExpenseCapturePanel({ api, filesApi, project, onExpensePosted }:
     {captures.data && captures.data.items.length > 0 && <ul className="finance-capture-list">{captures.data.items.map(item => <li key={item.id}>
       <span><strong>{item.fileName}</strong><Badge color={status[item.status].color}>{status[item.status].label}</Badge></span>
       <div className="finance-row-actions">
-        <Button small variant="ghost" onClick={() => setReview(item)}>Ver justificante</Button>
+        <Button small variant="ghost" onClick={() => { setReclassifying(false); setReview(item); }}>Ver justificante</Button>
+        {!project.archivedAt && item.status === "approved" && item.canReclassify && <Button small variant="ghost" onClick={() => { setReclassifying(true); setReview(item); }}>
+          {item.reviewLines.every(line => line.taxCents !== undefined) ? "Corregir desglose" : "Completar desglose"}
+        </Button>}
         {!project.archivedAt && item.status === "review_required" && item.reviewLines.length > 0 &&
           <Button small onClick={() => setPosting(item)}>Registrar gasto</Button>}
       </div>
@@ -57,8 +61,12 @@ export function ExpenseCapturePanel({ api, filesApi, project, onExpensePosted }:
       <span>Página {page} de {captures.data.pages}</span>
       <Button small variant="ghost" disabled={page >= captures.data.pages || captures.loading} onClick={() => setPage(page + 1)}>Siguiente</Button>
     </nav>}
-    {review && <ExpenseReviewModal item={review} filesApi={filesApi} api={api} archived={Boolean(project.archivedAt)}
-      onClose={() => setReview(null)} onSaved={() => { setReview(null); void captures.refresh(); push("Desglose guardado para revisión contable.", "success"); }} />}
+    {review && <ExpenseReviewModal item={review} filesApi={filesApi} api={api} archived={Boolean(project.archivedAt)} reclassifying={reclassifying}
+      onClose={() => setReview(null)} onSaved={() => {
+        setReview(null); void captures.refresh();
+        if (reclassifying) onExpensePosted();
+        push(reclassifying ? "Clasificación actualizada." : "Desglose guardado para revisión contable.", "success");
+      }} />}
     {posting && <ConfirmExpenseModal item={posting} api={api} onClose={() => setPosting(null)}
       onPosted={() => { setPosting(null); void captures.refresh(); onExpensePosted(); push("Gasto registrado en los documentos de la obra.", "success"); }} />}
     {open && <Modal open onClose={() => !saving && setOpen(false)} title="Digitalizar ticket o factura" width={560}>
@@ -116,8 +124,8 @@ const euros = (cents: number | null) => cents === null ? "" : (cents / 100).toFi
 const emptyLine = () => ({ description: "", category: "materials", amount: "", tax: "", creatingCategory: false });
 const newCategoryOption = "";
 
-function ExpenseReviewModal({ item, filesApi, api, archived, onClose, onSaved }: {
-  item: ExpenseCaptureDTO; filesApi: FilesApi; api: FinanceApi; archived: boolean; onClose: () => void; onSaved: () => void;
+function ExpenseReviewModal({ item, filesApi, api, archived, reclassifying, onClose, onSaved }: {
+  item: ExpenseCaptureDTO; filesApi: FilesApi; api: FinanceApi; archived: boolean; reclassifying: boolean; onClose: () => void; onSaved: () => void;
 }) {
   const [supplier, setSupplier] = useState(item.supplierName ?? "");
   const [kind, setKind] = useState(item.documentKind ?? (item.status === "pending_analysis" ? "expense_receipt" : ""));
@@ -126,7 +134,8 @@ function ExpenseReviewModal({ item, filesApi, api, archived, onClose, onSaved }:
   const [lines, setLines] = useState(item.reviewLines.length ? item.reviewLines.map(line => ({
     description: line.description, category: line.category, amount: euros(line.grossCents), tax: euros(line.taxCents ?? null), creatingCategory: false,
   })) : [emptyLine()]);
-  const [detailTax, setDetailTax] = useState(item.reviewLines.some(line => line.taxCents !== undefined));
+  const [detailTax, setDetailTax] = useState(reclassifying || item.reviewLines.some(line => line.taxCents !== undefined));
+  const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [analysisProgress, setAnalysisProgress] = useState("");
@@ -136,9 +145,9 @@ function ExpenseReviewModal({ item, filesApi, api, archived, onClose, onSaved }:
   const [error, setError] = useState("");
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewImage, setPreviewImage] = useState<Blob | null>(null);
-  const readOnly = archived || !["pending_analysis", "review_required"].includes(item.status);
+  const readOnly = archived || (!reclassifying && !["pending_analysis", "review_required"].includes(item.status));
   const isImage = ["image/jpeg", "image/png", "image/webp"].includes(item.mimeType);
-  const analysis = useResource(signal => readOnly ? Promise.resolve(false) : api.expenseAnalysisAvailable(signal), [api, readOnly]);
+  const analysis = useResource(signal => readOnly || reclassifying ? Promise.resolve(false) : api.expenseAnalysisAvailable(signal), [api, readOnly, reclassifying]);
   const directory = useResource(signal => readOnly ? Promise.resolve([] as string[]) : api.expenseCategories(signal), [api, readOnly]);
   const categories = [...new Set([...EXPENSE_CATEGORIES, ...(directory.data ?? []), ...item.reviewLines.map(line => line.category)])];
   const confirm = useConfirm();
@@ -201,7 +210,7 @@ function ExpenseReviewModal({ item, filesApi, api, archived, onClose, onSaved }:
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (cause) { setError((cause as Error).message); }
   };
-  return <Modal open onClose={() => { if (!saving && !analyzing) onClose(); }} title="Revisar justificante" width={720}>
+  return <Modal open onClose={() => { if (!saving && !analyzing) onClose(); }} title={reclassifying ? "Completar desglose del gasto confirmado" : "Revisar justificante"} width={720}>
     <form className="finance-form" onSubmit={async event => {
       event.preventDefault();
       if (saving || analyzing || readOnly) return;
@@ -237,14 +246,15 @@ function ExpenseReviewModal({ item, filesApi, api, archived, onClose, onSaved }:
           const accepted = await confirm({ title: "Revisar diferencia de importes", message: "El total indicado difiere del detectado en el justificante. Compruébalo con el original antes de guardar.", confirmLabel: "Guardar importe comprobado" });
           if (!accepted) return;
         }
-        await api.saveExpenseReview(item.projectId, item.id, { expectedRevision: item.revision, supplierName: supplier,
+        if (reclassifying) await api.reclassifyExpense(item, reason, reviewLines);
+        else await api.saveExpenseReview(item.projectId, item.id, { expectedRevision: item.revision, supplierName: supplier,
           documentKind: kind, baseCents, taxCents, lines: reviewLines });
         onSaved();
       } catch (cause) { setError((cause as Error).message); }
       finally { setSaving(false); }
     }}>
       <Button type="button" variant="ghost" onClick={() => void download()}>Descargar original</Button>
-      {!readOnly && isImage && <Button type="button" variant="ghost" disabled={saving || analyzing} onClick={() => void analyze("local")}>Leer en este dispositivo</Button>}
+      {!readOnly && !reclassifying && isImage && <Button type="button" variant="ghost" disabled={saving || analyzing} onClick={() => void analyze("local")}>Leer en este dispositivo</Button>}
       {analysis.data && <Button type="button" variant="ghost" disabled={saving || analyzing} onClick={() => void analyze("openai")}>Leer con OpenAI</Button>}
       {!readOnly && !isImage && !analysis.data && <p>La lectura local admite fotos JPG, PNG y WebP. Puedes consultar el PDF e introducir el desglose manualmente.</p>}
       {analyzing && <p role="status">{analysisProgress}</p>}
@@ -256,14 +266,15 @@ function ExpenseReviewModal({ item, filesApi, api, archived, onClose, onSaved }:
       </details>}
       {previewUrl && <img className="finance-expense-preview" src={previewUrl} alt="Justificante original" />}
       <fieldset disabled={readOnly || saving || analyzing} className="finance-expense-fields">
-        <label>Proveedor o profesional<input required maxLength={160} value={supplier} onChange={event => setSupplier(event.target.value)} /></label>
-        <label>Tipo de documento<select required value={kind} onChange={event => setKind(event.target.value as typeof kind)}>
+        <label>Proveedor o profesional<input required readOnly={reclassifying} maxLength={160} value={supplier} onChange={event => setSupplier(event.target.value)} /></label>
+        <label>Tipo de documento<select required disabled={reclassifying} value={kind} onChange={event => setKind(event.target.value as typeof kind)}>
           <option value="">Selecciona el tipo</option>
           <option value="expense_receipt">Ticket o justificante</option><option value="supplier_invoice">Factura</option>
         </select></label>
-        <label>Base (€)<input required inputMode="decimal" value={base} onChange={event => setBase(event.target.value)} /></label>
-        <label>IVA (€)<input required inputMode="decimal" value={tax} onChange={event => setTax(event.target.value)} /></label>
-        {!readOnly && <label><span><input type="checkbox" checked={detailTax} onChange={event => setDetailTax(event.target.checked)} /> Desglosar base e IVA por concepto</span></label>}
+        <label>Base (€)<input required readOnly={reclassifying} inputMode="decimal" value={base} onChange={event => setBase(event.target.value)} /></label>
+        <label>IVA (€)<input required readOnly={reclassifying} inputMode="decimal" value={tax} onChange={event => setTax(event.target.value)} /></label>
+        {reclassifying && <p>Revisa los conceptos contra el original. El desglose debe cuadrar con los totales contabilizados.</p>}
+        {!readOnly && !reclassifying && <label><span><input type="checkbox" checked={detailTax} onChange={event => setDetailTax(event.target.checked)} /> Desglosar base e IVA por concepto</span></label>}
         {!readOnly && detailTax && <p>Introduce el IVA de cada concepto según el original. La base se calcula a partir del importe con IVA.</p>}
         {lines.map((line, index) => {
           const gross = eurosToCents(line.amount);
@@ -287,6 +298,7 @@ function ExpenseReviewModal({ item, filesApi, api, archived, onClose, onSaved }:
           {!readOnly && lines.length > 1 && <Button type="button" small variant="ghost" onClick={() => setLines(current => current.filter((_, position) => position !== index))}>Quitar concepto</Button>}
         </fieldset>; })}
         {!readOnly && <Button type="button" variant="ghost" disabled={lines.length >= 100} onClick={() => setLines(current => [...current, emptyLine()])}>Añadir concepto</Button>}
+        {reclassifying && <label>Motivo de la corrección<textarea required minLength={5} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} /></label>}
       </fieldset>
       {error && <p role="alert">{error}</p>}
       {!readOnly && <Button type="submit" loading={saving} disabled={saving || analyzing}>Guardar desglose</Button>}

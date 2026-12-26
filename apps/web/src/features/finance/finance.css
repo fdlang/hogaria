@@ -117,6 +117,8 @@
 }
 .finance-cost-comparison { margin-block: 1.5rem 0; min-width: 0; }
 .finance-cost-comparison p { line-height: 1.5; }
+.finance-cost-comparison__alert { padding: .65rem .85rem; border-inline-start: 3px solid var(--copper-dark); background: var(--marble-light); }
+.finance-cost-comparison__flag { display: block; margin-top: .2rem; color: var(--copper-dark); font-size: .79rem; }
 .finance-cost-comparison__table { overflow-x: auto; border: 1px solid #d8c4ad; border-radius: 10px; }
 .finance-cost-comparison__table table { width: 100%; border-collapse: collapse; font-size: .875rem; }
 .finance-cost-comparison__table th, .finance-cost-comparison__table td { padding: .75rem; border-bottom: 1px solid #e6d9cd; }

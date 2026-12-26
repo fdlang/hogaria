@@ -28,6 +28,23 @@ export interface CostComparisonAmount {
   cents: number;
 }
 
+/** HOG-FIN-016. Business origin: flag actionable exceptions in the approved
+ * cost plan. Effective 2026-12-26; review 2027-03-26. */
+export function projectCostAlert(row: { category: string | null; budgetCents: number | null; actualCents: number }, hasApprovedBudget: boolean) {
+  if (row.actualCents <= 0) return null;
+  if (row.category === null) return "unclassified";
+  if (row.budgetCents === null) return hasApprovedBudget ? "unbudgeted" : null;
+  return row.actualCents > row.budgetCents ? "over_budget" : null;
+}
+
+/** HOG-FIN-017. Business origin: track explicitly documented cash dates.
+ * Effective 2026-12-26; review 2027-03-26. */
+export function cashDueStatus(dueOn: string | null, today: string) {
+  if (dueOn === null) return "undated";
+  if (dueOn < today) return "overdue";
+  return dueOn === today ? "today" : "scheduled";
+}
+
 /** HOG-FIN-014. Business origin: compare approved plans and incurred costs
  * on a net basis. Effective 2026-12-26; review 2027-03-26. */
 export function compareProjectCosts(amounts: readonly CostComparisonAmount[]) {

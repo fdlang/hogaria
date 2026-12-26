@@ -366,6 +366,21 @@ describe("project finance migration", () => {
     await expect(store.listMovements({ page: 1, limit: 10, search: "", unallocatedOnly: true })).resolves.toMatchObject({
       total: 1, items: [{ partyName: "Client", allocatedCents: 6_000, amountCents: 10_000 }],
     });
+    const datedId = "00000000-0000-4000-8000-000000000002";
+    const deadline = { id: datedId, projectId: 1, revision: 0, dueOn: "2027-01-15", actorId: 1 };
+    const pending = { page: 1, limit: 10, search: "", projectId: 1, direction: "receivable", pendingOnly: true } as const;
+    await expect(store.recordDueDate({ ...deadline, revision: 3 })).rejects.toBeInstanceOf(ConflictError);
+    await expect(store.recordDueDate({ ...deadline, projectId: 999 })).rejects.toBeInstanceOf(ConflictError);
+    await store.recordDueDate(deadline);
+    await expect(store.recordDueDate(deadline)).rejects.toBeInstanceOf(ConflictError);
+    await expect(store.listObligations(pending)).resolves.toMatchObject({
+      items: expect.arrayContaining([expect.objectContaining({ id: datedId, dueOn: "2027-01-15", dueDateRevision: 1, allocatedCents: 6000 })]),
+    });
+    await store.recordDueDate({ ...deadline, revision: 1, dueOn: null });
+    await expect(database.query("DELETE FROM financial_obligation_due_dates WHERE obligation_id=$1", [datedId])).rejects.toThrow("inmutable");
+    await expect(store.listObligations(pending)).resolves.toMatchObject({
+      items: expect.arrayContaining([expect.objectContaining({ id: datedId, dueOn: null, dueDateRevision: 2 })]),
+    });
     await expect(store.transaction(repository => repository.allocatedToMovement('00000000-0000-4000-8000-000000000003'))).resolves.toBe(6_000);
     await expect(store.listAllocations('00000000-0000-4000-8000-000000000003', 1, 10)).resolves.toMatchObject({
       total: 1, items: [{ obligationSourceId: "1:1", projectId: 1, amountCents: 6_000, reversed: false }],
@@ -477,6 +492,22 @@ describe("project finance migration", () => {
     expect(detailed).toContainEqual({ category: "materials", source: "actual", cents: 50 });
     expect(detailed.filter(row => row.source === "actual").reduce((total, row) => total + row.cents, 0))
       .toBe(beforeExpense.incurredCostNetCents + 300);
+    const correction = { projectId: 1, id: mixedCapture.id, revision: 0, actorId: 1, reason: "Desglose comprobado en el ticket",
+      lines: [
+        { description: "Broca", category: "tools", grossCents: 60, taxCents: 10 },
+        { description: "Mortero", category: "materials", grossCents: 61, taxCents: 11 },
+      ] };
+    const original = await captures.find(1, mixedCapture.id);
+    const summaryBefore = await store.summaryInput(1);
+    await expect(captures.reclassify({ ...correction, projectId: 999 })).rejects.toBeInstanceOf(ConflictError);
+    await captures.reclassify(correction);
+    await expect(captures.reclassify(correction)).rejects.toBeInstanceOf(ConflictError);
+    await expect(captures.find(1, mixedCapture.id)).resolves.toEqual(original);
+    await expect(store.summaryInput(1)).resolves.toEqual(summaryBefore);
+    await expect(store.costComparison(1)).resolves.toEqual(expect.arrayContaining([
+      { category: "tools", source: "actual", cents: 200 }, { category: "materials", source: "actual", cents: 100 },
+    ]));
+    await expect(database.query("DELETE FROM expense_capture_reclassifications")).rejects.toThrow("inmutable");
     await database.query("UPDATE projects SET payload=jsonb_set(payload,'{archivedAt}',to_jsonb('2026-12-12T13:00:00.000Z'::text)) WHERE id=1");
     await expect(store.transaction(repository => repository.cancelCostPlanVersion(
       '00000000-0000-4000-8000-000000000028', 4, '2026-12-12T13:01:00.000Z', 'Corrección posterior al archivo',

@@ -15,6 +15,7 @@ export type ExpenseCaptureStatus = "pending_analysis" | "processing" | "review_r
 
 export interface FinancialPartyDTO { id: string; kind: PartyKind; userId: number | null; name: string; archivedAt: string | null; revision: number; }
 export interface FinancialObligationDTO {
+  dueOn?: string | null; dueDateRevision?: number;
   id: string; projectId: number; partyId: string; partyName: string; direction: "receivable" | "payable";
   sourceType: string; sourceId: string; baseCents: number; taxCents: number; grossCents: number;
   allocatedCents: number; status: ObligationStatus; revision: number; createdAt: string;
@@ -67,6 +68,7 @@ export interface NewFinancialAttachmentInput {
 }
 export interface ExpenseCaptureDTO {
   reviewLines: ExpenseReviewLine[];
+  classificationRevision?: number; canReclassify?: boolean;
   id: string; projectId: number; fileId: number; fileName: string; mimeType: string; status: ExpenseCaptureStatus;
   category: string | null; documentKind: "supplier_invoice" | "expense_receipt" | null; supplierName: string | null;
   documentNumber: string | null; issuedOn: string | null; baseCents: number | null; taxCents: number | null;
@@ -106,6 +108,8 @@ function obligation(value: unknown): value is FinancialObligationDTO {
   return isRecord(value) && typeof value.id === "string" && integer(value.projectId) && typeof value.partyId === "string" && typeof value.partyName === "string" &&
     ["receivable", "payable"].includes(String(value.direction)) && typeof value.sourceType === "string" && typeof value.sourceId === "string" &&
     integer(value.baseCents) && integer(value.taxCents) && integer(value.grossCents) && integer(value.allocatedCents) &&
+    (value.dueOn === undefined || value.dueOn === null || (typeof value.dueOn === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.dueOn))) &&
+    (value.dueDateRevision === undefined || (integer(value.dueDateRevision) && value.dueDateRevision >= 0)) &&
     OBLIGATION_STATUSES.includes(value.status as ObligationStatus) && integer(value.revision) && typeof value.createdAt === "string";
 }
 function movement(value: unknown): value is CashMovementDTO {
@@ -139,6 +143,8 @@ function expenseCapture(value: unknown): value is ExpenseCaptureDTO {
     nullableString(value.documentNumber) && nullableString(value.issuedOn) && nullableInteger(value.baseCents) &&
     nullableInteger(value.taxCents) && nullableInteger(value.grossCents) && nullableInteger(value.confidenceBasisPoints) &&
     nullableString(value.obligationId) && integer(value.revision) && typeof value.createdAt === "string" && typeof value.updatedAt === "string" &&
+    (value.classificationRevision === undefined || (integer(value.classificationRevision) && value.classificationRevision >= 0)) &&
+    (value.canReclassify === undefined || typeof value.canReclassify === "boolean") &&
     Array.isArray(value.reviewLines) && value.reviewLines.every(line => isRecord(line) && typeof line.description === "string" &&
       typeof line.category === "string" && line.category.length > 0 && line.category.length <= 80 && integer(line.grossCents) &&
       (line.taxCents === undefined || (integer(line.taxCents) && Number(line.taxCents) >= 0 && Number(line.taxCents) <= Number(line.grossCents))));
@@ -210,6 +216,11 @@ export class FinanceApi {
   }
   async parties(query: Query, signal?: AbortSignal): Promise<FinancePage<FinancialPartyDTO>> { return page(await this.http.get(`/finance/parties?${params(query)}`, signal), party, "las contrapartes"); }
   async obligations(query: Query, signal?: AbortSignal): Promise<FinancePage<FinancialObligationDTO>> { return page(await this.http.get(`/finance/obligations?${params(query)}`, signal), obligation, "las obligaciones financieras"); }
+  async recordDueDate(item: FinancialObligationDTO, dueOn: string | null): Promise<void> {
+    await this.http.post(`/finance/obligations/${encodeURIComponent(item.id)}/due-date`, {
+      projectId: item.projectId, expectedRevision: item.dueDateRevision ?? 0, dueOn,
+    });
+  }
   async movements(query: Query, signal?: AbortSignal): Promise<FinancePage<CashMovementDTO>> { return page(await this.http.get(`/finance/movements?${params(query)}`, signal), movement, "los movimientos de caja"); }
   async projectSummary(projectId: number, signal?: AbortSignal): Promise<ProjectFinancialSummaryDTO> { return summary(await this.http.get(`/finance/projects/${projectId}/summary`, signal)); }
   async contractCoverage(projectId: number, signal?: AbortSignal): Promise<ContractCoverageDTO> { return contractCoverage(await this.http.get(`/finance/projects/${projectId}/contract-coverage`, signal)); }
@@ -231,6 +242,11 @@ export class FinanceApi {
     expectedRevision: number; supplierName: string; documentKind: string; baseCents: number; taxCents: number; lines: ExpenseReviewLine[];
   }): Promise<void> {
     await this.http.post(`/finance/projects/${projectId}/expense-captures/${encodeURIComponent(id)}/review`, input);
+  }
+  async reclassifyExpense(item: ExpenseCaptureDTO, reason: string, lines: ExpenseReviewLine[]): Promise<void> {
+    await this.http.post(`/finance/projects/${item.projectId}/expense-captures/${encodeURIComponent(item.id)}/reclassify`, {
+      expectedRevision: item.classificationRevision ?? 0, reason, lines,
+    });
   }
   async confirmExpense(projectId: number, id: string, input: { expectedRevision: number; partyId: string; reference: string }): Promise<void> {
     const result = await this.http.post(`/finance/projects/${projectId}/expense-captures/${encodeURIComponent(id)}/confirm`, { ...input, confirm: true });
