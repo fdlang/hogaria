@@ -305,6 +305,11 @@ for (const width of [390, 1440]) test(`keeps the selected project and handles co
       partyName: "Cliente", direction: "inflow", occurredOn: "2026-12-20", amountCents: 10_000,
       allocatedCents: 0, method: "transfer", reference: "COBRO-1", status: "confirmed", revision: 1,
       createdAt: "2026-12-20T10:00:00.000Z",
+    }, {
+      id: "00000000-0000-4000-8000-000000000022", partyId: "00000000-0000-4000-8000-000000000001",
+      partyName: "Cliente", direction: "inflow", occurredOn: "2026-12-13", amountCents: 420_000,
+      allocatedCents: 420_000, method: "transfer", reference: null, status: "confirmed", revision: 1,
+      createdAt: "2026-12-13T10:00:00.000Z",
     }]) });
     if (path === "/api/finance/obligations") {
       expect(url.searchParams.get("partyId")).toBe("00000000-0000-4000-8000-000000000001");
@@ -358,7 +363,15 @@ for (const width of [390, 1440]) test(`keeps the selected project and handles co
 
   await page.getByRole("button", { name: "Caja real", exact: true }).click();
   await expect(page).toHaveURL(/project=7&tab=movements/);
-  await expect(page.getByText("Vista general de la empresa: los datos no están filtrados por la obra seleccionada.")).toBeVisible();
+  await expect(page.getByText("Vista general de la empresa", { exact: true })).toBeVisible();
+  await expect(projectSelect).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Nuevo documento de obra" })).toHaveCount(0);
+  const settled = page.getByRole("row").filter({ hasText: "Conciliación completa" });
+  await expect(settled).toContainText("4.200,00");
+  await expect(settled.getByRole("button", { name: "Histórico" })).toBeVisible();
+  await page.getByRole("button", { name: "Resumen", exact: true }).click();
+  await expect(projectSelect).toHaveValue("7");
+  await page.getByRole("button", { name: "Caja real", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Caja real de la empresa" })).toBeVisible();
   await page.getByRole("button", { name: "Conciliar", exact: true }).click();
   const documentSelect = page.getByLabel("Documento pendiente");

@@ -68,7 +68,10 @@ describe("project finance migration", () => {
       },
       release: () => undefined,
     };
-    await applyMigrations(adapter);
+    const applied = await applyMigrations(adapter);
+    expect(applied.filter(name => name === "project-finance-due-dates.sql")).toHaveLength(1);
+    expect(applied.filter(name => name === "project-finance-expense-reclassifications.sql")).toHaveLength(1);
+    await expect(applyMigrations(adapter)).resolves.toEqual([]);
 
     await database.exec(`
       INSERT INTO users(id,email,nombre,rol,password_hash)
