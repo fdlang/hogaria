@@ -7,6 +7,7 @@ import { useResource } from "@/shared/hooks/useResource";
 import type { ProjectsApi } from "@/features/projects/api/projects.api";
 import type { FinanceApi } from "../api/finance.api";
 import { eurosToCents } from "../finance-form";
+import { HistoricalExpenseBatch } from "./HistoricalExpenseBatch";
 import type { readExpenseWorkbook } from "../expense-import-xlsx";
 
 const money = (cents: number) => formatMoney(cents / 100);
@@ -23,6 +24,7 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
   const [target, setTarget] = useState<number | null>(null);
   const [draftRow, setDraftRow] = useState<ExpenseImportRow | null>(null);
   const [savingDraft, setSavingDraft] = useState(false);
+  const [batch, setBatch] = useState(false);
   const [savedRows, setSavedRows] = useState<Set<number>>(() => new Set());
   const [onlyIssues, setOnlyIssues] = useState(false);
   const [page, setPage] = useState(1);
@@ -152,7 +154,12 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
   return <Modal open onClose={savingDraft ? undefined : () => { version.current++; onClose(); }}
     unclosable={savingDraft} title="Revisar Excel de contabilidad" width={1120}>
     <div className="finance-form">
-      {draftRow && targetProject ? <HistoricalExpenseDraftForm api={api} row={draftRow} projectId={targetProject.id} projectName={targetProject.nombre}
+      {batch && targetProject ? <HistoricalExpenseBatch api={api} projectId={targetProject.id} rows={projectRows}
+        blocked={new Set(projectRows.filter(row => savedRows.has(row.row) || matches(row).length || (counts.get(duplicateKey(row) || "") ?? 0) > 1).map(row => row.row))}
+        onBack={() => setBatch(false)} setLocked={setSavingDraft} onSaved={row => {
+          setSavedRows(current => new Set(current).add(row));
+          onDraftSaved();
+        }} /> : draftRow && targetProject ? <HistoricalExpenseDraftForm api={api} row={draftRow} projectId={targetProject.id} projectName={targetProject.nombre}
         saving={savingDraft} setSaving={setSavingDraft}
         onBack={() => setDraftRow(null)} onSaved={() => {
           setSavedRows(current => new Set(current).add(draftRow.row));
@@ -187,6 +194,8 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
           {target !== null && (captures.loading ? <p role="status">Cotejando justificantes…</p> : captures.error ?
             <p role="alert">{captures.error} <Button small variant="ghost" onClick={() => void captures.refresh()}>Reintentar cotejo</Button></p> :
             <p role="status">{scope.filter(row => matches(row).length).length} apuntes con posibles coincidencias en justificantes. Revisa el original antes de decidir.</p>)}
+          {targetProject && !targetProject.archivedAt && captures.data?.target === target && !captures.loading && !captures.error &&
+            <div><Button small variant="ghost" onClick={() => setBatch(true)}>Revisar lote de la obra</Button></div>}
         </>}
         {contracts.length > 0 && <Select label="Contrato en el Excel" value={contract} onChange={event => { setContract(event.target.value); setPage(1); }}>
           <option value="">Todos los contratos</option>

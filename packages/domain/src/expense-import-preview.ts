@@ -25,7 +25,7 @@ export function expenseImportIssues(row: ExpenseImportRow): string[] {
   if (!row.party) issues.push("Contraparte por identificar");
   if (!row.project) issues.push("Obra por identificar");
   if (row.expense < 0 || row.income < 0) issues.push("Revisar devolución, cobro o ajuste");
-  if (row.expense > 0 && !row.tax) issues.push("IVA por cotejar con el documento");
+  if (row.expense > 0 && row.tax === null) issues.push("IVA por cotejar con el documento");
   if (row.expense !== 0 && row.income !== 0) issues.push("Ingreso y gasto en la misma fila");
   return issues;
 }

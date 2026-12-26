@@ -28,6 +28,7 @@ import { CashBoxPanel } from "./CashBoxPanel";
 import { BankAccountsPanel, BankAssignmentModal } from "./BankAccountsPanel";
 import { TreasuryTransfersPanel } from "./TreasuryTransfersPanel";
 import { TreasuryBalanceChecksPanel } from "./TreasuryBalanceChecksPanel";
+import { CashCharts } from "./CashCharts";
 import { ExpenseImportPreviewModal } from "./ExpenseImportPreviewModal";
 
 const projectTabs: ReadonlyArray<readonly [FinanceTab, string]> = [["summary", "Resumen"], ["forecast", "Previsión de caja"], ["cost-plan", "Plan de costes"], ["obligations", "Documentos"]];
@@ -388,6 +389,7 @@ function MovementsPanel({ api, refreshVersion, onReconcile, onHistory, onReverse
   const bankAccounts = useResource(signal => api.bankAccounts(signal), [api, refreshVersion]);
   const [bankMovement, setBankMovement] = useState<CashMovementDTO | null>(null);
   const [assigningId, setAssigningId] = useState<string | null>(null);
+  const [chartRevision, setChartRevision] = useState(0);
   const assignToCashBox = async (item: CashMovementDTO) => {
     const assigned = !item.cashBoxAssigned;
     setAssigningId(item.id);
@@ -398,6 +400,7 @@ function MovementsPanel({ api, refreshVersion, onReconcile, onHistory, onReverse
       push((cause as { message?: string }).message ?? "No se pudo actualizar la asignación.", "error");
     } finally {
       await Promise.all([resource.refresh(), cashBox.refresh()]);
+      setChartRevision(value => value + 1);
       setAssigningId(null);
     }
   };
@@ -409,6 +412,7 @@ function MovementsPanel({ api, refreshVersion, onReconcile, onHistory, onReverse
       await api.confirmMovement(row.id, row.revision);
       push("Movimiento confirmado.", "success");
       await Promise.all([resource.refresh(), totals.refresh(), cashBox.refresh(), bankAccounts.refresh()]);
+      setChartRevision(value => value + 1);
     } catch (cause) {
       push((cause as { message?: string }).message ?? "No se pudo confirmar.", "error");
     } finally { setConfirmingId(null); }
@@ -462,6 +466,8 @@ function MovementsPanel({ api, refreshVersion, onReconcile, onHistory, onReverse
         <StatCard label="Pagos confirmados" value={cents(totals.data.confirmedPaymentsCents)} accent="#8b674f" />
         <StatCard label="Saldo neto de caja" value={cents(totals.data.netCashCents)} hint="Cobros menos pagos registrados" accent={totals.data.netCashCents >= 0 ? "#47715c" : "#a5463e"} />
       </section>}
+    <CashCharts api={api} accounts={bankAccounts.error ? [] : bankAccounts.data ?? []} box={cashBox.error ? null : cashBox.data}
+      refreshVersion={refreshVersion + chartRevision} />
     <CashBoxPanel api={api} resource={cashBox} />
     <BankAccountsPanel api={api} resource={bankAccounts} />
     <TreasuryTransfersPanel api={api} accounts={bankAccounts.error ? [] : bankAccounts.data ?? []}
@@ -469,10 +475,10 @@ function MovementsPanel({ api, refreshVersion, onReconcile, onHistory, onReverse
       onUpdated={() => { void cashBox.refresh(); void bankAccounts.refresh(); }} />
     <TreasuryBalanceChecksPanel api={api} accounts={bankAccounts.error ? [] : bankAccounts.data ?? []}
       cashBox={cashBox.error ? null : cashBox.data} refreshVersion={refreshVersion}
-      onRefreshAccounts={async () => { await Promise.all([cashBox.refresh(), bankAccounts.refresh()]); }} />
+      onRefreshAccounts={async () => { await Promise.all([cashBox.refresh(), bankAccounts.refresh()]); setChartRevision(value => value + 1); }} />
     {bankMovement && bankAccounts.data && <BankAssignmentModal api={api} item={bankMovement} accounts={bankAccounts.data}
       onClose={() => { setBankMovement(null); void resource.refresh(); }}
-      onUpdated={() => { setBankMovement(null); void resource.refresh(); void bankAccounts.refresh(); push("Cuenta bancaria actualizada.", "success"); }} />}
+      onUpdated={() => { setBankMovement(null); void resource.refresh(); void bankAccounts.refresh(); setChartRevision(value => value + 1); push("Cuenta bancaria actualizada.", "success"); }} />}
   </>} search={search} setSearch={value => { setSearch(value); setPage(1); }} filter={<>
     <Select aria-label="Estado del movimiento" value={status} disabled={pending} onChange={event => { setStatus(event.target.value as typeof status); setPage(1); }}>
       <option value="">Todos los estados</option><option value="draft">Borrador</option><option value="confirmed">Confirmado</option><option value="reversed">Revertido</option>

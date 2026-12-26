@@ -12,4 +12,5 @@
 - Navegación: enlaces canónicos con parámetros, formularios financieros sujetos a la obra de origen, recuperación de cobertura Playwright y contadores de oficios personalizados.
 - Seguridad operativa: dependencias auditadas sin avisos, origen HTTPS y Blob obligatorios en el preflight y comprobación del recibo de Resend.
 - Privacidad: identificados los proveedores de la aplicación y documentado el uso opcional de OpenAI. Pendientes la identidad y el domicilio del responsable, los plazos de conservación y las garantías según las cuentas contratadas.
-- Histórico de `conta`: vista previa de 312 apuntes y 218 compras, cotejo con justificantes y borradores revisados de gastos, facturas o partes externos. Marcos suma 565 € en seis apuntes de Alcorcón. Verificar el soporte antes de conciliar el pago existente. Pendientes el piloto real y la incorporación de cobros, abonos y pagos.
+- Histórico de `conta`: revisión por lotes de una obra, cotejo con contrapartes y documentos, borradores de gastos seleccionados y exportación CSV de la revisión. Cobros, abonos y excepciones se mantienen pendientes de cotejo en el piloto real.
+- Gráficas de Control económico: saldos y última comprobación por cuenta, cobros y pagos confirmados por mes y comparación de costes por categoría.

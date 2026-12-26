@@ -305,6 +305,10 @@ test("keeps global cash totals across pages and filters while recovering a faile
       return route.fulfill({ json: { confirmedReceiptsCents: 500000, confirmedPaymentsCents: 20000, netCashCents: 480000 } });
     }
     if (url.pathname !== "/api/finance/movements") return route.fulfill({ json: url.pathname.endsWith("unread-count") ? { count: 0 } : financePage([]) });
+    if (url.searchParams.get("limit") === "100") {
+      expect(url.searchParams.get("status")).toBe("confirmed");
+      return route.fulfill({ json: financePage([movement]) });
+    }
     if (first) {
       first = false;
       return route.fulfill({ status: 500, json: { message: "Error temporal de caja" } });
@@ -326,6 +330,7 @@ test("keeps global cash totals across pages and filters while recovering a faile
   const cashTotals = page.getByRole("region", { name: "Totales de caja" });
   await expect(cashTotals.getByText("Saldo neto de caja")).toBeVisible();
   await expect(cashTotals.getByText(/4\.800,00/)).toBeVisible();
+  await expect(page.getByRole("region", { name: "Cobros y pagos confirmados por mes" }).getByText(/4\.200,00/)).toBeVisible();
   await page.getByRole("checkbox", { name: "Solo pendientes de conciliar" }).check();
   await expect(page.getByLabel("Estado del movimiento")).toBeDisabled();
   await expect(page.getByText("No hay movimientos que coincidan con los filtros")).toBeVisible();
@@ -711,7 +716,8 @@ test("retries the cost comparison and keeps the table within a mobile viewport",
   expect(await tableRegion.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   await page.getByRole("button", { name: /Actualizar$/ }).first().click();
-  await expect(comparison.getByText(/^9,27/)).toBeVisible();
+  await expect(tableRegion.getByText(/^9,27/)).toBeVisible();
+  await expect(comparison.getByRole("region", { name: "Presupuesto, compromisos y coste contabilizado" }).getByText(/^9,27/)).toBeVisible();
   await expect(comparison.getByText("Sobre el presupuesto", { exact: true })).toHaveCount(0);
 });
 
