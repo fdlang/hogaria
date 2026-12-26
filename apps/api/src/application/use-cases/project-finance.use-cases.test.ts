@@ -45,16 +45,19 @@ describe("ProjectFinanceUseCases", () => {
     const service = new ProjectFinanceUseCases(users, projects, store, newId);
     const external = await service.createParty(admin.id, { kind: "other", name: "Nombre anterior" });
     const linked = await service.createParty(admin.id, { kind: "client", userId: client.id, name: "Cliente" });
-    const edit = { expectedRevision: external.revision, name: " Proveedor corregido ", kind: "supplier" };
+    const edit = { expectedRevision: external.revision, name: " Profesional corregido ", kind: "professional" };
 
     await expect(service.updateParty(client.id, external.id, edit)).rejects.toBeInstanceOf(ForbiddenError);
-    await expect(service.updateParty(admin.id, external.id, { ...edit, kind: "professional" })).rejects.toBeInstanceOf(ValidationError);
+    await expect(service.updateParty(admin.id, external.id, { ...edit, kind: "client" })).rejects.toBeInstanceOf(ValidationError);
     await expect(service.updateParty(admin.id, linked.id, edit)).rejects.toBeInstanceOf(ValidationError);
     await expect(service.updateParty(admin.id, external.id, edit))
-      .resolves.toMatchObject({ id: external.id, name: "Proveedor corregido", kind: "supplier", userId: null, revision: 2 });
+      .resolves.toMatchObject({ id: external.id, name: "Profesional corregido", kind: "professional", userId: null, revision: 2 });
     await expect(service.updateParty(admin.id, external.id, edit)).rejects.toBeInstanceOf(ConflictError);
     await expect(service.updateParty(admin.id, linked.id, { expectedRevision: linked.revision, name: "Cliente corregido" }))
       .resolves.toMatchObject({ id: linked.id, name: "Cliente corregido", kind: "client", userId: client.id, revision: 2 });
+    await expect(service.createParty(admin.id, { kind: "professional", name: "Profesional externo" }))
+      .resolves.toMatchObject({ kind: "professional", userId: null });
+    await expect(service.createParty(admin.id, { kind: "client", name: "Cliente sin cuenta" })).rejects.toBeInstanceOf(ValidationError);
   });
 
   it("only edits active project drafts and rejects edits after another update or approval", async () => {

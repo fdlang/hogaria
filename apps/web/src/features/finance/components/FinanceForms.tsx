@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { canEditFinancialPartyKind, CURRENT_FISCAL_POLICY } from "@reformapro/domain";
+import { canEditFinancialPartyKind, CURRENT_FISCAL_POLICY, EXTERNAL_FINANCIAL_PARTY_KINDS } from "@reformapro/domain";
 import type { ProjectDTO } from "@/features/projects/api/projects.api";
 import type { UserDTO, UsersApi } from "@/features/users/api/users.api";
 import { useResource } from "@/shared/hooks/useResource";
@@ -10,19 +10,22 @@ import { Button, Input, Modal, Select, Spinner, Textarea } from "@/shared/ui";
 import type { CashAllocationHistoryDTO, CashMethod, CashMovementDTO, FinanceApi, FinancialObligationDTO, FinancialPartyDTO, NewFinancialObligationInput, PartyKind } from "../api/finance.api";
 import { eurosToCents, taxCentsFor } from "../finance-form";
 
+const externalPartyLabels = { supplier: "Proveedor", professional: "Profesional", other: "Otro" };
+
 export function PartyFormModal({ api, usersApi, onClose, onCreated }: { api: FinanceApi; usersApi: UsersApi; onClose: () => void; onCreated: (party: FinancialPartyDTO) => void }) {
   const [kind, setKind] = useState<PartyKind>("supplier"); const [name, setName] = useState("");
+  const [linkProfessional, setLinkProfessional] = useState(false);
   const [userSearch, setUserSearch] = useState(""); const deferredUserSearch = useDeferredValue(userSearch);
   const [selectedUser, setSelectedUser] = useState<UserDTO | null>(null);
   const [saving, setSaving] = useState(false); const [error, setError] = useState<string | null>(null);
-  const linked = kind === "client" || kind === "professional";
+  const linked = kind === "client" || (kind === "professional" && linkProfessional);
   const role = kind === "client" ? "cliente" : "profesional";
   const users = useResource(signal => linked
     ? usersApi.page({ page: 1, limit: 50, role, status: "active", search: deferredUserSearch }, signal)
     : Promise.resolve({ items: [], total: 0, page: 1, limit: 50, pages: 0 }),
   [usersApi, linked, role, deferredUserSearch]);
   const candidates = users.data?.items.filter(user => user.activo) ?? [];
-  useEffect(() => { setSelectedUser(null); setUserSearch(""); setError(null); }, [kind]);
+  useEffect(() => { setSelectedUser(null); setUserSearch(""); setError(null); }, [kind, linked]);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault(); setError(null);
@@ -40,17 +43,23 @@ export function PartyFormModal({ api, usersApi, onClose, onCreated }: { api: Fin
   return <Modal open onClose={saving ? undefined : requestClose} title="Nueva contraparte" width={560} unclosable={saving}>
     <form onSubmit={submit} className="finance-form">
       <p className="finance-form__intro">Crea solo la identidad operativa. Los datos fiscales se incorporarán cuando el gestor valide su estructura.</p>
-      <Select label="Tipo" value={kind} onChange={event => setKind(event.target.value as PartyKind)}>
-        <option value="supplier">Proveedor</option><option value="other">Otra contraparte</option><option value="client">Cliente existente</option><option value="professional">Profesional existente</option>
+      <Select label="Tipo" value={kind} disabled={saving} onChange={event => { setKind(event.target.value as PartyKind); setLinkProfessional(false); }}>
+        {EXTERNAL_FINANCIAL_PARTY_KINDS.map(value => <option key={value} value={value}>{externalPartyLabels[value]}</option>)}
+        <option value="client">Cliente</option>
       </Select>
+      {kind === "professional" && <Select label="Vinculación" value={linkProfessional ? "account" : "external"} disabled={saving}
+        onChange={event => setLinkProfessional(event.target.value === "account")}>
+        <option value="external">Sin cuenta</option>
+        <option value="account">Vincular cuenta existente</option>
+      </Select>}
       {linked ? <>
         <Input label="Buscar usuario" value={userSearch} onChange={event => setUserSearch(event.target.value)} placeholder="Nombre o correo electrónico" autoFocus />
-        <Select label={kind === "client" ? "Cliente" : "Profesional"} value={selectedUser?.id ?? ""} onChange={event => setSelectedUser(candidates.find(item => item.id === Number(event.target.value)) ?? null)} disabled={users.loading}>
+        <Select label={kind === "client" ? "Cliente" : "Profesional"} value={selectedUser?.id ?? ""} onChange={event => setSelectedUser(candidates.find(item => item.id === Number(event.target.value)) ?? null)} disabled={users.loading || saving}>
           <option value="">Selecciona un usuario</option>
           {selectedUser && !candidates.some(user => user.id === selectedUser.id) && <option value={selectedUser.id}>{selectedUser.nombre} · {selectedUser.email}</option>}
           {candidates.map(user => <option key={user.id} value={user.id}>{user.nombre} · {user.email}</option>)}
         </Select>
-      </> : <Input label="Nombre comercial" value={name} maxLength={160} onChange={event => setName(event.target.value)} autoFocus />}
+      </> : <Input label="Nombre de la contraparte" value={name} maxLength={160} onChange={event => setName(event.target.value)} autoFocus disabled={saving} />}
       {users.loading && linked && <p className="finance-form__loading"><Spinner size={14} /> Cargando usuarios…</p>}
       {users.error && linked && <p role="alert" className="finance-form__error">{users.error}</p>}
       {error && <p role="alert" className="finance-form__error">{error}</p>}
@@ -88,8 +97,8 @@ export function EditPartyModal({ api, party, kindLabel, onClose, onSaved }: {
       <Input label="Nombre de la contraparte" value={name} onChange={event => setName(event.target.value)} maxLength={160} required autoFocus disabled={saving} />
       {canEditFinancialPartyKind(party)
         ? <Select label="Tipo" value={kind} onChange={event => setKind(event.target.value as PartyKind)} disabled={saving}>
-          <option value="supplier">Proveedor</option>
-          <option value="other">Otro</option>
+          {EXTERNAL_FINANCIAL_PARTY_KINDS.map(value => <option key={value} value={value}>{externalPartyLabels[value]}</option>)}
+          <option value="client" disabled>Cliente (requiere cuenta vinculada)</option>
         </Select>
         : <p className="finance-form__intro">Tipo vinculado a la cuenta · {kindLabel}</p>}
       {error && <p role="alert" className="finance-form__error">{error}</p>}
@@ -104,7 +113,7 @@ export function EditPartyModal({ api, party, kindLabel, onClose, onSaved }: {
 type SourceOption = { value: NewFinancialObligationInput["sourceType"]; label: string };
 function sources(kind: PartyKind): SourceOption[] {
   if (kind === "client") return [{ value: "opening_balance", label: "Saldo inicial de cliente" }];
-  if (kind === "professional") return [{ value: "work_entry", label: "Parte de trabajo" }, { value: "supplier_invoice", label: "Factura profesional" }, { value: "opening_balance", label: "Saldo inicial" }];
+  if (kind === "professional") return [{ value: "work_entry", label: "Parte de trabajo" }, { value: "supplier_invoice", label: "Factura profesional" }, { value: "expense_receipt", label: "Justificante de gasto" }, { value: "opening_balance", label: "Saldo inicial" }];
   return [{ value: "supplier_invoice", label: "Factura de proveedor" }, { value: "expense_receipt", label: "Justificante de gasto" }, { value: "opening_balance", label: "Saldo inicial" }];
 }
 

@@ -3,6 +3,7 @@ import { EXPENSE_CATEGORY_LABELS, type ExpenseCategory } from "./expense-capture
 export type FinancialDocumentStatus = "draft" | "posted" | "voided";
 export type CashMovementStatus = "draft" | "confirmed" | "reversed";
 export type FinancialPartyKind = "client" | "supplier" | "professional" | "other";
+export const EXTERNAL_FINANCIAL_PARTY_KINDS = ["supplier", "professional", "other"] as const satisfies readonly FinancialPartyKind[];
 export type FinancialDirection = "receivable" | "payable";
 export type CashDirection = "inflow" | "outflow";
 export type FinancialSourceType =
@@ -99,7 +100,12 @@ export interface FinancialParty {
 /** HOG-FIN-026. Regla de negocio: corregir la identidad operativa conservando
  * las relaciones financieras. Vigente desde 2026-12-26. Revisar 2027-03-26. */
 export function canEditFinancialPartyKind(party: Pick<FinancialParty, "kind" | "userId">): boolean {
-  return party.userId === null && (party.kind === "supplier" || party.kind === "other");
+  return party.userId === null && party.kind !== "client";
+}
+
+export function isFinancialPartyUserLinkValid(kind: FinancialPartyKind, userId: number | null): boolean {
+  if (kind === "professional") return true;
+  return (kind === "client") === (userId !== null);
 }
 
 export interface FinancialObligation {

@@ -71,6 +71,7 @@ describe("project finance migration", () => {
     const applied = await applyMigrations(adapter);
     expect(applied.filter(name => name === "project-finance-due-dates.sql")).toHaveLength(1);
     expect(applied.filter(name => name === "project-finance-expense-reclassifications.sql")).toHaveLength(1);
+    expect(applied.filter(name => name === "project-finance-external-professionals.sql")).toHaveLength(1);
     await expect(applyMigrations(adapter)).resolves.toEqual([]);
 
     await database.exec(`
@@ -289,8 +290,9 @@ describe("project finance migration", () => {
       WHERE payload->>'action' = 'DB_FINANCIAL_PARTIES_UPDATE' AND payload->'details'->>'recordId' = $1`, [clientPartyId]);
     expect(partyAudit.rows).toHaveLength(1);
     const externalPartyId = "00000000-0000-4000-8000-000000000007";
-    await expect(store.updateParty(externalPartyId, 1, { name: "Otra contraparte", kind: "other" }))
-      .resolves.toMatchObject({ id: externalPartyId, userId: null, kind: "other", revision: 2 });
+    await expect(store.updateParty(externalPartyId, 1, { name: "Otra contraparte", kind: "client" })).rejects.toBeInstanceOf(ConflictError);
+    await expect(store.updateParty(externalPartyId, 1, { name: "Otra contraparte", kind: "professional" }))
+      .resolves.toMatchObject({ id: externalPartyId, userId: null, kind: "professional", revision: 2 });
     await expect(store.obligation("00000000-0000-4000-8000-000000000008"))
       .resolves.toMatchObject({ partyId: externalPartyId, grossCents: 1000, status: "posted" });
     await expect(store.addParty({ id: '00000000-0000-4000-8000-000000000010', kind: "client", userId: 2, name: "Duplicado" })).rejects.toBeInstanceOf(ConflictError);

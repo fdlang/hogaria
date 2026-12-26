@@ -20,6 +20,7 @@ import {
   canDiscardCostPlanEntry,
   canEditCostPlanEntry,
   canEditFinancialPartyKind,
+  isFinancialPartyUserLinkValid,
   canTransitionCostPlanEntry,
   isFinancialObligationClassificationValid,
   isCashDirectionValidForParty,
@@ -609,7 +610,9 @@ export class ProjectFinanceUseCases {
     const kind = enumValue(value.kind, PARTY_KINDS, "kind");
     const name = text(value.name, "name", 160);
     const userId = value.userId == null ? null : positiveId(value.userId, "userId");
-    if ((kind === "client" || kind === "professional") !== (userId != null)) throw new ValidationError("La contraparte requiere un usuario vinculado", "userId");
+    if (!isFinancialPartyUserLinkValid(kind, userId)) {
+      throw new ValidationError(kind === "client" ? "Selecciona la cuenta del cliente" : "Este tipo de contraparte no admite una cuenta vinculada", "userId");
+    }
     if (userId != null) {
       const user = await this.users.findById(userId);
       const expectedRole = kind === "client" ? "cliente" : "profesional";
@@ -634,8 +637,8 @@ export class ProjectFinanceUseCases {
     if (party.archivedAt) throw new ConflictError("La contraparte está archivada");
     if (party.revision !== expectedRevision) throw new ConflictError("La contraparte ha cambiado. Actualiza el listado y vuelve a editarla.");
     const kind = value.kind === undefined ? party.kind : enumValue(value.kind, PARTY_KINDS, "kind");
-    if (kind !== party.kind && (!canEditFinancialPartyKind(party) || (kind !== "supplier" && kind !== "other"))) {
-      throw new ValidationError("Solo se puede cambiar el tipo entre Proveedor y Otro en contrapartes externas", "kind");
+    if (kind !== party.kind && (!canEditFinancialPartyKind(party) || !isFinancialPartyUserLinkValid(kind, party.userId))) {
+      throw new ValidationError("Solo se puede cambiar el tipo entre Proveedor, Profesional y Otro en contrapartes externas", "kind");
     }
     if (party.name === name && party.kind === kind) return party;
     return this.store.updateParty(partyId, expectedRevision, { name, kind });

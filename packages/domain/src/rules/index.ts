@@ -592,8 +592,8 @@ const RULE_DEFINITIONS = [
     tests: ["apps/api/src/application/use-cases/project-finance.use-cases.test.ts", "apps/api/src/infrastructure/database/project-finance.migration.test.ts", "apps/web/e2e/finance.browser.ts"],
   },
   {
-    id: "HOG-FIN-026", description: "Administración puede corregir el nombre de una contraparte activa y reclasificar registros externos entre Proveedor y Otro.", origin: "business", owner: "administracion", reviewedAt: "2026-12-26",
-    assumption: "El nombre es operativo. La edición comprueba la revisión vigente y conserva la identidad, el usuario vinculado y los vínculos con documentos y movimientos.",
+    id: "HOG-FIN-026", description: "Administración puede corregir el nombre de una contraparte activa y reclasificar registros externos entre Proveedor, Profesional y Otro. Una contraparte profesional puede registrarse sin cuenta o con una cuenta profesional existente.", origin: "business", owner: "administracion", reviewedAt: "2026-12-26",
+    assumption: "Los tres tipos externos comparten las reglas de gastos y pagos. Cliente requiere una cuenta de cliente. La edición conserva la identidad y los vínculos, y comprueba la revisión vigente.",
     validScale: "Contrapartes del control económico.", validFrom: "2026-12-26", validUntil: null, nextReview: "2027-03-26",
     metrics: [metric("financial_party_updates", "Ediciones de contrapartes", "audit_log")],
     implementation: ["packages/domain/src/project-finance.ts", "apps/api/src/application/use-cases/project-finance.use-cases.ts"],

@@ -22,8 +22,8 @@ test("edits a financial party and refreshes the list on mobile", async ({ page }
     if (path === "/api/auth/me") return route.fulfill({ json: { id: 1, nombre: "Admin", email: "admin@test.invalid", rol: "admin", activo: true } });
     if (path === "/api/finance/parties") return route.fulfill({ json: financePage([party]) });
     if (path === `/api/finance/parties/${id}` && request.method() === "PATCH") {
-      expect(request.postDataJSON()).toEqual({ name: "Nombre corregido", kind: "supplier", expectedRevision: 1 });
-      party = { ...party, name: "Nombre corregido", kind: "supplier", revision: 2 };
+      expect(request.postDataJSON()).toEqual({ name: "Nombre corregido", kind: "professional", expectedRevision: 1 });
+      party = { ...party, name: "Nombre corregido", kind: "professional", revision: 2 };
       return route.fulfill({ json: party });
     }
     return route.fulfill({ json: { count: 0 } });
@@ -34,10 +34,12 @@ test("edits a financial party and refreshes the list on mobile", async ({ page }
   const name = dialog.getByLabel("Nombre de la contraparte");
   await expect(name).toHaveValue("Nombre anterior");
   await name.fill("Nombre corregido");
-  await dialog.getByLabel("Tipo").selectOption("supplier");
+  await expect(dialog.getByRole("option", { name: /Cliente/ })).toBeDisabled();
+  await dialog.getByLabel("Tipo").selectOption("professional");
   await dialog.getByRole("button", { name: "Guardar cambios" }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByRole("button", { name: "Editar contraparte Nombre corregido" })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "Profesional", exact: true })).toBeVisible();
 });
 
 test("checks cash against a count and reloads a changed balance before saving", async ({ page }) => {
