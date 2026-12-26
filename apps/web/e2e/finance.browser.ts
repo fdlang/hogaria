@@ -652,18 +652,19 @@ test("retries the cost comparison and keeps the table within a mobile viewport",
   await expect(comparison.getByText("Sobre el presupuesto", { exact: true })).toHaveCount(0);
 });
 
-test("reads a synthetic receipt locally with OpenAI disabled", async ({ page }) => {
+test("reads and reviews a multi-category receipt locally with OpenAI disabled", async ({ page }) => {
   test.setTimeout(85_000);
   const image = await page.evaluate(() => {
     const canvas = document.createElement("canvas");
     canvas.width = 900;
-    canvas.height = 580;
+    canvas.height = 670;
     const ctx = canvas.getContext("2d")!;
     ctx.fillStyle = "white";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = "black";
     ctx.font = "36px sans-serif";
-    ["FACTURA FICTICIA", "Proveedor: Ferreteria", "Broca 12,10", "Base imponible: 10,00", "IVA 2,10", "TOTAL 12,10"].forEach((line, index) => ctx.fillText(line, 40, 75 + index * 75));
+    ["FACTURA FICTICIA", "Proveedor: Ferreteria", "Broca 12,10", "Pintura 24,20", "Gasolina 6,05",
+      "Base imponible: 35,00", "IVA 7,35", "TOTAL 42,35"].forEach((line, index) => ctx.fillText(line, 40, 75 + index * 75));
     return canvas.toDataURL("image/png").split(",")[1]!;
   });
   const payload = Buffer.from(image, "base64");
@@ -706,26 +707,36 @@ test("reads a synthetic receipt locally with OpenAI disabled", async ({ page }) 
   await page.getByRole("button", { name: "Ver justificante" }).click();
   await expect(page.getByRole("button", { name: "Leer con OpenAI" })).toHaveCount(0);
   await page.getByRole("button", { name: "Leer en este dispositivo" }).click();
-  await expect(page.getByLabel("Base (€)", { exact: true })).toHaveValue("10.00", { timeout: 65_000 });
-  await expect(page.getByLabel("IVA (€)", { exact: true })).toHaveValue("2.10");
-  await expect(page.getByLabel("Importe con IVA (€)", { exact: true })).toHaveValue("12.10");
-  await expect(page.getByRole("combobox", { name: "Categoría", exact: true })).toHaveValue("tools");
+  await expect(page.getByLabel("Base (€)", { exact: true })).toHaveValue("35.00", { timeout: 65_000 });
+  await expect(page.getByLabel("IVA (€)", { exact: true })).toHaveValue("7.35");
+  for (const [index, category, amount] of [[1, "tools", "12.10"], [2, "materials", "24.20"], [3, "fuel", "6.05"]] as const) {
+    const line = page.getByRole("group", { name: `Concepto ${index}`, exact: true });
+    await expect(line.getByRole("combobox", { name: "Categoría", exact: true })).toHaveValue(category);
+    await expect(line.getByLabel("Importe con IVA (€)", { exact: true })).toHaveValue(amount);
+  }
   await page.getByText("Ver texto reconocido", { exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Texto reconocido del justificante" })).toHaveValue(/Broca/i);
   await page.getByRole("dialog").getByRole("button", { name: "Cerrar modal" }).click();
   await page.getByRole("button", { name: "Seguir editando" }).click();
-  await expect(page.getByLabel("Importe con IVA (€)", { exact: true })).toHaveValue("12.10");
+  await expect(page.getByLabel("Importe con IVA (€)", { exact: true })).toHaveCount(3);
   await page.getByRole("checkbox", { name: "Desglosar base e IVA por concepto" }).check();
-  const lineTax = page.getByLabel("IVA del concepto (€)", { exact: true });
-  await expect(lineTax).toHaveValue("");
-  await lineTax.fill("0");
+  const lineTaxes = page.getByLabel("IVA del concepto (€)", { exact: true });
+  await expect(lineTaxes).toHaveCount(3);
+  for (const [index, tax] of ["0", "4,20", "1,05"].entries()) {
+    await expect(lineTaxes.nth(index)).toHaveValue("");
+    await lineTaxes.nth(index).fill(tax);
+  }
   await page.getByRole("button", { name: "Guardar desglose" }).click();
   await expect(page.getByText("El IVA de los conceptos debe sumar el IVA del documento")).toBeVisible();
   expect(savedReviews).toHaveLength(0);
-  await lineTax.fill("2,10");
+  await lineTaxes.first().fill("2,10");
   await expect(page.getByText(/^Base sin IVA 10,00/)).toBeVisible();
   await page.getByRole("button", { name: "Guardar desglose" }).click();
-  await expect.poll(() => savedReviews).toMatchObject([{ lines: [{ grossCents: 1210, taxCents: 210 }] }]);
+  await expect.poll(() => savedReviews).toMatchObject([{ lines: [
+    { category: "tools", grossCents: 1210, taxCents: 210 },
+    { category: "materials", grossCents: 2420, taxCents: 420 },
+    { category: "fuel", grossCents: 605, taxCents: 105 },
+  ] }]);
   expect(suggestionsRequested).toBe(0);
   expect(externalRequests.filter(url => !url.includes("fonts.googleapis.com") && !url.includes("fonts.gstatic.com"))).toEqual([]);
 });

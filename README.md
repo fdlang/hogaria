@@ -176,14 +176,30 @@ Antes de habilitarlo, ejecuta la migración principal y configura las tarifas
 históricas de cada profesional. Los clientes no acceden a jornadas, tarifas ni
 costes internos.
 
-## Control económico por obra
+## Control económico y tesorería
 
 Administración dispone de un control interno separado de la contabilidad
 oficial: contrato y modificaciones aprobadas, presupuesto de costes,
 compromisos, documentos, cobros, pagos y conciliaciones se registran en
-céntimos y conservan trazabilidad. Aceptar un presupuesto crea un derecho de
-cobro, no un movimiento de caja; la caja solo cambia al confirmar y conciliar
-un cobro o pago.
+céntimos y conservan trazabilidad. Aceptar un presupuesto genera un derecho de
+cobro. **Caja real** suma los cobros y pagos confirmados de toda la empresa,
+independientemente de los filtros del listado. La conciliación con documentos
+imputa cada importe a su obra. Desde **Documentos** o **Previsión de caja → Pagos
+pendientes**, Administración puede registrar y conciliar un pago ya realizado,
+total o parcial, en una sola operación.
+
+En **Control económico → Caja real**, Administración puede abrir una caja de
+efectivo y varias cuentas bancarias en euros con el saldo verificado al inicio
+de la fecha elegida. Los movimientos confirmados se asignan manualmente y los
+anteriores a la apertura quedan fuera del cálculo de esa cuenta.
+
+- **Traspasos internos** registra movimientos ya realizados entre cuentas
+  propias o entre banco y efectivo. El importe afecta a ambos saldos y queda
+  fuera de los cobros y pagos globales. La reversión conserva el motivo.
+- **Comprobaciones de saldo** compara el saldo actual en Hogaria con el
+  extracto bancario o el efectivo contado. El historial conserva ambos
+  importes, la diferencia, la fecha y el usuario. Un descuadre exige una nota de
+  seguimiento y se registra sin generar un ajuste de tesorería.
 
 En **Plan de costes → Justificantes de gasto**, administración puede adjuntar
 un ticket o factura, revisar su desglose y registrar el gasto de la obra. La

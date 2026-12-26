@@ -14,10 +14,10 @@ función `api/index.ts` sirve la API en el mismo dominio bajo `/api`.
    `npm run db:migrate --workspace @reformapro/api`.
 
    El runner principal aplica de forma idempotente el esquema base y todas las
-   ampliaciones incluidas en el repositorio. El lote actual protege el histórico
-   laboral y contractual, añade revisión optimista a órdenes de cambio y crea la
-   cola durable de limpieza Blob. La migración es compatible con la versión
-   anterior mientras Vercel construye el nuevo artefacto.
+   ampliaciones incluidas en el repositorio. El lote de tesorería incorpora
+   caja de efectivo, cuentas bancarias, traspasos internos y comprobaciones de
+   saldo. Consulta el [orden de migraciones](./MIGRATION.md#persistencia-y-migraciones)
+   y ejecuta el runner desde el entorno operativo autorizado.
    A continuación ejecuta `npm run preflight:production`: esta comprobación es
    de solo lectura y bloquea el despliegue si faltan migraciones, las sumas de
    control no coinciden o hay firmas históricas sin una clave verificable.
@@ -100,6 +100,16 @@ otra histórica: el resumen debe cargar, el contrato pendiente debe ofrecer una
 vista previa antes de incorporarse y **Sincronizar presupuesto** debe recuperar
 los importes de las partidas sin cambiar los hitos ya completados. Estas
 regularizaciones de datos JSON no añaden una migración de esquema.
+
+Para validar Caja real con los primeros datos de la empresa:
+
+1. Registra la apertura de efectivo con el importe contado y la apertura
+   bancaria con un saldo cotejado con el extracto al inicio de la fecha elegida.
+2. Asigna un movimiento confirmado existente a su cuenta y verifica que el
+   saldo de la cuenta refleje el importe y que el total global siga cuadrando.
+3. Si hay un traspaso real entre cuentas propias, comprueba los dos saldos y
+   el histórico del traspaso. Guarda una comprobación contra el extracto o el
+   recuento y añade una nota si existe una diferencia.
 
 Para comprobar la lectura local, abre un justificante ficticio JPG, PNG o WebP
 y verifica que Hogaria muestre el texto reconocido y permita corregir el

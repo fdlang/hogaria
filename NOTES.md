@@ -1,16 +1,11 @@
-- Estado: categorías de gasto y comparativa económica por obra implementadas en local, pendientes de publicar.
-- Migraciones pendientes de publicar: `project-finance-due-dates.sql` y `project-finance-expense-reclassifications.sql`.
-- Justificantes: administración sube un original privado a una obra, guarda el desglose y confirma el gasto para incorporarlo al coste real.
-- Caja: efectivo, cuentas bancarias, traspasos y comprobaciones de saldo con histórico. Pendiente aplicar las migraciones de tesorería antes de publicar y cotejar los primeros saldos reales. Reglas `HOG-FIN-019` a `HOG-FIN-024`.
-- OCR local: el lector conserva importes legibles en tickets de Obramat con lectura parcial y deja pendientes los importes dudosos. La revisión manual sigue siendo obligatoria.
-- PDF: revisión manual u OpenAI opcional si está configurado; el envío requiere confirmación por archivo.
-- OpenAI: se conserva `OPENAI_API_KEY`; con `EXPENSE_AI_ENABLED=false` queda disponible solo la lectura local para fotos.
-- Categorías de coste: el plan y los justificantes comparten sugerencias procedentes de gastos revisados o confirmados, compromisos aprobados y presupuestos de costes vigentes.
-- Catálogo: el filtro usa todas las páginas; Administración puede incluir archivadas y presupuestos muestra partidas verificadas y vigentes.
-- Reglas: `HOG-FIN-012` cubre lectura y confirmación, `HOG-FIN-013` categorías y `HOG-FIN-014` la comparativa económica.
-- Comparativa: administración consulta presupuesto aprobado vigente, compromisos aprobados y costes contabilizados sin IVA. La desviación se calcula en categorías presupuestadas.
-- Justificantes mixtos: el desglose opcional de IVA por concepto permite atribuir bases conciliadas. Sin desglose, conservan su base íntegra en «Sin categoría asignable». Regla `HOG-FIN-015`.
-- Estabilización: protegidos los cambios sin guardar en justificantes y verificada la reconstrucción tras reinicio local. Pendiente comprobar categorías y OCR con justificantes reales.
-- Alertas visuales en la comparativa: sobrecoste contabilizado, gasto sin partida aprobada y gasto sin categoría asignable. Regla `HOG-FIN-016`.
-- Calendario: vencimientos explícitos con historial. Ante una edición simultánea se puede consultar la fecha vigente y conservar la propuesta antes de volver a guardar. Regla `HOG-FIN-017`.
-- Reclasificación: administración puede consultar el desglose original y los conceptos de cada revisión, con autor, fecha y motivo. Regla `HOG-FIN-018`. Validación contable por el gestor pendiente.
+- Producción: `origin/main` apunta a `990c37d`. El dominio sirve los totales globales y devuelve 404 en efectivo, bancos, traspasos y comprobaciones. Pendiente revisar el último despliegue en Vercel y su preflight.
+- Migraciones de tesorería en orden: `project-finance-cash-box.sql`, `project-finance-bank-accounts.sql`, `project-finance-treasury-transfers.sql` y `project-finance-treasury-checks.sql`.
+- Antes de publicar: confirmar con el preflight qué migraciones faltan y aplicar el runner desde el entorno operativo autorizado. El estado del esquema de producción sigue pendiente de verificar.
+- Primer uso de Caja real: registrar aperturas verificadas al inicio de su fecha y asignar manualmente los movimientos confirmados. Cotejar cada saldo con el extracto o el recuento.
+- Los totales globales cuentan cobros y pagos confirmados. La conciliación con documentos imputa importes a la obra. Los pagos desde un documento se registran y concilian en una operación.
+- Los traspasos mueven importes entre cuentas propias y su reversión conserva el motivo. Las comprobaciones guardan la diferencia con una nota cuando hay descuadre. Reglas `HOG-FIN-019` a `HOG-FIN-024`.
+- Justificantes: validada la transcripción de Obramat y el reparto de base con IVA de prueba. OCR local probado en Chromium y WebKit con una imagen de herramientas, materiales y combustible, incluido el rechazo de IVA descuadrado. Pendiente probar la foto original y otros proveedores.
+- OCR: fotos procesadas localmente. PDF con revisión manual u OpenAI opcional, previa confirmación por archivo. `EXPENSE_AI_ENABLED=false` mantiene disponible la lectura local.
+- Comparativa: usa el presupuesto vigente y los costes contabilizados. Los justificantes mixtos con IVA desglosado reparten la base por categorías. Una reclasificación conserva el histórico.
+- Validación: comprobación de tipos, 608 pruebas, compilación y migraciones locales correctas. Las 16 pruebas dirigidas en Chromium y WebKit cubren tesorería, OCR con imagen de prueba y reclasificación.
+- Pendiente de negocio: validar con el gestor el alcance contable y cotejar los primeros saldos reales antes de ampliar el módulo.

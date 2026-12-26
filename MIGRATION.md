@@ -29,7 +29,7 @@ api/             Entrypoints serverless de Vercel
 | Presupuestos y versiones | `sales.use-cases.ts`, `estimate-document.use-cases.ts` y `features/sales/` |
 | Obras y asignaciones | `project.use-cases.ts`, `project-professionals.use-cases.test.ts` y `features/projects/` |
 | Jornadas, tarifas y costes | `work-tracking.use-cases.ts`, `postgresWorkStore.ts` y `features/work/` |
-| Control económico por obra | `project-finance.use-cases.ts`, `postgresProjectFinanceStore.ts` y `features/finance/` |
+| Control económico y tesorería | `project-finance.use-cases.ts`, `postgresProjectFinanceStore.ts` y `features/finance/` |
 | Documentos privados | `file.use-cases.ts`, `professional-document.use-cases.ts`, `blobCleanupQueue.ts` y Vercel Blob |
 | Solicitudes comerciales | `solicitud.use-cases.ts` y `features/solicitudes/` |
 | Auditoría | `infrastructure/audit/`, repositorios PostgreSQL y `features/audit/` |
@@ -54,6 +54,17 @@ documentos, caja, conciliaciones y planes de costes. Son compatibles con la
 versión anterior durante el despliegue y deben aplicarse antes de activar el
 nuevo artefacto. La regularización de contratos e hitos históricos se ejecuta
 desde la aplicación y no requiere una migración adicional de esquema.
+
+El runner aplica las migraciones de tesorería en este orden:
+
+1. `project-finance-cash-box.sql` crea la apertura de efectivo y su historial de asignaciones.
+2. `project-finance-bank-accounts.sql` crea las cuentas bancarias y su historial de asignaciones.
+3. `project-finance-treasury-transfers.sql` registra traspasos internos y sus reversiones.
+4. `project-finance-treasury-checks.sql` conserva el histórico de comprobaciones de saldo.
+
+Las cuentas se abren desde Caja real con el saldo contado o verificado en el
+extracto. El runner conserva los movimientos existentes para su asignación
+manual desde cada fecha de apertura.
 
 No se deben ejecutar migraciones de producción desde una sesión de desarrollo
 sin copia verificada, ventana de cambio y autorización explícita.

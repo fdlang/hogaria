@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { expenseNetCosts, reconcileExpenseReview } from "@reformapro/domain";
 import { extractExpenseSuggestion } from "./expense-ocr-text";
 
 describe("local receipt OCR", () => {
@@ -26,6 +27,19 @@ Factura simplificada`);
     expect(result.lines.map(line => [line.category, line.grossCents])).toEqual([
       ["materials", 1275], ["materials", 210], ["materials", 930], ["materials", 210],
       ["materials", 695], ["tools", 205],
+    ]);
+    // Tax on individual products is supplied here for testing category attribution.
+    // The receipt only provides tax for the whole purchase.
+    const taxPerLine = [222, 36, 161, 36, 121, 36];
+    const reviewed = result.lines.map((line, index) => ({
+      ...line, grossCents: line.grossCents!, taxCents: taxPerLine[index]!,
+    }));
+    expect(reconcileExpenseReview(reviewed, 2913, 612)).toBe(3525);
+    const costs = expenseNetCosts(2913, 612, reviewed);
+    expect(costs.filter(line => line.category === "materials").reduce((sum, line) => sum + line.cents, 0)).toBe(2744);
+    expect(costs.filter(line => line.category === "tools")).toEqual([{ category: "tools", cents: 169 }]);
+    expect(expenseNetCosts(2913, 612, result.lines.map(line => ({ ...line, grossCents: line.grossCents! })))).toEqual([
+      { category: null, cents: 2913 },
     ]);
   });
   it("keeps legible amounts from the damaged receipt and leaves doubtful amounts blank", () => {
