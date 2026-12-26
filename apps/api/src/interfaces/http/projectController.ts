@@ -39,7 +39,8 @@ export function toProjectDTO(p: Project, audience: "full" | "professional" | "cl
     clienteId: p.clienteId,
     presupuesto: p.presupuesto.amount,
     financialSummary: p.fiscalSnapshots?.length ? aggregateFiscalSnapshots(p.fiscalSnapshots) : null,
-    ...(audience === "full" ? { archivedAt: p.archivedAt?.toISOString() ?? null, archiveReason: p.archiveReason ?? null } : {}),
+    ...(audience === "full" ? { archivedAt: p.archivedAt?.toISOString() ?? null, archiveReason: p.archiveReason ?? null,
+      fichasProfesionalesAsignadas: p.fichasProfesionalesAsignadas ?? [] } : {}),
   };
   return commercial;
 }

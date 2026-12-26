@@ -12,6 +12,7 @@ describe("full database reset", () => {
       "treasury_bank_accounts", "treasury_bank_assignments",
       "treasury_transfers", "treasury_transfer_reversals",
       "treasury_balance_checks",
+      "professional_profiles",
       "project_cost_plan_entries", "project_cost_plan_versions", "financial_attachments",
       "expense_captures", "expense_capture_reclassifications", "financial_obligation_due_dates",
       "blob_cleanup_jobs",

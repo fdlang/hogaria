@@ -7,6 +7,8 @@
  * To swap an implementation (e.g. memory → Postgres): change ONE line here.
  */
 
+import { ProfessionalProfileUseCases } from "./application/use-cases/professional-profile.use-cases.js";
+import { MemoryProfessionalProfileStore, PostgresProfessionalProfileStore } from "./infrastructure/database/professionalProfileStore.js";
 import {
   InMemoryUserRepository, InMemoryProjectRepository, InMemoryCatalogRepository, InMemoryOpportunityRepository, InMemoryEstimateRepository, InMemoryChangeOrderRepository,
   InMemoryAuditRepository,
@@ -176,6 +178,7 @@ interface AppDependencies {
     notifications:             ClientNotifications;
     userNotifications:         UserNotifications;
     professionalDocuments:     ProfessionalDocumentUseCases;
+    professionalProfiles: ProfessionalProfileUseCases;
     retryPendingDeletions:     RetryPendingDeletionsUseCase;
     projectFinance:            ProjectFinanceUseCases;
     expenseCaptures:           ExpenseCaptureUseCases;
@@ -341,6 +344,7 @@ export async function buildApp(): Promise<AppDependencies> {
     activation,
     work: new WorkTrackingUseCases(users, projects, workStore),
     professionalDocuments: new ProfessionalDocumentUseCases(users, professionalDocuments, fileStorage, blobCleanupQueue),
+    professionalProfiles: new ProfessionalProfileUseCases(users, projects, pool ? new PostgresProfessionalProfileStore(pool) : new MemoryProfessionalProfileStore()),
     retryPendingDeletions: new RetryPendingDeletionsUseCase(files, professionalDocuments, fileStorage, projects, blobCleanupQueue),
     projectFinance: new ProjectFinanceUseCases(users, projects, projectFinanceStore, randomUUID, undefined, estimates, changes, sigCrypto, files),
     expenseCaptures: new ExpenseCaptureUseCases(users, projects, files, expenseCaptureStore, randomUUID, expenseAnalysis, projectFinanceStore),

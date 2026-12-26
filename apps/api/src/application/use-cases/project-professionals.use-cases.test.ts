@@ -3,11 +3,34 @@ import { Email, Money, Percentage } from "@reformapro/domain/value-objects";
 import { ForbiddenError, NotFoundError, ValidationError } from "@reformapro/domain/errors";
 import { InMemoryChangeOrderRepository, InMemoryEstimateRepository, InMemoryProjectRepository, InMemoryUserRepository } from "../../infrastructure/database/inMemoryRepositories.js";
 import { InMemoryEventEmitter } from "../../infrastructure/events/inMemoryEventEmitter.js";
+import { MemoryProfessionalProfileStore } from "../../infrastructure/database/professionalProfileStore.js";
+import { ProfessionalProfileUseCases } from "./professional-profile.use-cases.js";
+import { toProjectDTO } from "../../interfaces/http/projectController.js";
 import { ArchiveProjectUseCase, AssignProjectProfessionalUseCase, GetProjectUseCase, ListProjectsUseCase, SynchronizeProjectMilestonesUseCase, UnassignProjectProfessionalUseCase, UpdateProjectUseCase } from "./project.use-cases.js";
 
 const hasher = { hash: async () => "hash", verify: async () => true };
 
 describe("project professional assignments", () => {
+  it("assigns a profile without login and keeps it private to the admin", async () => {
+    const users = new InMemoryUserRepository(hasher);
+    const projects = new InMemoryProjectRepository();
+    const admin = await users.save({ id: 0, email: Email.of("admin@hogaria.test"), nombre: "Admin", rol: "admin", activo: true, createdAt: new Date() });
+    const client = await users.save({ id: 0, email: Email.of("owner@hogaria.test"), nombre: "Cliente", rol: "cliente", activo: true, createdAt: new Date() });
+    const project = await projects.save({ id: 0, estimateId: 1, nombre: "Obra", descripcion: "", clienteId: client.id, direccion: "Calle", tipo: "Reforma", estado: "planificacion", progreso: Percentage.zero(), presupuesto: Money.of(0), fechaInicio: new Date(), fechaFinPrevista: new Date(), profesionalesAsignados: [], hitos: [], createdAt: new Date() });
+    const service = new ProfessionalProfileUseCases(users, projects, new MemoryProfessionalProfileStore());
+    await expect(service.create(client.id, { nombre: "Luis", profesion: "fontanero" })).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(service.list(client.id)).rejects.toBeInstanceOf(ForbiddenError);
+    const profile = await service.create(admin.id, { nombre: "Luis", profesion: "fontanero" });
+    expect(profile).toMatchObject({ email: null, telefono: null });
+    await expect(service.setAssignment(client.id, project.id, profile.id, true)).rejects.toBeInstanceOf(ForbiddenError);
+    const assigned = await service.setAssignment(admin.id, project.id, profile.id, true);
+    expect(assigned.profesionalesAsignados).toEqual([]);
+    expect(assigned.fichasProfesionalesAsignadas).toEqual([{ profileId: profile.id, nombre: "Luis", profesion: "fontanero" }]);
+    expect(toProjectDTO(assigned, "client")).not.toHaveProperty("fichasProfesionalesAsignadas");
+    expect(toProjectDTO(assigned, "professional")).not.toHaveProperty("fichasProfesionalesAsignadas");
+    await expect(service.setAssignment(admin.id, project.id, profile.id, true)).resolves.toMatchObject({ revision: assigned.revision });
+    await expect(service.setAssignment(admin.id, project.id, profile.id, false)).resolves.toMatchObject({ fichasProfesionalesAsignadas: [] });
+  });
   it("assigns only an active professional and preserves their registered profession", async () => {
     const users = new InMemoryUserRepository(hasher);
     const projects = new InMemoryProjectRepository();

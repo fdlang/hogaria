@@ -33,6 +33,7 @@ import { authenticateBeforeBody } from "./interfaces/http/requestPipeline.js";
 import { isApiMaintenanceModeEnabled, maintenanceResponse } from "./interfaces/http/maintenance.js";
 import { projectFinanceController } from "./interfaces/http/projectFinanceController.js";
 import { expenseCaptureController } from "./interfaces/http/expenseCaptureController.js";
+import { professionalProfileController } from "./interfaces/http/professionalProfileController.js";
 import { scheduleNotificationFastPath, type NotificationBackgroundScheduler } from "./interfaces/http/notificationFastPath.js";
 import { resolveRequestId } from "./interfaces/http/request-id.js";
 
@@ -98,6 +99,7 @@ function getRuntime(): Promise<Runtime> {
       download: app.useCases.downloadFile,
     });
     const professionalDocuments = professionalDocumentController(app.useCases.professionalDocuments);
+    const professionalProfiles = professionalProfileController(app.useCases.professionalProfiles);
     const sales = salesController({ opportunities: app.useCases.opportunities, estimates: app.useCases.estimates, changes: app.useCases.changes });
     const catalog = catalogController({ catalog: app.useCases.catalog });
     const work = workController(app.useCases.work);
@@ -237,6 +239,10 @@ function getRuntime(): Promise<Runtime> {
   route("POST",   "/users/:id/reset-access", req => users.resetAccess(req as never), { protected: true }),
   route("DELETE", "/users/:id",    req => users.delete(req as never), { protected: true }),
   route("GET", "/professionals/:id/documents", req => professionalDocuments.list(req as never), { protected: true }),
+  route("GET", "/professional-profiles", req => professionalProfiles.list(req as never), { protected: true }),
+  route("POST", "/professional-profiles", req => professionalProfiles.create(req as never), { protected: true }),
+  route("POST", "/projects/:id/professional-profiles/:profileId", req => professionalProfiles.assign(req as never), { protected: true }),
+  route("DELETE", "/projects/:id/professional-profiles/:profileId", req => professionalProfiles.unassign(req as never), { protected: true }),
   route("POST", "/professionals/:id/documents", req => professionalDocuments.upload(req as never), { protected: true }),
   route("GET", "/professional-documents/:id/download", req => professionalDocuments.download(req as never), { protected: true }),
   route("DELETE", "/professional-documents/:id", req => professionalDocuments.delete(req as never), { protected: true }),

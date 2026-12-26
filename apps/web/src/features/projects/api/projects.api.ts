@@ -18,6 +18,7 @@ export interface ProjectDTO {
   } | null;
   fechaInicio: string; fechaFinPrevista: string;
   profesionalesAsignados?: Array<{ userId: number; profesion: string }>;
+  fichasProfesionalesAsignadas?: Array<{ profileId: number; nombre: string; profesion: string }>;
   hitos: Array<{ id: string | number; nombre: string; completado: boolean; fecha: string; kind?: "manual" | "contractual"; excluded?: boolean; scopeAmount?: number; vatRate?: number }>;
   archivedAt?: string | null; archiveReason?: string | null;
 }
@@ -50,6 +51,8 @@ const isProject = (value: unknown): value is ProjectDTO => isRecord(value) &&
     (hito.vatRate === undefined || finiteNumber(hito.vatRate))) &&
   (value.profesionalesAsignados === undefined || (Array.isArray(value.profesionalesAsignados) &&
     value.profesionalesAsignados.every(item => isRecord(item) && Number.isSafeInteger(item.userId) && typeof item.profesion === "string"))) &&
+  (value.fichasProfesionalesAsignadas === undefined || (Array.isArray(value.fichasProfesionalesAsignadas) &&
+    value.fichasProfesionalesAsignadas.every(item => isRecord(item) && Number.isSafeInteger(item.profileId) && typeof item.nombre === "string" && typeof item.profesion === "string"))) &&
   isFinancialSummary(value.financialSummary) && nullableString(value.archivedAt) && nullableString(value.archiveReason);
 
 export const parseProject = (value: unknown): ProjectDTO => {
@@ -80,6 +83,8 @@ export class ProjectsApi {
   editChange(projectId: number, id: number, borrador: import("@/features/sales/api/sales.api").EstimateDraftDTO, revision: number) { return this.http.patch(`/projects/${projectId}/change-orders/${id}`, { borrador, revision }); }
   decideChange(projectId: number, id: number, estado: string, revision: number, password?: string) { return this.http.post(`/projects/${projectId}/change-orders/${id}/transition`, { estado, revision, password }); }
   assign(projectId: number, userId: number): Promise<ProjectDTO> { return this.http.post<unknown>(`/projects/${projectId}/professionals`, { userId }).then(parseProject); }
+  assignProfile(projectId: number, profileId: number): Promise<ProjectDTO> { return this.http.post<unknown>(`/projects/${projectId}/professional-profiles/${profileId}`, {}).then(parseProject); }
+  unassignProfile(projectId: number, profileId: number): Promise<ProjectDTO> { return this.http.delete<unknown>(`/projects/${projectId}/professional-profiles/${profileId}`).then(parseProject); }
   unassign(projectId: number, userId: number): Promise<ProjectDTO> { return this.http.delete<unknown>(`/projects/${projectId}/professionals/${userId}`).then(parseProject); }
   archive(projectId: number, reason: string, revision: number): Promise<ProjectDTO> { return this.http.post<unknown>(`/projects/${projectId}/archive`, { reason, revision }).then(parseProject); }
   synchronizeMilestones(projectId: number, revision: number): Promise<ProjectDTO> { return this.http.post<unknown>(`/projects/${projectId}/milestones/synchronize`, { revision }).then(parseProject); }

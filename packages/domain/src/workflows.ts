@@ -34,6 +34,7 @@ export interface ProjectReadinessInput {
   fechaInicio: Date;
   fechaFinPrevista: Date;
   profesionalesAsignados: readonly { userId: number }[];
+  fichasProfesionalesAsignadas?: Project["fichasProfesionalesAsignadas"];
   hitos: readonly { id: string }[];
 }
 
@@ -43,7 +44,7 @@ export function canStartProject(input: ProjectReadinessInput): {
 } {
   const missing: ProjectReadinessRequirement[] = [];
   if (input.fechaFinPrevista.getTime() <= input.fechaInicio.getTime()) missing.push("end_after_start");
-  if (input.profesionalesAsignados.length === 0) missing.push("assigned_professional");
+  if (input.profesionalesAsignados.length === 0 && !input.fichasProfesionalesAsignadas?.length) missing.push("assigned_professional");
   if (input.hitos.length === 0) missing.push("milestone");
   return { ready: missing.length === 0, missing };
 }

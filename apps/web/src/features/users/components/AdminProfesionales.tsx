@@ -11,6 +11,8 @@ import { formatDate } from "@/shared/lib/formatters";
 import { useNotifications } from "@/shared/ui/notifications";
 import { useConfirm } from "@/shared/ui/confirm";
 import { PROFESIONES, Profesion } from "@reformapro/domain";
+import { useResource } from "@/shared/hooks/useResource";
+import { ProfessionalProfileForm } from "./ProfessionalProfileForm";
 
 interface Props { apis: { users: UsersApi; projects: ProjectsApi } }
 const accountStatusOf = (user: UserDTO) => user.accountStatus ?? (user.activo ? "active" : "pending_activation");
@@ -18,25 +20,46 @@ const accountStatusOf = (user: UserDTO) => user.accountStatus ?? (user.activo ? 
 export function AdminProfesionales({ apis }: Props) {
   const users = useUsers(apis.users, "profesional");
   const projects = useProjects(apis.projects);
+  const profiles = useResource(signal => apis.users.listProfessionalProfiles(signal), [apis.users]);
+  const [creating, setCreating] = useState(false);
+  const { push } = useNotifications();
   const [documentsFor, setDocumentsFor] = useState<UserDTO | null>(null);
   const assignments = useMemo(() => {
     const map = new Map<number, number>();
     (projects.data ?? []).forEach(project => (project.profesionalesAsignados ?? []).forEach(assignment => map.set(assignment.userId, (map.get(assignment.userId) ?? 0) + 1)));
     return map;
   }, [projects.data]);
+  const profileAssignments = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const project of projects.data ?? []) {
+      for (const item of project.fichasProfesionalesAsignadas ?? []) map.set(item.profileId, (map.get(item.profileId) ?? 0) + 1);
+    }
+    return map;
+  }, [projects.data]);
 
   if (users.loading || projects.loading) return <div style={{ display: "flex", justifyContent: "center", padding: 60 }}><Spinner size={32} /></div>;
   if (users.error || projects.error) return <div role="alert" style={{ color: "#b5483f", padding: 20 }}><p>{users.error ?? projects.error}</p><Button small variant="ghost" onClick={() => { void users.refresh(); void projects.refresh(); }}>Reintentar</Button></div>;
   const userList = (users.data ?? []).filter(user => accountStatusOf(user) !== "archived");
-  const totalAssignments = (projects.data ?? []).reduce((total, project) => total + (project.profesionalesAsignados ?? []).length, 0);
+  const profileList = profiles.data ?? [];
+  const totalAssignments = (projects.data ?? []).reduce((total, project) => total + (project.profesionalesAsignados ?? []).length + (project.fichasProfesionalesAsignadas ?? []).length, 0);
 
   return <section className="private-page private-professionals">
-    <PageHeader title="Profesionales" subtitle={`${userList.length} profesionales · ${userList.filter(user => user.activo).length} activos · ${totalAssignments} asignaciones totales`} />
+    <PageHeader title="Profesionales" subtitle={`${userList.length + profileList.length} profesionales · ${totalAssignments} asignaciones totales`}
+      actions={<Button onClick={() => setCreating(true)}>Añadir profesional</Button>} />
+    {profiles.error && <p role="alert">Fichas sin acceso: {profiles.error} <Button small variant="ghost" onClick={() => void profiles.refresh()}>Reintentar fichas</Button></p>}
     <p><a href="#/admin/work">Gestionar jornadas, partes y tarifas internas</a></p>
     <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))", gap: 12, marginBottom: 30 }}>
-      {Object.values(PROFESIONES).map(profession => { const total = userList.filter(user => user.profesion === profession.value && user.activo).length; return <StatCard key={profession.value} label={profession.label} value={total} accent={profession.color} hint={total === 1 ? "activo" : "activos"} icon={profession.icon} />; })}
+      {Object.values(PROFESIONES).map(profession => { const total = userList.filter(user => user.profesion === profession.value && user.activo).length + profileList.filter(profile => profile.profesion === profession.value).length; return <StatCard key={profession.value} label={profession.label} value={total} accent={profession.color} icon={profession.icon} />; })}
     </section>
-    {userList.length === 0 ? <EmptyState icon="◫" title="No hay profesionales" hint="Añade uno desde Usuarios" /> : <div role="list" style={{ display: "grid", gap: 10 }}>
+    {userList.length === 0 && profileList.length === 0 && !profiles.loading && !profiles.error ? <EmptyState icon="◫" title="No hay profesionales" /> : <div role="list" style={{ display: "grid", gap: 10 }}>
+      {profileList.map(profile => <article key={`profile:${profile.id}`} role="listitem" className="professional-card private-stat-card">
+        <div className="professional-card__heading" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+          <h3>{profile.nombre}</h3><ProfesionBadge profesion={profile.profesion} />
+          <Badge color="#71685e">Sin acceso al área privada</Badge>
+          <Badge color="#60a5fa">{profileAssignments.get(profile.id) ?? 0} proyectos</Badge>
+        </div>
+        {(profile.email || profile.telefono) && <p className="professional-card__meta">{[profile.email, profile.telefono].filter(Boolean).join(" · ")}</p>}
+      </article>)}
       {userList.map(user => {
         const profession = user.profesion ? PROFESIONES[user.profesion as Profesion] : null;
         return <article key={user.id} role="listitem" className="professional-card" style={{ padding: 16, background: user.activo ? "#fffaf4" : "#f8efe4", border: "1px solid #d8c4ad", borderRadius: 10, opacity: user.activo ? 1 : 0.7 }}>
@@ -57,6 +80,9 @@ export function AdminProfesionales({ apis }: Props) {
       })}
     </div>}
     <ProfessionalDocumentsModal api={apis.users} professional={documentsFor} onClose={() => setDocumentsFor(null)} />
+    {creating && <ProfessionalProfileForm api={apis.users} onClose={() => setCreating(false)} onCreated={() => {
+      setCreating(false); void profiles.refresh(); push("Ficha guardada. Ya puedes asignar al profesional a una obra.", "success");
+    }} />}
   </section>;
 }
 

@@ -25,6 +25,7 @@ DROP TABLE IF EXISTS
   notification_event_outbox,
   catalog_price_history,
   professional_documents,
+  professional_profiles,
   client_email_notifications,
   rate_limit_windows,
   work_events,

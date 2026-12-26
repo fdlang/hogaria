@@ -121,6 +121,7 @@ export class UpdateProjectUseCase {
         fechaInicio: allowedChanges.fechaInicio ?? project.fechaInicio,
         fechaFinPrevista: allowedChanges.fechaFinPrevista ?? project.fechaFinPrevista,
         profesionalesAsignados: project.profesionalesAsignados,
+        fichasProfesionalesAsignadas: project.fichasProfesionalesAsignadas,
         hitos: allowedChanges.hitos ?? project.hitos,
       });
       if (!readiness.ready) throw new ValidationError("Completa la planificación: fecha de entrega posterior, al menos un profesional y un hito");

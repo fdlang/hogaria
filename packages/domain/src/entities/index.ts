@@ -8,6 +8,8 @@ export interface User { id: number; email: Email; nombre: string; rol: UserRole;
 
 export type ProjectStatus = "planificacion" | "en_curso" | "pausado" | "finalizado";
 export interface ProjectProfessional { userId: number; profesion?: Profesion; }
+export interface ProfessionalProfile { id: number; nombre: string; profesion: Profesion; email: string | null; telefono: string | null; createdAt: Date; }
+export interface ProjectProfessionalProfile { profileId: number; nombre: string; profesion: Profesion; }
 export type ProjectMilestoneKind = "manual" | "contractual";
 export interface ProjectMilestoneSource {
   type: "estimate" | "change_order";
@@ -28,7 +30,7 @@ export interface ProjectMilestone {
   excludedAt?: Date;
   excludedByChangeOrderId?: number;
 }
-export interface Project { id: number; revision?: number; estimateId: number; nombre: string; descripcion: string; clienteId: number; direccion: string; tipo: string; estado: ProjectStatus; progreso: Percentage; legacyProgressFloor?: number | null; presupuesto: Money; fiscalSnapshots?: FiscalSnapshot[]; fechaInicio: Date; fechaFinPrevista: Date; profesionalesAsignados: ProjectProfessional[]; hitos: ProjectMilestone[]; archivedAt?: Date | null; archiveReason?: string | null; createdAt: Date; }
+export interface Project { id: number; revision?: number; estimateId: number; nombre: string; descripcion: string; clienteId: number; direccion: string; tipo: string; estado: ProjectStatus; progreso: Percentage; legacyProgressFloor?: number | null; presupuesto: Money; fiscalSnapshots?: FiscalSnapshot[]; fechaInicio: Date; fechaFinPrevista: Date; profesionalesAsignados: ProjectProfessional[]; fichasProfesionalesAsignadas?: ProjectProfessionalProfile[]; hitos: ProjectMilestone[]; archivedAt?: Date | null; archiveReason?: string | null; createdAt: Date; }
 
 export type OpportunityStatus = "nueva" | "contactada" | "visita_agendada" | "en_estudio" | "ganada" | "descartada";
 export interface Opportunity { id: number; clienteId: number | null; nombre: string; email: string | null; telefono: string | null; direccion: string; tipo: string; descripcion: string; estado: OpportunityStatus; fechaVisita: Date | null; notasInternas: string; createdAt: Date; updatedAt: Date; }

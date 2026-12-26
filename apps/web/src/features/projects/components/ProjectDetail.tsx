@@ -25,6 +25,7 @@ import { formatMoney, formatDate, formatBytes } from "@/shared/lib/formatters";
 import { Profesion } from "@reformapro/domain";
 import { ChangeOrders } from "@/features/sales/components/ChangeOrders";
 import { ExclusiveAction } from "@/shared/lib/exclusive-action";
+import { useResource } from "@/shared/hooks/useResource";
 
 interface Props {
   apis: { projects: ProjectsApi; files: FilesApi; users: UsersApi };
@@ -39,6 +40,7 @@ export function ProjectDetail({ apis, projectId, onBack }: Props) {
   const files          = useProjectFiles(apis.files, projectId);
   const { can, isAdmin, isCliente, isProfesional } = usePermissions();
   const professionals  = useUsers(apis.users, "profesional", isAdmin);
+  const profiles = useResource(signal => isAdmin ? apis.users.listProfessionalProfiles(signal) : Promise.resolve([]), [apis.users, isAdmin]);
   const { push }       = useNotifications();
   const confirm        = useConfirm();
   const [editingProgress, setEditingProgress] = useState<number | null>(null);
@@ -89,9 +91,11 @@ export function ProjectDetail({ apis, projectId, onBack }: Props) {
     if (!selectedProfessional) return;
     try {
       setAssigning(true);
-      const professional = (professionals.data ?? []).find(item => item.id === Number(selectedProfessional));
-      if (!professional?.profesion) throw new Error("Selecciona un profesional con oficio configurado");
-      const ran = await runProjectAction(async () => { await apis.projects.assign(projectId, professional.id); await project.refresh(); });
+      const [type, id] = selectedProfessional.split(":");
+      const ran = await runProjectAction(async () => {
+        const updated = type === "profile" ? await apis.projects.assignProfile(projectId, Number(id)) : await apis.projects.assign(projectId, Number(id));
+        project.setData(updated);
+      });
       if (!ran) return;
       setSelectedProfessional("");
       push("Profesional asignado", "success");
@@ -99,10 +103,13 @@ export function ProjectDetail({ apis, projectId, onBack }: Props) {
     finally { setAssigning(false); }
   };
 
-  const handleUnassignProfessional = async (userId: number) => {
-    const ok = await confirm({ title: "Quitar del proyecto", message: "El profesional dejará de acceder a esta obra.", variant: "danger", confirmLabel: "Quitar" });
+  const handleUnassignProfessional = async (id: number, profile = false) => {
+    const ok = await confirm({ title: "Quitar del proyecto", message: profile ? "La ficha se retirará del equipo de esta obra." : "El profesional dejará de acceder a esta obra.", variant: "danger", confirmLabel: "Quitar" });
     if (!ok) return;
-    try { const ran = await runProjectAction(async () => { await apis.projects.unassign(projectId, userId); await project.refresh(); }); if (!ran) return; push("Profesional desasignado", "success"); }
+    try { const ran = await runProjectAction(async () => {
+      const updated = profile ? await apis.projects.unassignProfile(projectId, id) : await apis.projects.unassign(projectId, id);
+      project.setData(updated);
+    }); if (!ran) return; push("Profesional desasignado", "success"); }
     catch (e) { push((e as { message?: string }).message ?? "No se pudo desasignar", "error"); }
   };
 
@@ -201,9 +208,11 @@ export function ProjectDetail({ apis, projectId, onBack }: Props) {
   const hasContractualMilestones = p.hitos.some(item => item.kind === "contractual");
   const activeMilestones = p.hitos.filter(item => !item.excluded);
   const projectAssignments = p.profesionalesAsignados ?? [];
+  const profileAssignments = p.fichasProfesionalesAsignadas ?? [];
+  const assignableProfiles = (profiles.data ?? []).filter(item => !profileAssignments.some(assignment => assignment.profileId === item.id));
   const assignableProfessionals = (professionals.data ?? []).filter(item => item.activo && item.profesion && !projectAssignments.some(assignment => assignment.userId === item.id));
   const nextStates: Record<ProjectDTO["estado"], ProjectDTO["estado"][]> = { planificacion: ["en_curso"], en_curso: ["pausado", "finalizado"], pausado: ["en_curso", "finalizado"], finalizado: [] };
-  const startReady = new Date(p.fechaFinPrevista).getTime() > new Date(p.fechaInicio).getTime() && projectAssignments.length > 0 && p.hitos.length > 0;
+  const startReady = new Date(p.fechaFinPrevista).getTime() > new Date(p.fechaInicio).getTime() && projectAssignments.length + profileAssignments.length > 0 && p.hitos.length > 0;
 
   return (
     <section className="project-detail">
@@ -356,7 +365,7 @@ export function ProjectDetail({ apis, projectId, onBack }: Props) {
 
           {isAdmin && (canManageProject || Boolean(p.archivedAt)) && (
             <div className="project-detail__aside-card" style={{ padding: 18, background: "#f8efe4", border: "1px solid #d8c4ad", borderRadius: 10 }}>
-              <h3 style={{ ...sectionTitle, marginBottom: 10 }}>Equipo ({projectAssignments.length})</h3>
+              <h3 style={{ ...sectionTitle, marginBottom: 10 }}>Equipo ({projectAssignments.length + profileAssignments.length})</h3>
               <ul style={{ listStyle: "none", padding: 0, display: "grid", gap: 6 }}>
                 {projectAssignments.map(a => (
                   <li key={a.userId} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "#302d29" }}>
@@ -365,15 +374,25 @@ export function ProjectDetail({ apis, projectId, onBack }: Props) {
                   </li>
                 ))}
               </ul>
+              {profileAssignments.length > 0 && <ul style={{ listStyle: "none", padding: 0, display: "grid", gap: 6 }}>
+                {profileAssignments.map(item => <li key={item.profileId} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+                  <strong>{item.nombre}</strong><ProfesionBadge profesion={item.profesion as Profesion} />
+                  <Badge color="#71685e">Sin acceso</Badge>
+                  {canManageProject && <Button small variant="ghost" aria-label={`Quitar a ${item.nombre}`} disabled={projectSaving}
+                    onClick={() => handleUnassignProfessional(item.profileId, true)}>Quitar</Button>}
+                </li>)}
+              </ul>}
               {canManageProject && (
                 <div style={{ display: "flex", gap: 6, marginTop: 12 }}>
                   <select aria-label="Asignar profesional" value={selectedProfessional} onChange={event => setSelectedProfessional(event.target.value)} style={{ minWidth: 0, flex: 1 }}>
-                    <option value="">{professionals.loading ? "Cargando profesionales…" : "Asignar profesional"}</option>
-                    {assignableProfessionals.map(item => <option key={item.id} value={item.id}>{item.nombre} · {item.profesion}</option>)}
+                    <option value="">{professionals.loading || profiles.loading ? "Cargando profesionales…" : "Asignar profesional"}</option>
+                    {assignableProfessionals.length > 0 && <optgroup label="Cuentas profesionales">{assignableProfessionals.map(item => <option key={item.id} value={`user:${item.id}`}>{item.nombre} · {item.profesion}</option>)}</optgroup>}
+                    {assignableProfiles.length > 0 && <optgroup label="Fichas sin acceso">{assignableProfiles.map(item => <option key={item.id} value={`profile:${item.id}`}>{item.nombre} · {item.profesion}</option>)}</optgroup>}
                   </select>
                   <Button small onClick={handleAssignProfessional} disabled={!selectedProfessional || assigning || projectSaving}>{assigning ? "…" : "Añadir"}</Button>
                 </div>
               )}
+              {canManageProject && profiles.error && <p role="status">No se cargaron las fichas sin acceso. <Button small variant="ghost" onClick={() => void profiles.refresh()}>Reintentar</Button></p>}
             </div>
           )}
         </aside>

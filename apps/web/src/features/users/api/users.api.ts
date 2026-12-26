@@ -5,6 +5,15 @@
 
 import { ApiClient } from "@/shared/lib/api-client";
 import { ApiContractError, isRecord } from "@/shared/lib/contracts";
+import { PROFESIONES, type Profesion } from "@reformapro/domain";
+
+export interface ProfessionalProfileDTO {
+  id: number; nombre: string; profesion: Profesion; email: string | null; telefono: string | null; createdAt: string;
+}
+const isProfile = (value: unknown): value is ProfessionalProfileDTO => isRecord(value) &&
+  Number.isSafeInteger(value.id) && typeof value.nombre === "string" && typeof value.profesion === "string" &&
+  Object.hasOwn(PROFESIONES, value.profesion) && (value.email === null || typeof value.email === "string") &&
+  (value.telefono === null || typeof value.telefono === "string") && typeof value.createdAt === "string";
 
 export interface UserDTO {
   id: number; email: string; nombre: string;
@@ -48,6 +57,16 @@ export const parseUserPage = (value: unknown): UserPage => {
 
 export class UsersApi {
   constructor(private readonly http: ApiClient) {}
+  async listProfessionalProfiles(signal?: AbortSignal): Promise<ProfessionalProfileDTO[]> {
+    const result = await this.http.get<unknown>("/professional-profiles", signal);
+    if (!Array.isArray(result) || !result.every(isProfile)) throw new ApiContractError("las fichas de profesionales");
+    return result;
+  }
+  async createProfessionalProfile(input: { nombre: string; profesion: string; email?: string; telefono?: string }): Promise<ProfessionalProfileDTO> {
+    const result = await this.http.post<unknown>("/professional-profiles", input);
+    if (!isProfile(result)) throw new ApiContractError("la ficha del profesional");
+    return result;
+  }
   async list(role?: UserDTO["rol"], signal?: AbortSignal): Promise<UserDTO[]> {
     const first = await this.page({ page: 1, limit: 100, role }, signal);
     if (first.pages > 5) throw new Error("Hay demasiados usuarios para este selector. Acota la búsqueda.");
