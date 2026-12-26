@@ -1,6 +1,5 @@
-- Estado: selección y creación de categorías implementadas en local, pendientes de publicar.
-- Validación del bloque de categorías: 574 pruebas, tipos y compilación correctos. Chromium verificó una categoría fuera de la primera página.
-- Migraciones: las mejoras de OCR y categorías reutilizan el esquema de justificantes; no añaden migraciones.
+- Estado: categorías de gasto y comparativa económica por obra implementadas en local, pendientes de publicar.
+- Migraciones: OCR, categorías y comparativa reutilizan el esquema de justificantes.
 - Justificantes: administración sube un original privado a una obra, guarda el desglose y confirma el gasto para incorporarlo al coste real.
 - Caja: el pago se registra y concilia por separado; repetir la misma confirmación del gasto es idempotente.
 - OCR local: JPG, PNG y WebP en navegador, con progreso, texto reconocido y revisión manual de los valores dudosos.
@@ -8,7 +7,9 @@
 - OpenAI: se conserva `OPENAI_API_KEY`; con `EXPENSE_AI_ENABLED=false` queda disponible solo la lectura local para fotos.
 - Categorías de gasto: administración crea un nombre al guardar el desglose y lo reutiliza mientras figure en un justificante revisado o confirmado.
 - Catálogo: el filtro usa todas las páginas; Administración puede incluir archivadas y presupuestos muestra partidas verificadas y vigentes.
-- Reglas: `HOG-FIN-012` cubre lectura y confirmación; `HOG-FIN-013` cubre categorías y `HOG-CAT-001` su disponibilidad comercial.
+- Reglas: `HOG-FIN-012` cubre lectura y confirmación, `HOG-FIN-013` categorías y `HOG-FIN-014` la comparativa económica.
+- Comparativa: administración consulta presupuesto aprobado vigente, compromisos aprobados y costes contabilizados sin IVA. La desviación se calcula en categorías presupuestadas.
+- Los justificantes mixtos y documentos sin clasificación conservan su importe íntegro en «Sin categoría asignable».
 - Pendiente: comprobar categorías y OCR con justificantes reales tras publicar los cambios.
-- Siguiente: comparativa por obra y categoría entre presupuesto, compromiso y coste real.
+- Siguiente: compartir categorías entre el plan y los gastos, y diseñar el desglose de base e IVA por línea para justificantes mixtos.
 - Después: alertas de desviación, calendario de vencimientos y revisión por el gestor de los criterios fiscales.

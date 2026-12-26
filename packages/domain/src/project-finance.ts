@@ -1,3 +1,5 @@
+import { EXPENSE_CATEGORY_LABELS, type ExpenseCategory } from "./expense-capture.js";
+
 export type FinancialDocumentStatus = "draft" | "posted" | "voided";
 export type CashMovementStatus = "draft" | "confirmed" | "reversed";
 export type FinancialPartyKind = "client" | "supplier" | "professional" | "other";
@@ -19,6 +21,36 @@ export type CostPlanMeasurementUnit = typeof COST_PLAN_MEASUREMENT_UNITS[number]
 export const FINANCIAL_ATTACHMENT_KINDS = ["offer", "purchase_order", "supplier_invoice", "expense_receipt"] as const;
 export type FinancialAttachmentKind = typeof FINANCIAL_ATTACHMENT_KINDS[number];
 export type FinancialAttachmentTargetType = "cost_plan_entry" | "obligation";
+
+export interface CostComparisonAmount {
+  category: string | null;
+  source: "budget" | "commitment" | "actual";
+  cents: number;
+}
+
+/** HOG-FIN-014. Business origin: compare approved plans and incurred costs
+ * on a net basis. Effective 2026-12-26; review 2027-03-26. */
+export function compareProjectCosts(amounts: readonly CostComparisonAmount[]) {
+  const categories = new Map<string | null, {
+    category: string | null; budgetCents: number | null; committedCents: number; actualCents: number;
+  }>();
+  for (const amount of amounts) {
+    const raw = amount.category?.normalize("NFC").trim().replace(/\s+/g, " ") || null;
+    const category = raw && Object.hasOwn(EXPENSE_CATEGORY_LABELS, raw.toLowerCase())
+      ? EXPENSE_CATEGORY_LABELS[raw.toLowerCase() as ExpenseCategory] : raw;
+    const key = category?.normalize("NFC").toLocaleLowerCase("es") ?? null;
+    const row = categories.get(key) ?? { category, budgetCents: null, committedCents: 0, actualCents: 0 };
+    assertCents(amount.cents, "coste");
+    if (amount.source === "budget") row.budgetCents = (row.budgetCents ?? 0) + amount.cents;
+    if (amount.source === "commitment") row.committedCents += amount.cents;
+    if (amount.source === "actual") row.actualCents += amount.cents;
+    for (const total of [row.budgetCents ?? 0, row.committedCents, row.actualCents]) assertCents(total, "total de categoría");
+    categories.set(key, row);
+  }
+  return [...categories.values()].map(row => ({
+    ...row, deviationCents: row.budgetCents === null ? null : row.actualCents - row.budgetCents,
+  })).sort((a, b) => a.category === null ? 1 : b.category === null ? -1 : a.category.localeCompare(b.category, "es"));
+}
 
 export function isFinancialObligationClassificationValid(
   direction: FinancialDirection,

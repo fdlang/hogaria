@@ -2,6 +2,7 @@ import type { Pool, PoolClient, QueryResult } from "pg";
 import type {
   CashAllocation,
   CashMovement,
+  CostComparisonAmount,
   CostPlanEntry,
   CostPlanVersion,
   FinancialObligation,
@@ -47,6 +48,33 @@ function safeCents(value: unknown): number {
 
 export class PgProjectFinanceRepository implements ProjectFinanceRepository {
   constructor(protected readonly db: Queryable) {}
+
+  async costComparison(projectId: number): Promise<CostComparisonAmount[]> {
+    const result = await this.db.query(`WITH capture_categories AS (
+      SELECT expense.obligation_id, MIN(btrim(line->>'category')) AS category
+      FROM expense_captures expense
+      CROSS JOIN LATERAL jsonb_array_elements(expense.review_lines) AS line
+      WHERE expense.project_id=$1 AND expense.status='approved'
+      GROUP BY expense.obligation_id
+      HAVING COUNT(DISTINCT expense.id)=1
+        AND COUNT(DISTINCT lower(btrim(line->>'category')))=1
+        AND bool_and(COALESCE(btrim(line->>'category'), '')<>'')
+    ), costs AS (
+      SELECT entry.category, entry.kind AS source, entry.amount_cents AS cents
+      FROM project_cost_plan_entries entry
+      LEFT JOIN project_cost_plan_versions version ON version.id=entry.plan_version_id
+      WHERE entry.project_id=$1 AND entry.status='approved'
+        AND (entry.kind='commitment' OR version.status='approved')
+      UNION ALL
+      SELECT capture.category, 'actual', obligation.base_cents
+      FROM financial_obligations obligation
+      JOIN financial_parties party ON party.id=obligation.party_id
+      LEFT JOIN capture_categories capture ON capture.obligation_id=obligation.id
+      WHERE obligation.project_id=$1 AND obligation.status='posted' AND obligation.direction='payable' AND party.kind<>'client'
+    ) SELECT category,source,SUM(cents) cents FROM costs GROUP BY category,source`, [projectId]) as QueryResult<Row>;
+    return result.rows.map(row => ({ category: row.category == null ? null : String(row.category),
+      source: row.source as CostComparisonAmount["source"], cents: safeCents(row.cents) }));
+  }
 
   private mapParty(row: Row): FinancialParty {
     return { id: String(row.id), kind: row.kind as FinancialParty["kind"], userId: row.user_id == null ? null : Number(row.user_id), name: String(row.name), revision: Number(row.revision), archivedAt: nullableIso(row.archived_at), createdAt: iso(row.created_at), updatedAt: iso(row.updated_at) };
@@ -427,6 +455,17 @@ export class PostgresProjectFinanceStore extends PgProjectFinanceRepository impl
 }
 
 export class MemoryProjectFinanceStore implements ProjectFinanceStore {
+  constructor(private readonly categoryForExpense: (id: string) => string | null = () => null) {}
+  async costComparison(projectId: number): Promise<CostComparisonAmount[]> {
+    const entries = [...this.costPlanEntries.values()].filter(item => item.projectId === projectId && item.status === "approved" &&
+      (item.kind === "commitment" || item.planVersionStatus === "approved"));
+    const obligations = [...this.obligations.values()].filter(item => item.projectId === projectId && item.status === "posted" &&
+      item.direction === "payable" && this.parties.has(item.partyId) && this.parties.get(item.partyId)?.kind !== "client");
+    return [
+      ...entries.map(item => ({ category: item.category, source: item.kind, cents: item.amountCents })),
+      ...obligations.map(item => ({ category: this.categoryForExpense(item.id), source: "actual" as const, cents: item.baseCents })),
+    ];
+  }
   private parties = new Map<string, FinancialParty>();
   private costPlanVersions = new Map<string, CostPlanVersion>();
   private costPlanEntries = new Map<string, CostPlanEntry>();

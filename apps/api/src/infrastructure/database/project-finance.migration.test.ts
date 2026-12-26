@@ -424,6 +424,11 @@ describe("project finance migration", () => {
     await expect(captures.confirm(expenseConfirmation)).resolves.toBe(expenseConfirmation.obligationId);
     await expect(captures.confirm({ ...expenseConfirmation, reference: "OTRA" })).rejects.toBeInstanceOf(ConflictError);
     await expect(store.obligation(expenseConfirmation.obligationId)).resolves.toMatchObject({ status: "posted", grossCents: 121 });
+    const comparison = await store.costComparison(1);
+    expect(comparison).toContainEqual({ category: "tools", source: "actual", cents: 100 });
+    expect(comparison.filter(row => row.source === "actual").reduce((total, row) => total + row.cents, 0))
+      .toBe(beforeExpense.incurredCostNetCents + 100);
+    await expect(store.costComparison(999)).resolves.toEqual([]);
     await expect(store.listFinancialAttachments(1)).resolves.toMatchObject([
       { fileId: 902, targetId: expenseConfirmation.obligationId, kind: "expense_receipt" },
     ]);
@@ -432,6 +437,26 @@ describe("project finance migration", () => {
       supplierObligationsGrossCents: beforeExpense.supplierObligationsGrossCents + 121,
       supplierPaymentsCents: beforeExpense.supplierPaymentsCents,
     });
+    const mixedCapture = { ...capture, id: "00000000-0000-4000-8000-000000000091", fileId: 903, contentSha256: "b".repeat(64) };
+    await database.query("INSERT INTO project_files(id,project_id,payload) VALUES(903,1,$1)", [{
+      nombre: "mixto.jpg", tipo: "image/jpeg", sensitive: true, classification: "reservado", contentSha256: mixedCapture.contentSha256,
+    }]);
+    await captures.add(mixedCapture);
+    await captures.saveReview(1, mixedCapture.id, 1, 1, {
+      ...review, reviewLines: [
+        { description: "Broca", category: "tools", grossCents: 60 },
+        { description: "Mortero", category: "materials", grossCents: 61 },
+      ],
+    });
+    await captures.confirm({
+      ...expenseConfirmation, id: mixedCapture.id, reference: "TICKET-903",
+      obligationId: "00000000-0000-4000-8000-000000000093", attachmentId: "00000000-0000-4000-8000-000000000094",
+    });
+    const mixedComparison = await store.costComparison(1);
+    expect(mixedComparison.find(row => row.source === "actual" && row.category === null)?.cents)
+      .toBe((comparison.find(row => row.source === "actual" && row.category === null)?.cents ?? 0) + 100);
+    expect(mixedComparison).toContainEqual({ category: "tools", source: "actual", cents: 100 });
+    expect(mixedComparison).toContainEqual({ category: "General", source: "budget", cents: 9000 });
     await database.query("UPDATE projects SET payload=jsonb_set(payload,'{archivedAt}',to_jsonb('2026-12-12T13:00:00.000Z'::text)) WHERE id=1");
     await expect(store.transaction(repository => repository.cancelCostPlanVersion(
       '00000000-0000-4000-8000-000000000028', 4, '2026-12-12T13:01:00.000Z', 'Corrección posterior al archivo',

@@ -496,6 +496,14 @@ const RULE_DEFINITIONS = [
     tests: ["apps/api/src/application/use-cases/expense-capture.use-cases.test.ts", "apps/api/src/infrastructure/database/project-finance.migration.test.ts"],
   },
   {
+    id: "HOG-FIN-014", description: "Administración compara por obra y categoría el presupuesto de costes aprobado vigente, los compromisos aprobados y los costes contabilizados, en euros sin IVA. La desviación se calcula para categorías presupuestadas.", origin: "business", owner: "administracion", reviewedAt: "2026-12-26",
+    assumption: "Los compromisos pueden solaparse con el coste contabilizado. Si el desglose de un justificante no permite atribuir su base íntegra a una categoría, la base se presenta en una fila sin categoría asignable.",
+    validScale: "Control interno de una obra en EUR. Tratamiento contable a validar por gestor.", validFrom: "2026-12-26", validUntil: null, nextReview: "2027-03-26", externalValidation: "gestor",
+    metrics: [metric("cost_comparison_unclassified_cents", "Coste contabilizado sin categoría asignable", "database")],
+    implementation: ["packages/domain/src/project-finance.ts", "apps/api/src/infrastructure/database/postgresProjectFinanceStore.ts", "apps/web/src/features/finance/components/CostComparisonPanel.tsx"],
+    tests: ["packages/domain/src/project-finance.test.ts", "apps/api/src/application/use-cases/project-finance.use-cases.test.ts", "apps/api/src/infrastructure/database/project-finance.migration.test.ts"],
+  },
+  {
     id: "HOG-BIL-001", description: "Facturas y cobros usarán estados explícitos y solo transiciones autorizadas cuando se active el módulo.", origin: "legal_fiscal", owner: "administracion", status: "draft",
     blockedReason: "El control económico interno ya persiste obligaciones, movimientos y conciliaciones, pero la emisión de facturas fiscales sigue fuera de alcance hasta la validación del gestor.",
     assumption: "La tesorería interna se mantiene separada de la emisión fiscal de facturas.", validScale: "Una entidad fiscal y pagos en euros; pendiente de validar por gestor antes de activar la facturación fiscal.", validFrom: "2026-09-26", validUntil: null, nextReview: "2027-03-12", externalValidation: "gestor",

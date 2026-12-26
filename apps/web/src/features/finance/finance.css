@@ -115,3 +115,12 @@
   .finance-attachment-list article { align-items: stretch; flex-direction: column; }
   .finance-attachment-remove { grid-template-columns: 1fr; }
 }
+.finance-cost-comparison { margin-block: 1.5rem 0; min-width: 0; }
+.finance-cost-comparison p { line-height: 1.5; }
+.finance-cost-comparison__table { overflow-x: auto; border: 1px solid #d8c4ad; border-radius: 10px; }
+.finance-cost-comparison__table table { width: 100%; border-collapse: collapse; font-size: .875rem; }
+.finance-cost-comparison__table th, .finance-cost-comparison__table td { padding: .75rem; border-bottom: 1px solid #e6d9cd; }
+.finance-cost-comparison__table th { text-align: left; }
+.finance-cost-comparison__table td { text-align: right; white-space: nowrap; }
+.finance-cost-comparison__table thead th:not(:first-child) { text-align: right; }
+.finance-cost-comparison__table tbody tr:last-child > * { border-bottom: 0; }

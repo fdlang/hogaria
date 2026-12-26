@@ -3,6 +3,7 @@ import {
   calculateCashAllocation,
   calculateProjectCashForecast,
   calculateProjectFinancialSummary,
+  compareProjectCosts,
   reconcileHistoricalFinancialSummary,
   canTransitionCashMovement,
   canDiscardCashMovement,
@@ -19,6 +20,20 @@ import {
 } from "./project-finance.js";
 
 describe("project financial governance", () => {
+  it("preserves zero budgets, unattributed costs and separate commitments", () => {
+    expect(compareProjectCosts([
+      { category: "Materiales", source: "budget", cents: 100 },
+      { category: "materials", source: "actual", cents: 120 },
+      { category: "MATERIALES", source: "commitment", cents: 80 },
+      { category: "Pintura  decorativa", source: "budget", cents: 0 },
+      { category: "pintura decorativa", source: "actual", cents: 10 },
+      { category: null, source: "actual", cents: 30 },
+    ])).toEqual([
+      { category: "Materiales", budgetCents: 100, committedCents: 80, actualCents: 120, deviationCents: 20 },
+      { category: "Pintura decorativa", budgetCents: 0, committedCents: 0, actualCents: 10, deviationCents: 10 },
+      { category: null, budgetCents: null, committedCents: 0, actualCents: 30, deviationCents: null },
+    ]);
+  });
   it("maps private financial evidence only to its compatible record", () => {
     expect(isFinancialAttachmentTargetValid("offer", "cost_plan_entry")).toBe(true);
     expect(isFinancialAttachmentTargetValid("purchase_order", "obligation")).toBe(false);

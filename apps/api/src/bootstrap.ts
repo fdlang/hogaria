@@ -237,8 +237,11 @@ export async function buildApp(): Promise<AppDependencies> {
   const users: IUserRepository = pool ? new PostgresUserRepository(pool, hasher) : new InMemoryUserRepository(hasher);
   const projects: IProjectRepository = pool ? new PostgresProjectRepository(pool) : new InMemoryProjectRepository();
   const audit: IAuditRepository = pool ? new PostgresAuditRepository(pool) : new InMemoryAuditRepository();
-  const projectFinanceStore = pool ? new PostgresProjectFinanceStore(pool) : new MemoryProjectFinanceStore();
-  const expenseCaptureStore = pool ? new PostgresExpenseCaptureStore(pool) : new MemoryExpenseCaptureStore(projectFinanceStore);
+  const projectFinanceStore = pool ? new PostgresProjectFinanceStore(pool) : new MemoryProjectFinanceStore(
+    id => expenseCaptureStore instanceof MemoryExpenseCaptureStore ? expenseCaptureStore.categoryForExpense(id) : null,
+  );
+  const expenseCaptureStore: PostgresExpenseCaptureStore | MemoryExpenseCaptureStore = pool
+    ? new PostgresExpenseCaptureStore(pool) : new MemoryExpenseCaptureStore(projectFinanceStore);
   const files: IFileRepository = pool ? new PostgresFileRepository(pool) : new InMemoryFileRepository(id => expenseCaptureStore.hasFile(id));
   const fileStorage: IFileStorage = new VercelBlobFileStorage();
   const expenseAiKey = process.env.OPENAI_API_KEY?.trim();

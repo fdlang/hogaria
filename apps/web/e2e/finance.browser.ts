@@ -11,6 +11,38 @@ const selected = project(7, "Obra seleccionada");
 const other = project(8, "Otra obra");
 const financePage = <T>(items: T[]) => ({ items, total: items.length, page: 1, limit: 20, pages: 1 });
 
+test("retries the cost comparison and keeps the table within a mobile viewport", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
+  let requests = 0;
+  await page.route("**/api/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/auth/me") return route.fulfill({ json: { id: 1, nombre: "Admin", email: "admin@test.invalid", rol: "admin", activo: true } });
+    if (path === "/api/projects") return route.fulfill({ json: financePage([selected]) });
+    if (path === "/api/projects/7") return route.fulfill({ json: selected });
+    if (path === "/api/finance/projects/7/cost-comparison") {
+      if (++requests === 1) return route.fulfill({ status: 500, json: { message: "Error temporal" } });
+      const actualCents = requests === 2 ? 1234 : 1527;
+      return route.fulfill({ json: { projectId: 7, rows: [
+        { category: "Materiales", budgetCents: 1000, committedCents: 900, actualCents, deviationCents: actualCents - 1000 },
+        { category: null, budgetCents: null, committedCents: 0, actualCents: 100, deviationCents: null },
+      ] } });
+    }
+    return route.fulfill({ json: path.endsWith("unread-count") ? { count: 0 } : financePage([]) });
+  });
+  await page.goto("/#/admin/finance?project=7&tab=cost-plan");
+  const comparison = page.getByRole("region", { name: "Comparativa de costes por categoría" });
+  await comparison.getByRole("button", { name: "Reintentar" }).click();
+  await expect(comparison.getByRole("rowheader", { name: "Materiales" })).toBeVisible();
+  await expect(comparison.getByRole("rowheader", { name: "Sin categoría asignable" })).toBeVisible();
+  await expect(comparison.getByText("Sin presupuesto", { exact: true })).toBeVisible();
+  const tableRegion = comparison.getByRole("region", { name: "Importes por categoría" });
+  expect(await tableRegion.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await page.getByRole("button", { name: /Actualizar$/ }).first().click();
+  await expect(comparison.getByText(/^15,27/)).toBeVisible();
+});
+
 test("reads a synthetic receipt locally with OpenAI disabled", async ({ page }) => {
   test.setTimeout(85_000);
   const image = await page.evaluate(() => {

@@ -201,6 +201,7 @@ function getRuntime(): Promise<Runtime> {
   route("POST", "/finance/allocations", req => projectFinance.allocate(req as never), { protected: true }),
   route("POST", "/finance/allocations/:id/reverse", req => projectFinance.reverseAllocation(req as never), { protected: true }),
   route("GET", "/finance/projects/:id/summary", req => projectFinance.summary(req as never), { protected: true }),
+  route("GET", "/finance/projects/:id/cost-comparison", req => projectFinance.costComparison(req as never), { protected: true }),
   route("GET", "/finance/projects/:id/contract-coverage", req => projectFinance.contractCoverage(req as never), { protected: true }),
   route("POST", "/finance/projects/:id/contract-regularization", req => projectFinance.regularizeContract(req as never), { protected: true }),
   route("GET", "/finance/expense-captures", req => expenseCaptures.list(req as never), { protected: true }),

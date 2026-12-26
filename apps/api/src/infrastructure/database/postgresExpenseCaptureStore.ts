@@ -147,6 +147,11 @@ export class PostgresExpenseCaptureStore implements ExpenseCaptureStore {
 }
 
 export class MemoryExpenseCaptureStore implements ExpenseCaptureStore {
+  categoryForExpense(obligationId: string): string | null {
+    const expense = [...this.items.values()].find(item => item.obligationId === obligationId && item.status === "approved");
+    const names = new Map(expense?.reviewLines.map(line => [line.category.trim().toLocaleLowerCase("es"), line.category.trim()]));
+    return names.size === 1 ? ([...names.values()][0] || null) : null;
+  }
   async categories() {
     return [...this.items.values()].filter(item => item.status === "review_required" || item.status === "approved")
       .flatMap(item => item.reviewLines.map(line => line.category));

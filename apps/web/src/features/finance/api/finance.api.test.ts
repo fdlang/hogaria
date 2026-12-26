@@ -3,6 +3,15 @@ import { ApiContractError } from "@/shared/lib/contracts";
 import { FinanceApi } from "./finance.api";
 
 describe("FinanceApi", () => {
+  it("rejects cost comparison data from a different project and forwards cancellation", async () => {
+    const rows = [{ category: "Materiales", budgetCents: 0, committedCents: 200, actualCents: 150, deviationCents: 150 }];
+    const get = vi.fn(async () => ({ projectId: 7, rows }));
+    const api = new FinanceApi({ get } as never);
+    const signal = new AbortController().signal;
+    await expect(api.costComparison(7, signal)).resolves.toEqual(rows);
+    expect(get).toHaveBeenCalledWith("/finance/projects/7/cost-comparison", signal);
+    await expect(api.costComparison(8)).rejects.toBeInstanceOf(ApiContractError);
+  });
   it("forwards cancellation signals to list requests", async () => {
     const get = vi.fn(async () => ({ items: [], total: 0, page: 1, limit: 20, pages: 1 }));
     const signal = new AbortController().signal;

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { DocumentHash, Email, Money, Percentage } from "@reformapro/domain/value-objects";
-import { ConflictError, ForbiddenError, ValidationError } from "@reformapro/domain/errors";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@reformapro/domain/errors";
 import type { Project, User } from "@reformapro/domain/entities";
 import type { IProjectRepository, IUserRepository } from "@reformapro/domain/repositories";
 import type { ProjectFinanceStore } from "./project-finance.ports.js";
@@ -26,6 +26,7 @@ function setup(actor: User = admin, files?: { findById(id: number): Promise<unkn
     allocation: vi.fn(), allocationByIdempotencyKey: vi.fn(async () => null), lockAllocationBalances: vi.fn(async () => undefined), reversalFor: vi.fn(async () => null), listAllocations: vi.fn(), addAllocation: vi.fn(),
     allocatedToMovement: vi.fn(async () => 0), allocatedToObligation: vi.fn(async () => 0),
     summaryInput: vi.fn(),
+    costComparison: vi.fn(async () => [{ category: "tools", source: "actual", cents: 100 }]),
     transaction: vi.fn(async (operation) => operation(store)),
   } as unknown as ProjectFinanceStore;
   let sequence = 10;
@@ -34,6 +35,22 @@ function setup(actor: User = admin, files?: { findById(id: number): Promise<unkn
 }
 
 describe("ProjectFinanceUseCases", () => {
+  it("exposes only aggregated costs of the requested project to an active administrator", async () => {
+    const { service, store } = setup();
+    await expect(service.costComparison(admin.id, project.id + 1)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(service.costComparison(admin.id, project.id)).resolves.toEqual({
+      projectId: project.id,
+      rows: [{ category: "Herramientas", budgetCents: null, committedCents: 0, actualCents: 100, deviationCents: null }],
+    });
+    expect(store.costComparison).toHaveBeenCalledExactlyOnceWith(project.id);
+  });
+
+  it.each([client, { ...admin, rol: "profesional" } as User, { ...admin, activo: false }])("denies cost comparison without consulting any project for $rol (active: $activo)", async actor => {
+    const { service, store, projects } = setup(actor);
+    await expect(service.costComparison(actor.id, project.id)).rejects.toBeInstanceOf(ForbiddenError);
+    expect(projects.findById).not.toHaveBeenCalled();
+    expect(store.costComparison).not.toHaveBeenCalled();
+  });
   it("keeps the summary available while a historical initial contract is still missing", async () => {
     const { service, store } = setup();
     store.summaryInput = vi.fn(async () => ({

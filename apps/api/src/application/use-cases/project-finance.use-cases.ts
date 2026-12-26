@@ -1,5 +1,6 @@
 import {
   calculateCashAllocation,
+  compareProjectCosts,
   calculateProjectFinancialSummary,
   reconcileHistoricalFinancialSummary,
   canTransitionCashMovement,
@@ -773,6 +774,13 @@ export class ProjectFinanceUseCases {
         reversalOf: allocation.id, reason, createdBy: actor.id,
       });
     });
+  }
+
+  async costComparison(actorId: number, projectIdValue: number) {
+    await this.admin(actorId);
+    const projectId = positiveId(projectIdValue, "projectId");
+    if (!await this.projects.findById(projectId)) throw new NotFoundError("Obra");
+    return { projectId, rows: compareProjectCosts(await this.store.costComparison(projectId)) };
   }
 
   async summary(actorId: number, projectIdValue: number) {

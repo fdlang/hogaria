@@ -38,6 +38,9 @@ export interface ContractCoverageDTO {
   missingCount: number; registeredCount: number; blockingReason: string | null; documents: ContractCoverageDocumentDTO[];
 }
 export interface FinancePage<T> { items: T[]; total: number; page: number; limit: number; pages: number; }
+export interface CostComparisonRow {
+  category: string | null; budgetCents: number | null; committedCents: number; actualCents: number; deviationCents: number | null;
+}
 export interface NewFinancialPartyInput { kind: PartyKind; userId?: number; name: string; }
 export interface NewFinancialObligationInput { projectId: number; partyId: string; direction: "receivable" | "payable"; sourceType: string; sourceId: string; baseCents: number; taxCents: number; }
 export type CashMethod = "transfer" | "cash" | "card" | "direct_debit" | "other";
@@ -172,6 +175,15 @@ function allocationHistory(value: unknown): value is CashAllocationHistoryDTO {
 
 export class FinanceApi {
   constructor(private readonly http: ApiClient) {}
+  async costComparison(projectId: number, signal?: AbortSignal): Promise<CostComparisonRow[]> {
+    const result = await this.http.get<unknown>(`/finance/projects/${projectId}/cost-comparison`, signal);
+    if (!isRecord(result) || result.projectId !== projectId || !Array.isArray(result.rows) ||
+      !result.rows.every(row => isRecord(row) && nullableString(row.category) &&
+        nullableInteger(row.budgetCents) && integer(row.committedCents) && integer(row.actualCents) && nullableInteger(row.deviationCents))) {
+      throw new ApiContractError("la comparativa de costes");
+    }
+    return result.rows as CostComparisonRow[];
+  }
   async expenseCategories(signal?: AbortSignal): Promise<string[]> {
     const result = await this.http.get<unknown>("/finance/expense-categories", signal);
     if (!Array.isArray(result) || !result.every(item => typeof item === "string")) throw new ApiContractError("las categorías de gasto");

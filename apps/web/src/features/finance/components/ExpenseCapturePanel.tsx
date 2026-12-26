@@ -19,7 +19,7 @@ const status: Record<ExpenseCaptureStatus, { label: string; color: string }> = {
   failed: { label: "No se pudo analizar", color: "#a5463e" },
 };
 
-export function ExpenseCapturePanel({ api, filesApi, project }: { api: FinanceApi; filesApi: FilesApi; project: ProjectDTO }) {
+export function ExpenseCapturePanel({ api, filesApi, project, onExpensePosted }: { api: FinanceApi; filesApi: FilesApi; project: ProjectDTO; onExpensePosted: () => void }) {
   const [open, setOpen] = useState(false); const [file, setFile] = useState<File | null>(null); const [saving, setSaving] = useState(false);
   const [uploadedId, setUploadedId] = useState<number | null>(null);
   const [page, setPage] = useState(1);
@@ -60,7 +60,7 @@ export function ExpenseCapturePanel({ api, filesApi, project }: { api: FinanceAp
     {review && <ExpenseReviewModal item={review} filesApi={filesApi} api={api} archived={Boolean(project.archivedAt)}
       onClose={() => setReview(null)} onSaved={() => { setReview(null); void captures.refresh(); push("Desglose guardado para revisión contable.", "success"); }} />}
     {posting && <ConfirmExpenseModal item={posting} api={api} onClose={() => setPosting(null)}
-      onPosted={() => { setPosting(null); void captures.refresh(); push("Gasto registrado en los documentos de la obra.", "success"); }} />}
+      onPosted={() => { setPosting(null); void captures.refresh(); onExpensePosted(); push("Gasto registrado en los documentos de la obra.", "success"); }} />}
     {open && <Modal open onClose={() => !saving && setOpen(false)} title="Digitalizar ticket o factura" width={560}>
       <div className="finance-form"><p className="finance-form__intro">Selecciona una imagen nítida o un PDF. El original quedará reservado y solo será visible para administración.</p>
         <label className="finance-upload-field"><span>Archivo privado (hasta 3 MB)</span><input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" disabled={saving} onChange={event => { setFile(event.target.files?.[0] ?? null); setUploadedId(null); }} /></label>

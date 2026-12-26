@@ -28,6 +28,7 @@ export type CostPlanEntryListItem = CostPlanEntry & { partyName: string | null }
 export type FinancialAttachmentListItem = FinancialAttachment & { fileName: string; mimeType: string; size: number };
 
 export interface ProjectFinanceRepository {
+  costComparison(projectId: number): Promise<import("@reformapro/domain").CostComparisonAmount[]>;
   party(id: string): Promise<FinancialParty | null>;
   partyByUser(userId: number): Promise<FinancialParty | null>;
   listParties(query: FinancialPartyPageQuery): Promise<FinancePage<FinancialParty>>;
