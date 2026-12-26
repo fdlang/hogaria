@@ -5,16 +5,17 @@ const normalize = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "")
 const amountsAtEnd = /(?:^|\s)((?:\d{1,3}(?:\.\d{3})+|\d+)[,.]\d{2})\s*(?:€|EUR)?\s*$/i;
 const decimal = (raw: string) => eurosToCents(raw.replace(/\s/g, "").replace(/\.(?=.*[,])/g, ""));
 const productCode = /^(?:[|!Ili]\s+)?(?:\d{13}|(?=[\d')]{13,14}(?:\s|$))\d{8,12}[)'][\d')]+)(?=\s|$)\s*/;
+const rereadProductCode = /^(?:\d{12}|\d{8,12} \d{1,3}'\d{2,4})(?=\s|$)\s*/;
 const retailer = /\bobramat\b/i;
 const skipLine = /^(?:total\b|importe total\b|base\b|iva\b|cuota\b|sub\s*total\b|factura\b|ticket\b|efectivo\b|tarjeta\b|cambio\b|descuento\b|pagado\b|entregado\b|a pagar\b)/;
 
-function splitProductAmount(row: string, nextRow: string | undefined) {
-  const amounts = row.replace(productCode, "").replace(/\s+(?:Fo|[¡!|][A-Z]?)$/i, "").trim();
+function splitProductAmount(row: string, nextRow: string | undefined, code: RegExp) {
+  const amounts = row.replace(code, "").replace(/\s+(?:Fo|[¡!|][A-Z]?)$/i, "").trim();
   if (!amounts) return nextRow && /^\d+[,.]\d{2}$/.test(nextRow) ? decimal(nextRow) : null;
   if (/^\d+[,.]\d{2}$/.test(amounts)) return decimal(amounts);
-  const multipack = /^(\d+)\s*[x×]\s*(\d+[,.]\d{2})\s+(\d+(?:[,.]\d{2})?)$/i.exec(amounts);
+  const multipack = /^(\d+)\s*[x×]{1,2}\s*(\d+[,.:]\d{2})\s+(\d+(?:[,.]\d{2})?)$/i.exec(amounts);
   if (!multipack) return null;
-  const unit = decimal(multipack[2]!);
+  const unit = decimal(multipack[2]!.replace(":", "."));
   const printedTotal = multipack[3]!;
   const total = /^[1-9]\d{2,}$/.test(printedTotal) ? Number(printedTotal) : decimal(printedTotal);
   return unit !== null && total !== null && Number.isSafeInteger(total) && Number(multipack[1]) * unit === total ? total : null;
@@ -30,7 +31,7 @@ const baseLabel = /^(?:base(?:\s+imponible)?|total base)\s*[:\s]/;
 const taxLabel = /^(?:total\s+iva|cuota\s+iva|iva)\s*[:\s]/;
 const totalLabel = /^(?:importe total|total a pagar|total(?:\s+factura)?)\s*[:\s]/;
 
-export function extractExpenseSuggestion(text: string): ExpenseSuggestion {
+export function extractExpenseSuggestion(text: string, verifiedObramatTotal?: number): ExpenseSuggestion {
   const rows = text.split(/\r?\n/).map(line => line.trim().replace(/^[|*]+\s*/, "").replace(/\s+[|—]+$/, "").trim()).filter(Boolean);
   const readTotal = (label: RegExp) => {
     const matches = rows.flatMap(row => {
@@ -68,16 +69,19 @@ export function extractExpenseSuggestion(text: string): ExpenseSuggestion {
   if (labelledGross === null && (baseCents === null || taxCents === null || baseCents + taxCents !== grossCents)) {
     grossCents = null;
   }
+  if (merchant && grossCents === null && verifiedObramatTotal !== undefined) grossCents = verifiedObramatTotal;
   const lines = rows.flatMap((row, index) => {
     if (skipLine.test(normalize(row)) || productCode.test(row)) return [];
     const match = amountsAtEnd.exec(row);
     const productRow = rows[index + 1];
-    const splitProduct = merchant && productRow !== undefined && productCode.test(productRow);
+    const code = productRow && productCode.test(productRow) ? productCode : rereadProductCode;
+    const splitProduct = merchant && productRow !== undefined &&
+      (code === productCode || (verifiedObramatTotal !== undefined && code.test(productRow)));
     if (merchant && !splitProduct) return [];
     if (!splitProduct && (!match || /[-−]\s*$/.test(row.slice(0, match.index + 1)))) return [];
     const description = (splitProduct ? row.replace(/^[a-z]\s+(?=[A-ZÁÉÍÓÚ])/, "") : row.slice(0, match!.index)).trim().slice(0, 240);
     if (!/\p{L}/u.test(description)) return [];
-    const cents = splitProduct ? splitProductAmount(productRow, rows[index + 2]) : match ? decimal(match[1]!) : null;
+    const cents = splitProduct ? splitProductAmount(productRow, rows[index + 2], code) : match ? decimal(match[1]!) : null;
     if (!splitProduct && !cents) return [];
     const category = categories.find(([pattern]) => pattern.test(normalize(description)))?.[1] ?? "other";
     return [{ description, category, grossCents: cents }];
