@@ -584,6 +584,14 @@ const RULE_DEFINITIONS = [
     tests: ["packages/domain/src/project-finance.test.ts", "apps/api/src/application/use-cases/project-finance.use-cases.test.ts", "apps/api/src/infrastructure/database/project-finance.migration.test.ts"],
   },
   {
+    id: "HOG-FIN-025", description: "Administración puede editar una previsión de costes en borrador de una obra activa. La edición conserva la identidad y sus archivos vinculados. Si la partida pertenece a un presupuesto, su versión debe seguir en borrador.", origin: "business", owner: "administracion", reviewedAt: "2026-12-26",
+    assumption: "Cada cambio comprueba la revisión vigente de la partida. La edición de una partida presupuestaria incrementa también la revisión de la versión para impedir la aprobación de datos desactualizados.",
+    validScale: "Presupuestos internos y compromisos de obra en EUR. Validación contable por gestor pendiente.", validFrom: "2026-12-26", validUntil: null, nextReview: "2027-03-26", externalValidation: "gestor",
+    metrics: [metric("cost_plan_draft_edit_conflicts", "Conflictos de revisión al editar borradores de costes")],
+    implementation: ["packages/domain/src/project-finance.ts", "apps/api/src/application/use-cases/project-finance.use-cases.ts", "apps/web/src/features/finance/components/CostPlanForms.tsx"],
+    tests: ["apps/api/src/application/use-cases/project-finance.use-cases.test.ts", "apps/api/src/infrastructure/database/project-finance.migration.test.ts", "apps/web/e2e/finance.browser.ts"],
+  },
+  {
     id: "HOG-BIL-001", description: "Facturas y cobros usarán estados explícitos y solo transiciones autorizadas cuando se active el módulo.", origin: "legal_fiscal", owner: "administracion", status: "draft",
     blockedReason: "El control económico interno ya persiste obligaciones, movimientos y conciliaciones, pero la emisión de facturas fiscales sigue fuera de alcance hasta la validación del gestor.",
     assumption: "La tesorería interna se mantiene separada de la emisión fiscal de facturas.", validScale: "Una entidad fiscal y pagos en euros; pendiente de validar por gestor antes de activar la facturación fiscal.", validFrom: "2026-09-26", validUntil: null, nextReview: "2027-03-12", externalValidation: "gestor",

@@ -36,6 +36,25 @@ function setup(actor: User = admin, files?: { findById(id: number): Promise<unkn
 }
 
 describe("ProjectFinanceUseCases", () => {
+  it("only edits active project drafts and rejects edits after another update or approval", async () => {
+    const store = new MemoryProjectFinanceStore();
+    const users = { findById: async (id: number) => id === admin.id ? admin : client } as IUserRepository;
+    const projects = { findById: async () => project } as unknown as IProjectRepository;
+    let sequence = 50;
+    const service = new ProjectFinanceUseCases(users, projects, store, () => `00000000-0000-4000-8000-${String(sequence++).padStart(12, "0")}`, () => new Date(now));
+    const draft = await service.createCostPlanEntry(admin.id, { projectId: project.id, kind: "budget", category: "Materiales",
+      description: "Original", amountCents: 50000, idempotencyKey: "editable-draft" });
+    const edit = { projectId: project.id, expectedRevision: draft.revision, category: "Materiales", description: "Corregido",
+      quantityMilli: 2000, measurementUnit: "ud", unitPriceCents: 15000, vatRate: null };
+    await expect(service.updateDraftCostPlanEntry(client.id, draft.id, edit)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(service.updateDraftCostPlanEntry(admin.id, draft.id, { ...edit, projectId: project.id + 1 })).rejects.toBeInstanceOf(NotFoundError);
+    await service.updateDraftCostPlanEntry(admin.id, draft.id, edit);
+    await expect(store.costPlanEntry(draft.id)).resolves.toMatchObject({ description: "Corregido", amountCents: 30000, vatRateBasisPoints: null, revision: 2 });
+    await expect(service.updateDraftCostPlanEntry(admin.id, draft.id, edit)).rejects.toBeInstanceOf(ConflictError);
+    await expect(store.activateCostPlanVersion(draft.planVersionId!, draft.planVersionRevision!, now)).rejects.toBeInstanceOf(ConflictError);
+    await store.activateCostPlanVersion(draft.planVersionId!, draft.planVersionRevision! + 1, now);
+    await expect(service.updateDraftCostPlanEntry(admin.id, draft.id, { ...edit, expectedRevision: 3 })).rejects.toBeInstanceOf(ConflictError);
+  });
   it("preserves a verified balance snapshot, rejects a stale balance, and leaves treasury untouched", async () => {
     const store = new MemoryProjectFinanceStore();
     const id = "00000000-0000-4000-8000-000000000033";

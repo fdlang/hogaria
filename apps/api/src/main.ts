@@ -179,6 +179,7 @@ function getRuntime(): Promise<Runtime> {
   route("POST", "/finance/parties", req => projectFinance.createParty(req as never), { protected: true }),
   route("GET", "/finance/cost-plan-entries", req => projectFinance.listCostPlanEntries(req as never), { protected: true }),
   route("POST", "/finance/cost-plan-entries", req => projectFinance.createCostPlanEntry(req as never), { protected: true }),
+  route("PATCH", "/finance/cost-plan-entries/:id", req => projectFinance.updateDraftCostPlanEntry(req as never), { protected: true }),
   route("POST", "/finance/cost-plan-versions/:id/approve", req => projectFinance.approveCostPlanVersion(req as never), { protected: true }),
   route("POST", "/finance/cost-plan-versions/:id/cancel", req => projectFinance.cancelCostPlanVersion(req as never), { protected: true }),
   route("POST", "/finance/cost-plan-entries/:id/approve", req => projectFinance.approveCostPlanEntry(req as never), { protected: true }),

@@ -541,6 +541,52 @@ test("records and removes a cash forecast due date after resolving a concurrent 
   expect(dueDateRevision).toBe(3);
 });
 
+test("edits a draft commitment in place with its details prefilled", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
+  const id = "00000000-0000-4000-8000-000000000081";
+  const partyId = "00000000-0000-4000-8000-000000000082";
+  let saved = false;
+  await page.route("**/api/**", route => {
+    const url = new URL(route.request().url());
+    const path = url.pathname;
+    if (path === "/api/auth/me") return route.fulfill({ json: { id: 1, nombre: "Admin", email: "admin@test.invalid", rol: "admin", activo: true } });
+    if (path === "/api/projects") return route.fulfill({ json: financePage([selected]) });
+    if (path === "/api/projects/7") return route.fulfill({ json: selected });
+    if (path === "/api/finance/projects/7/cost-comparison") return route.fulfill({ json: { projectId: 7, rows: [] } });
+    if (path === "/api/finance/expense-categories") return route.fulfill({ json: ["professional_services"] });
+    if (path === "/api/finance/cost-plan-entries") return route.fulfill({ json: financePage(url.searchParams.get("kind") === "budget" ? [] : [{
+      id, projectId: 7, partyId, partyName: "Proveedor", idempotencyKey: "editable-commitment", kind: "commitment",
+      planVersionId: null, planVersionNumber: null, planVersionStatus: null, planVersionRevision: null,
+      category: "Profesionales", description: saved ? "Fontanería corregida" : "Fontanería", quantityMilli: 1000, measurementUnit: "global",
+      unitPriceCents: saved ? 45000 : 50000, amountCents: saved ? 45000 : 50000, vatRateBasisPoints: 2100,
+      plannedStartOn: null, plannedEndOn: null, status: "draft", revision: saved ? 2 : 1, currency: "EUR",
+      approvedAt: null, cancelledAt: null, cancellationReason: null, createdAt: "2026-12-20T09:00:00Z", updatedAt: "2026-12-20T09:00:00Z",
+    }]) });
+    if (path === `/api/finance/cost-plan-entries/${id}`) {
+      expect(route.request().method()).toBe("PATCH");
+      expect(route.request().postDataJSON()).toMatchObject({ projectId: 7, expectedRevision: 1, partyId,
+        description: "Fontanería corregida", unitPriceCents: 45000, vatRate: 21 });
+      saved = true;
+      return route.fulfill({ status: 204 });
+    }
+    return route.fulfill({ json: path.endsWith("unread-count") ? { count: 0 } : financePage([]) });
+  });
+  await page.goto("/#/admin/finance?project=7&tab=cost-plan");
+  await page.getByRole("button", { name: "Editar Fontanería", exact: true }).click();
+  const modal = page.getByRole("dialog");
+  await expect(modal.getByLabel("Contraparte", { exact: true })).toHaveValue(partyId);
+  const price = modal.getByLabel("Precio unitario sin IVA (€)");
+  await expect(price).toHaveValue("500.00");
+  await price.fill("450");
+  await modal.getByLabel("Descripción").fill("Fontanería corregida");
+  await modal.getByRole("button", { name: "Revisar previsión" }).click();
+  await modal.getByRole("button", { name: "Guardar cambios" }).click();
+  const updated = page.getByRole("row").filter({ hasText: "Fontanería corregida" });
+  await expect(updated.getByRole("button", { name: "Archivos" })).toBeVisible();
+  await expect(updated.getByRole("cell", { name: /^450,00/ })).toBeVisible();
+});
+
 test("reuses expense categories in the cost plan form after retry", async ({ page }) => {
   await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
   let requests = 0;

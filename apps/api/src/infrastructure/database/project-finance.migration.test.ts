@@ -357,14 +357,20 @@ describe("project finance migration", () => {
     } as const;
     await expect(store.addCostPlanEntry(revisedCostPlan)).resolves.toMatchObject({ planVersionNumber: 2, planVersionStatus: "draft" });
     await expect(store.addCostPlanEntry({ ...revisedCostPlan, id: '00000000-0000-4000-8000-000000000039' })).resolves.toMatchObject({ id: revisedCostPlan.id });
+    const editable = (await store.costPlanEntry(revisedCostPlan.id))!;
+    await store.transaction(repository => repository.updateDraftCostPlanEntry(editable, 1, {
+      ...revisedCostPlan, description: "Presupuesto corregido",
+    }));
+    await expect(store.costPlanEntry(editable.id)).resolves.toMatchObject({ description: "Presupuesto corregido", revision: 2, planVersionRevision: 4 });
+    await expect(store.transaction(repository => repository.updateDraftCostPlanEntry(editable, 1, revisedCostPlan))).rejects.toBeInstanceOf(ConflictError);
     await expect(store.transaction(repository => repository.activateCostPlanVersion(
       '00000000-0000-4000-8000-000000000028', 2, '2026-12-12T11:59:00.000Z',
     ))).rejects.toBeInstanceOf(ConflictError);
     await expect(database.query(`INSERT INTO project_cost_plan_entries(id,idempotency_key,project_id,plan_version_id,kind,category,description,amount_cents,created_by)
       VALUES('00000000-0000-4000-8000-000000000038','',1,'00000000-0000-4000-8000-000000000028','budget','General','Clave vacía',100,1)`)).rejects.toThrow();
     await expect(store.transaction(repository => repository.activateCostPlanVersion(
-      '00000000-0000-4000-8000-000000000028', 3, '2026-12-12T12:00:00.000Z',
-    ))).resolves.toMatchObject({ status: "approved", versionNumber: 2, revision: 4 });
+      '00000000-0000-4000-8000-000000000028', 4, '2026-12-12T12:00:00.000Z',
+    ))).resolves.toMatchObject({ status: "approved", versionNumber: 2, revision: 5 });
     await database.query(`INSERT INTO project_cost_plan_versions(id,project_id,version_number,created_by)
       VALUES('00000000-0000-4000-8000-000000000040',1,3,1)`);
     await expect(store.transaction(repository => repository.activateCostPlanVersion(
@@ -372,7 +378,7 @@ describe("project finance migration", () => {
     ))).rejects.toBeInstanceOf(ConflictError);
     await expect(store.costPlanEntry('00000000-0000-4000-8000-000000000015')).resolves.toMatchObject({ planVersionStatus: "superseded" });
     await expect(store.approvedCostPlanCategories()).resolves.toEqual(["General"]);
-    await expect(store.listCostPlanEntries({ page: 1, limit: 10, search: "", projectId: 1, kind: "budget", status: "approved", versionStatus: "approved" })).resolves.toMatchObject({ total: 1, items: [{ description: "Presupuesto revisado", planVersionStatus: "approved" }] });
+    await expect(store.listCostPlanEntries({ page: 1, limit: 10, search: "", projectId: 1, kind: "budget", status: "approved", versionStatus: "approved" })).resolves.toMatchObject({ total: 1, items: [{ description: "Presupuesto corregido", planVersionStatus: "approved" }] });
     await expect(store.summaryInput(1)).resolves.toMatchObject({ approvedCostBudgetNetCents: 9_000 });
     await expect(store.listParties({ page: 1, limit: 10, search: "Client", status: "active" })).resolves.toMatchObject({ total: 1, items: [{ kind: "client" }] });
     await expect(store.listObligations({ page: 1, limit: 10, search: "Client", projectId: 1, status: "posted" })).resolves.toMatchObject({
@@ -581,8 +587,8 @@ describe("project finance migration", () => {
     await expect(database.query("DELETE FROM expense_capture_reclassifications")).rejects.toThrow("inmutable");
     await database.query("UPDATE projects SET payload=jsonb_set(payload,'{archivedAt}',to_jsonb('2026-12-12T13:00:00.000Z'::text)) WHERE id=1");
     await expect(store.transaction(repository => repository.cancelCostPlanVersion(
-      '00000000-0000-4000-8000-000000000028', 4, '2026-12-12T13:01:00.000Z', 'Corrección posterior al archivo',
-    ))).resolves.toMatchObject({ status: "cancelled", revision: 5 });
+      '00000000-0000-4000-8000-000000000028', 5, '2026-12-12T13:01:00.000Z', 'Corrección posterior al archivo',
+    ))).resolves.toMatchObject({ status: "cancelled", revision: 6 });
 
     const effective = await database.query<{ amount: number }>(`
       SELECT COALESCE(SUM(CASE WHEN reversal_of IS NULL THEN amount_cents ELSE -amount_cents END),0)::int AS amount

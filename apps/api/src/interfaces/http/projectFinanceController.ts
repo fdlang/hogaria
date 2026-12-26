@@ -29,6 +29,7 @@ export function projectFinanceController(finance: ProjectFinanceUseCases) {
     createParty: command(201, request => finance.createParty(request.actorId, body(request))),
     listCostPlanEntries: command(200, request => finance.listCostPlanEntries(request.actorId, query(request))),
     createCostPlanEntry: command(201, request => finance.createCostPlanEntry(request.actorId, body(request))),
+    updateDraftCostPlanEntry: command(204, request => finance.updateDraftCostPlanEntry(request.actorId, request.params.id!, body(request))),
     approveCostPlanVersion: command(200, request => finance.approveCostPlanVersion(request.actorId, request.params.id!, body(request).expectedRevision as number)),
     cancelCostPlanVersion: command(200, request => { const value = body(request); return finance.cancelCostPlanVersion(request.actorId, request.params.id!, value.expectedRevision as number, value.reason); }),
     approveCostPlanEntry: command(200, request => finance.approveCostPlanEntry(request.actorId, request.params.id!, body(request).expectedRevision as number)),

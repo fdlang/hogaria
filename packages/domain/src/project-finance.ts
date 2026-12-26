@@ -330,6 +330,9 @@ export function isCostPlanDateRangeValid(startOn: string | null, endOn: string |
 }
 
 export const canDiscardCostPlanEntry = (status: CostPlanEntryStatus): boolean => status === "draft";
+export function canEditCostPlanEntry(entry: Pick<CostPlanEntry, "status" | "planVersionId" | "planVersionStatus">): boolean {
+  return entry.status === "draft" && (!entry.planVersionId || entry.planVersionStatus === "draft");
+}
 export const canTransitionCostPlanEntry = (from: CostPlanEntryStatus, to: "approved" | "cancelled"): boolean =>
   (from === "draft" && to === "approved") || (from === "approved" && to === "cancelled") || from === to;
 

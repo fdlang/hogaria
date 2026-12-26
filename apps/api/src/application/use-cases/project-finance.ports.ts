@@ -20,6 +20,8 @@ export type NewFinancialObligation = Omit<FinancialObligation, "revision" | "pos
 export type NewCashMovement = Omit<CashMovement, "revision" | "confirmedAt" | "reversedAt" | "reversalReason" | "createdAt" | "updatedAt">;
 export type NewCashAllocation = Omit<CashAllocation, "createdAt">;
 export type NewCostPlanEntry = Omit<CostPlanEntry, "planVersionNumber" | "planVersionStatus" | "planVersionRevision" | "revision" | "approvedAt" | "cancelledAt" | "cancellationReason" | "createdAt" | "updatedAt">;
+export type CostPlanEntryDetails = Pick<CostPlanEntry, "partyId" | "category" | "description" | "quantityMilli" |
+  "measurementUnit" | "unitPriceCents" | "amountCents" | "vatRateBasisPoints" | "plannedStartOn" | "plannedEndOn">;
 export type NewCostPlanVersion = Omit<CostPlanVersion, "versionNumber" | "status" | "approvedAt" | "supersededAt" | "cancelledAt" | "cancellationReason" | "revision" | "createdAt" | "updatedAt">;
 export type NewFinancialAttachment = Omit<FinancialAttachment, "revision" | "removedAt" | "removalReason" | "removedBy" | "createdAt">;
 export interface FinancePage<T> { items: T[]; total: number; page: number; limit: number; pages: number; }
@@ -53,6 +55,7 @@ export interface ProjectFinanceRepository {
   costPlanEntryByIdempotencyKey(key: string, createdBy: number): Promise<CostPlanEntry | null>;
   listCostPlanEntries(query: CostPlanEntryPageQuery): Promise<FinancePage<CostPlanEntryListItem>>;
   addCostPlanEntry(entry: NewCostPlanEntry): Promise<CostPlanEntry>;
+  updateDraftCostPlanEntry(entry: CostPlanEntry, expectedRevision: number, details: CostPlanEntryDetails): Promise<void>;
   transitionCostPlanEntry(id: string, revision: number, status: "approved" | "cancelled", at: string, reason?: string): Promise<CostPlanEntry>;
   deleteDraftCostPlanEntry(id: string, revision: number): Promise<void>;
   listFinancialAttachments(projectId: number): Promise<FinancialAttachmentListItem[]>;

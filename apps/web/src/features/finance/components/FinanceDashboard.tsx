@@ -1,5 +1,5 @@
 import { Fragment, useDeferredValue, useEffect, useMemo, useState, type ReactNode } from "react";
-import { calculateProjectCashForecast, canAssignToBankAccount, canRecordDocumentPayment, cashDueStatus } from "@reformapro/domain";
+import { calculateProjectCashForecast, canAssignToBankAccount, canEditCostPlanEntry, canRecordDocumentPayment, cashDueStatus } from "@reformapro/domain";
 import type { ProjectsApi, ProjectDTO } from "@/features/projects/api/projects.api";
 import type { SalesApi } from "@/features/sales/api/sales.api";
 import type { FilesApi } from "@/features/files/api/files.api";
@@ -274,6 +274,7 @@ function CashForecastPanel({ api, project, refreshVersion, onRegularize, onCash,
 }
 
 function CostPlanPanel({ api, filesApi, project, refreshVersion, onCreate, onFiles, onCostsChanged }: { api: FinanceApi; filesApi: FilesApi; project: ProjectDTO; refreshVersion: number; onCreate: (kind: CostPlanKind) => void; onFiles: (target: AttachmentTarget) => void; onCostsChanged: () => void }) {
+  const [editing, setEditing] = useState<CostPlanEntryDTO | null>(null);
   const [page, setPage] = useState(1); const [search, setSearch] = useState(""); const [kind, setKind] = useState<CostPlanKind | "">(""); const [status, setStatus] = useState<CostPlanStatus | "">("");
   const [pendingId, setPendingId] = useState<string | null>(null); const [correction, setCorrection] = useState<{ type: "entry" | "version"; item: CostPlanEntryDTO } | null>(null);
   const deferred = useDeferredValue(search); const confirm = useConfirm(); const { push } = useNotifications();
@@ -281,7 +282,7 @@ function CostPlanPanel({ api, filesApi, project, refreshVersion, onCreate, onFil
   const draftBudget = useResource(signal => api.costPlanEntries({ page: 1, limit: 1, projectId: project.id, kind: "budget", status: "draft", versionStatus: "draft" }, signal), [api, project.id, refreshVersion]);
   const approvedBudget = useResource(signal => api.costPlanEntries({ page: 1, limit: 1, projectId: project.id, kind: "budget", status: "approved", versionStatus: "approved" }, signal), [api, project.id, refreshVersion]);
   const draftVersion = draftBudget.data?.items[0] ?? null; const approvedVersion = approvedBudget.data?.items[0] ?? null;
-  useEffect(() => { setPage(1); setSearch(""); setKind(""); setStatus(""); }, [project.id]);
+  useEffect(() => { setPage(1); setSearch(""); setKind(""); setStatus(""); setEditing(null); }, [project.id]);
   const columns: ColumnDef<CostPlanEntryDTO>[] = [
     { key: "description", header: "Previsión", render: row => <><strong>{row.description}</strong><small className="finance-cell-note">{row.category}{row.plannedStartOn || row.plannedEndOn ? ` · ${row.plannedStartOn ?? "sin inicio"} — ${row.plannedEndOn ?? "sin fin"}` : ""}</small></> },
     { key: "kind", header: "Tipo", render: row => row.kind === "budget" ? <>Presupuesto<small className="finance-cell-note">Versión {row.planVersionNumber}</small></> : <>Compromiso<small className="finance-cell-note">{row.partyName}</small></> },
@@ -311,6 +312,8 @@ function CostPlanPanel({ api, filesApi, project, refreshVersion, onCreate, onFil
     finally { setPendingId(null); }
   };
   const rowActions = (row: CostPlanEntryDTO) => <div className="finance-row-actions">
+    {!project.archivedAt && canEditCostPlanEntry(row) && <Button small variant="ghost" disabled={pendingId !== null}
+      aria-label={`Editar ${row.description}`} onClick={() => setEditing(row)}>Editar</Button>}
     {row.kind === "commitment" && <Button small variant="ghost" onClick={() => onFiles({ targetType: "cost_plan_entry", targetId: row.id, label: row.description, kinds: ["offer", "purchase_order"] })}>Archivos</Button>}
     {row.status === "draft" && <Button small variant="ghost" loading={pendingId === row.id} disabled={pendingId !== null} onClick={() => void discard(row)}>Eliminar</Button>}
     {row.kind === "commitment" && row.status === "draft" && <Button small disabled={pendingId !== null || Boolean(project.archivedAt)} onClick={() => void approveCommitment(row)}>Aprobar</Button>}
@@ -327,6 +330,9 @@ function CostPlanPanel({ api, filesApi, project, refreshVersion, onCreate, onFil
     <div className="private-filter-bar finance-filters"><Input aria-label="Buscar en el plan de costes" placeholder="Buscar por descripción, categoría o contraparte…" value={search} onChange={event => { setSearch(event.target.value); setPage(1); }} /><div className="finance-filters__options"><Select aria-label="Tipo de previsión" value={kind} onChange={event => { setKind(event.target.value as typeof kind); setPage(1); }}><option value="">Todos los tipos</option><option value="budget">Presupuesto</option><option value="commitment">Compromisos</option></Select><Select aria-label="Estado de la previsión" value={status} onChange={event => { setStatus(event.target.value as typeof status); setPage(1); }}><option value="">Todos los estados</option><option value="draft">Borrador</option><option value="approved">Aprobada</option><option value="cancelled">Cancelada</option></Select></div></div>
     <DataTable data={resource.data?.items ?? []} columns={columns} rowKey={row => row.id} loading={resource.loading} error={resource.error} emptyMessage="No hay previsiones que coincidan con los filtros" actions={rowActions} />
     <Pagination value={resource.data} page={page} setPage={setPage} loading={resource.loading} />
+    {editing && editing.projectId === project.id && <CostPlanEntryFormModal key={editing.id} api={api} project={project}
+      initialKind={editing.kind} entry={editing} onClose={() => { setEditing(null); void resource.refresh(); }}
+      onCreated={() => { setEditing(null); onCostsChanged(); push("Borrador de costes actualizado.", "success"); }} />}
     {correction && <CorrectionReasonModal title={correction.type === "version" ? "Cancelar presupuesto activo" : "Cancelar compromiso"} description={correction.type === "version" ? "La versión completa dejará de utilizarse en la proyección, pero conservará su histórico." : "El compromiso dejará de computar como coste comprometido y conservará su trazabilidad."} actionLabel="Cancelar" onClose={() => setCorrection(null)} onSubmit={async reason => { const selected = correction; const row = selected.item; setPendingId(row.id); try { if (selected.type === "version") { if (!row.planVersionId || row.planVersionRevision === null) throw new Error("La versión ya no está disponible; actualiza el plan de costes."); await api.cancelCostPlanVersion(row.planVersionId, row.planVersionRevision, reason); } else await api.cancelCostPlanEntry(row.id, row.revision, reason); setCorrection(null); onCostsChanged(); push(selected.type === "version" ? "Versión del presupuesto cancelada." : "Compromiso cancelado.", "success"); } finally { setPendingId(null); } }} />}
   </section>;
 }

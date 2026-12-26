@@ -18,6 +18,7 @@ import {
   canTransitionFinancialDocument,
   canDiscardFinancialDocument,
   canDiscardCostPlanEntry,
+  canEditCostPlanEntry,
   canTransitionCostPlanEntry,
   isFinancialObligationClassificationValid,
   isCashDirectionValidForParty,
@@ -173,6 +174,41 @@ function localDate(value: unknown, field = "occurredOn"): string {
   if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) throw new ValidationError("Fecha inválida", field);
   return value;
 }
+function costPlanDetails(value: Record<string, unknown>, kind: CostPlanEntryKind, at: Date, allowUnspecifiedVat = false) {
+  const partyId = optionalUuid(value.partyId, "partyId") ?? null;
+  if (!isCostPlanClassificationValid(kind, partyId)) throw new ValidationError("El presupuesto no lleva contraparte y el compromiso sí la requiere", "partyId");
+  const category = text(value.category, "category", 120);
+  const description = text(value.description, "description", 500);
+  const usesDetailedComposition = value.quantityMilli !== undefined || value.measurementUnit !== undefined || value.unitPriceCents !== undefined || value.vatRate !== undefined;
+  let quantityMilli: number;
+  let measurementUnit: CostPlanMeasurementUnit;
+  let unitPriceCents: number;
+  let vatRateBasisPoints: number | null;
+  let amountCents: number;
+  if (usesDetailedComposition) {
+    quantityMilli = positiveId(value.quantityMilli, "quantityMilli");
+    measurementUnit = enumValue(value.measurementUnit, COST_PLAN_UNITS, "measurementUnit");
+    unitPriceCents = cents(value.unitPriceCents, "unitPriceCents", false);
+    const vatRate = value.vatRate;
+    const fiscalPolicy = fiscalPolicyAt(at);
+    if (!(allowUnspecifiedVat && vatRate === null) && (typeof vatRate !== "number" || !fiscalPolicy.selectableVatRates.includes(vatRate))) throw new ValidationError("Selecciona un IVA vigente", "vatRate");
+    vatRateBasisPoints = typeof vatRate === "number" ? vatRate * 100 : null;
+    try { amountCents = calculateCostPlanLine(quantityMilli, unitPriceCents, vatRateBasisPoints ?? 0).amountCents; }
+    catch { throw new ValidationError("Cantidad o precio unitario inválidos", "quantityMilli"); }
+    if (value.amountCents !== undefined && value.amountCents !== amountCents) throw new ValidationError("El importe no coincide con cantidad y precio unitario", "amountCents");
+  } else {
+    amountCents = cents(value.amountCents, "amountCents", false);
+    quantityMilli = 1000;
+    measurementUnit = "global";
+    unitPriceCents = amountCents;
+    vatRateBasisPoints = null;
+  }
+  const plannedStartOn = optionalDateOnly(value.plannedStartOn, "plannedStartOn");
+  const plannedEndOn = optionalDateOnly(value.plannedEndOn, "plannedEndOn");
+  if (!isCostPlanDateRangeValid(plannedStartOn, plannedEndOn)) throw new ValidationError("Las fechas previstas no son coherentes", "plannedEndOn");
+  return { partyId, category, description, quantityMilli, measurementUnit, unitPriceCents, amountCents, vatRateBasisPoints, plannedStartOn, plannedEndOn };
+}
+
 function page(value: unknown): number {
   if (value == null || value === "") return 1;
   const parsed = typeof value === "number" ? value : Number(value);
@@ -591,37 +627,7 @@ export class ProjectFinanceUseCases {
     const value = record(input);
     const projectId = positiveId(value.projectId, "projectId");
     const kind = enumValue(value.kind, COST_PLAN_KINDS, "kind");
-    const partyId = optionalUuid(value.partyId, "partyId") ?? null;
-    if (!isCostPlanClassificationValid(kind, partyId)) throw new ValidationError("El presupuesto no lleva contraparte y el compromiso sí la requiere", "partyId");
-    const category = text(value.category, "category", 120);
-    const description = text(value.description, "description", 500);
-    const usesDetailedComposition = value.quantityMilli !== undefined || value.measurementUnit !== undefined || value.unitPriceCents !== undefined || value.vatRate !== undefined;
-    let quantityMilli: number;
-    let measurementUnit: CostPlanMeasurementUnit;
-    let unitPriceCents: number;
-    let vatRateBasisPoints: number | null;
-    let amountCents: number;
-    if (usesDetailedComposition) {
-      quantityMilli = positiveId(value.quantityMilli, "quantityMilli");
-      measurementUnit = enumValue(value.measurementUnit, COST_PLAN_UNITS, "measurementUnit");
-      unitPriceCents = cents(value.unitPriceCents, "unitPriceCents", false);
-      const vatRate = value.vatRate;
-      const fiscalPolicy = fiscalPolicyAt(this.clock());
-      if (typeof vatRate !== "number" || !fiscalPolicy.selectableVatRates.includes(vatRate)) throw new ValidationError("Selecciona un IVA vigente", "vatRate");
-      vatRateBasisPoints = vatRate * 100;
-      try { amountCents = calculateCostPlanLine(quantityMilli, unitPriceCents, vatRateBasisPoints).amountCents; }
-      catch { throw new ValidationError("Cantidad o precio unitario inválidos", "quantityMilli"); }
-      if (value.amountCents !== undefined && value.amountCents !== amountCents) throw new ValidationError("El importe no coincide con cantidad y precio unitario", "amountCents");
-    } else {
-      amountCents = cents(value.amountCents, "amountCents", false);
-      quantityMilli = 1000;
-      measurementUnit = "global";
-      unitPriceCents = amountCents;
-      vatRateBasisPoints = null;
-    }
-    const plannedStartOn = optionalDateOnly(value.plannedStartOn, "plannedStartOn");
-    const plannedEndOn = optionalDateOnly(value.plannedEndOn, "plannedEndOn");
-    if (!isCostPlanDateRangeValid(plannedStartOn, plannedEndOn)) throw new ValidationError("Las fechas previstas no son coherentes", "plannedEndOn");
+    const { partyId, category, description, quantityMilli, measurementUnit, unitPriceCents, amountCents, vatRateBasisPoints, plannedStartOn, plannedEndOn } = costPlanDetails(value, kind, this.clock());
     const idempotencyKey = text(value.idempotencyKey, "idempotencyKey", 200, 8);
     const prior = await this.store.costPlanEntryByIdempotencyKey(idempotencyKey, actor.id);
     if (prior) {
@@ -664,6 +670,26 @@ export class ProjectFinanceUseCases {
       }
       return saved;
     });
+  }
+
+  async updateDraftCostPlanEntry(actorId: number, id: string, input: unknown) {
+    await this.admin(actorId);
+    const value = record(input);
+    const projectId = positiveId(value.projectId, "projectId");
+    const expectedRevision = revision(value.expectedRevision);
+    const entry = await this.store.costPlanEntry(uuid(id));
+    if (!entry || entry.projectId !== projectId) throw new NotFoundError("Previsión de costes");
+    if (!canEditCostPlanEntry(entry) || entry.revision !== expectedRevision) {
+      throw new ConflictError("La previsión ha cambiado o ya no es un borrador. Actualiza el plan de costes.");
+    }
+    await this.activeProject(projectId);
+    if (value.quantityMilli === undefined) throw new ValidationError("Indica la cantidad de la previsión", "quantityMilli");
+    const details = costPlanDetails(value, entry.kind, this.clock(), (entry.vatRateBasisPoints ?? null) === null);
+    if (details.partyId && details.partyId !== entry.partyId) {
+      const party = await this.store.party(details.partyId);
+      if (!party || party.archivedAt || party.kind === "client") throw new ValidationError("Selecciona una contraparte de coste activa", "partyId");
+    }
+    await this.store.transaction(repository => repository.updateDraftCostPlanEntry(entry, expectedRevision, details));
   }
 
   async listFinancialAttachments(actorId: number, projectId: number) {

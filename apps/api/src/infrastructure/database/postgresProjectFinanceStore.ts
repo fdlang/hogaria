@@ -36,6 +36,7 @@ import type {
   ProjectFinanceRepository,
   ProjectFinanceStore,
   CostPlanEntryListItem,
+  CostPlanEntryDetails,
   CostPlanEntryPageQuery,
   FinancialAttachmentListItem,
 } from "../../application/use-cases/project-finance.ports.js";
@@ -278,6 +279,21 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
     await this.db.query(`UPDATE project_cost_plan_entries SET status='approved',approved_at=$2,revision=revision+1,updated_at=$2
       WHERE plan_version_id=$1 AND status='draft'`, [versionId, at]);
     return (await this.costPlanVersion(versionId))!;
+  }
+  async updateDraftCostPlanEntry(entry: CostPlanEntry, expectedRevision: number, details: CostPlanEntryDetails) {
+    if (entry.planVersionId) {
+      const version = await this.one("SELECT id FROM project_cost_plan_versions WHERE id=$1 AND status='draft' FOR UPDATE", [entry.planVersionId]);
+      if (!version) throw new ConflictError("La versión del presupuesto ha cambiado; actualiza los datos");
+    }
+    const row = await this.writeOne(`UPDATE project_cost_plan_entries SET party_id=$3,category=$4,description=$5,
+      quantity_milli=$6,measurement_unit=$7,unit_price_cents=$8,amount_cents=$9,vat_rate_basis_points=$10,
+      planned_start_on=$11,planned_end_on=$12,revision=revision+1
+      WHERE id=$1 AND revision=$2 AND status='draft' RETURNING id`,
+      [entry.id, expectedRevision, details.partyId, details.category, details.description, details.quantityMilli,
+        details.measurementUnit, details.unitPriceCents, details.amountCents, details.vatRateBasisPoints,
+        details.plannedStartOn, details.plannedEndOn], "La previsión no se puede actualizar");
+    if (!row) throw new ConflictError("La previsión ha cambiado; actualiza los datos");
+    if (entry.planVersionId) await this.db.query("UPDATE project_cost_plan_versions SET revision=revision+1 WHERE id=$1", [entry.planVersionId]);
   }
   async cancelCostPlanVersion(versionId: string, expectedRevision: number, at: string, reason: string) {
     const target = await this.one("SELECT * FROM project_cost_plan_versions WHERE id=$1 AND revision=$2 FOR UPDATE", [versionId, expectedRevision]);
@@ -816,6 +832,17 @@ export class MemoryProjectFinanceStore implements ProjectFinanceStore {
       if (!version || version.status !== "draft") throw new ConflictError("La versión del presupuesto ha cambiado; actualiza los datos");
       this.costPlanVersions.set(version.id, { ...version, revision: version.revision + 1, updatedAt: this.now() });
     }
+  }
+  async updateDraftCostPlanEntry(entry: CostPlanEntry, expectedRevision: number, details: CostPlanEntryDetails) {
+    const current = this.costPlanEntries.get(entry.id);
+    if (!current || current.status !== "draft" || current.revision !== expectedRevision) throw new ConflictError("La previsión ha cambiado; actualiza los datos");
+    const updatedAt = this.now();
+    if (current.planVersionId) {
+      const version = this.costPlanVersions.get(current.planVersionId);
+      if (version?.status !== "draft") throw new ConflictError("La versión del presupuesto ha cambiado; actualiza los datos");
+      this.costPlanVersions.set(version.id, { ...version, revision: version.revision + 1, updatedAt });
+    }
+    this.costPlanEntries.set(current.id, { ...current, ...details, revision: current.revision + 1, updatedAt });
   }
   async listFinancialAttachments(projectId: number) {
     return [...this.financialAttachments.values()].filter(item => item.projectId === projectId && !item.removedAt)

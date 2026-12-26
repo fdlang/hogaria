@@ -100,6 +100,9 @@ export interface NewCostPlanEntryInput {
   quantityMilli: number; measurementUnit: CostPlanMeasurementUnit; unitPriceCents: number; vatRate: number;
   plannedStartOn?: string; plannedEndOn?: string; idempotencyKey: string;
 }
+export type EditCostPlanEntryInput = Omit<NewCostPlanEntryInput, "kind" | "idempotencyKey" | "vatRate"> & {
+  expectedRevision: number; vatRate: number | null;
+};
 
 type Query = Record<string, string | number | boolean | null | undefined>;
 const PARTY_KINDS = ["client", "supplier", "professional", "other"] as const;
@@ -388,6 +391,9 @@ export class FinanceApi {
     const normalized = isRecord(result) ? { ...result, partyName: typeof result.partyName === "string" ? result.partyName : null } : result;
     if (!costPlanEntry(normalized)) throw new ApiContractError("la previsión de costes creada");
     return normalized;
+  }
+  async updateDraftCostPlanEntry(id: string, input: EditCostPlanEntryInput): Promise<void> {
+    await this.http.patch(`/finance/cost-plan-entries/${encodeURIComponent(id)}`, input);
   }
   async approveCostPlanVersion(id: string, expectedRevision: number): Promise<FinancialMutationDTO> {
     return mutation(await this.http.post(`/finance/cost-plan-versions/${id}/approve`, { expectedRevision }), "la versión del presupuesto aprobada");
