@@ -684,8 +684,11 @@ test("retries the cost comparison and keeps the table within a mobile viewport",
   await expect(comparison.getByText("Sobre el presupuesto", { exact: true })).toHaveCount(0);
 });
 
-test("shows the exact ticket size and uploads a 2.9 MB image", async ({ page }) => {
+test("shows the exact ticket size and uploads 2.9 MB and 5 MB images", async ({ page, browserName }) => {
   const uploaded: { size: number; encodedSize: number }[] = [];
+  const blobUploads: (number | null)[] = [];
+  const confirmations: unknown[] = [];
+  const key = "expense-uploads/7/1/1798300600000/073cb090-5c66-45a3-b7ea-6e062861ae11";
   await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
   await page.route("**/api/**", route => {
     const request = route.request();
@@ -698,6 +701,15 @@ test("shows the exact ticket size and uploads a 2.9 MB image", async ({ page }) 
       uploaded.push({ size: body.tamaño, encodedSize: body.contenidoBase64.length });
       return route.fulfill({ status: 201, json: { id: 2 } });
     }
+    if (path === "/api/projects/7/expense-upload/start") {
+      expect(request.postDataJSON()).toEqual({ name: "ticket.jpg", mime: "image/jpeg", size: 5_000_000 });
+      return route.fulfill({ status: 201, json: { key, token: "vercel_blob_client_test_test" } });
+    }
+    if (path === "/api/projects/7/expense-upload/finish") {
+      confirmations.push(request.postDataJSON());
+      if (confirmations.length === 1) return route.fulfill({ status: 503, json: { message: "Vuelve a intentarlo" } });
+      return route.fulfill({ json: { id: 2 } });
+    }
     if (path === "/api/finance/expense-captures" && request.method() === "POST") {
       return route.fulfill({ status: 201, json: {
         id: "capture-1", projectId: 7, fileId: 2, status: "pending_analysis",
@@ -708,20 +720,41 @@ test("shows the exact ticket size and uploads a 2.9 MB image", async ({ page }) 
     }
     return route.fulfill({ json: path.endsWith("unread-count") ? { count: 0 } : financePage([]) });
   });
+  await page.route("https://vercel.com/api/blob/**", route => {
+    const request = route.request();
+    const headers = { "access-control-allow-origin": "*", "access-control-allow-methods": "PUT, OPTIONS",
+      "access-control-allow-headers": request.headers()["access-control-request-headers"] ?? "*" };
+    if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    expect(new URL(request.url()).searchParams.get("pathname")).toBe(key);
+    blobUploads.push(request.postDataBuffer()?.length ?? null);
+    return route.fulfill({ headers, json: { pathname: key, url: `https://test.private.blob.vercel-storage.com/${key}`, contentType: "image/jpeg" } });
+  });
 
   await page.goto("/#/admin/finance?project=7&tab=cost-plan");
   await page.getByRole("button", { name: "Subir justificante" }).click();
   const dialog = page.getByRole("dialog");
   const input = dialog.getByLabel("Archivo privado", { exact: false });
   const save = dialog.getByRole("button", { name: "Guardar justificante" });
-  await input.setInputFiles({ name: "ticket.jpg", mimeType: "image/jpeg", buffer: Buffer.alloc(3_145_729) });
-  await expect(dialog.getByRole("alert")).toContainText("3.145.729 bytes");
+  await input.setInputFiles({ name: "ticket.jpg", mimeType: "image/jpeg", buffer: Buffer.alloc(5_000_001) });
+  await expect(dialog.getByRole("alert")).toContainText("5.000.001 bytes");
   await expect(save).toBeDisabled();
   await input.setInputFiles({ name: "ticket.jpg", mimeType: "image/jpeg", buffer: Buffer.alloc(2_900_000) });
   await expect(dialog.getByRole("status")).toContainText("2.900.000 bytes");
   await save.click();
   await expect(dialog).toBeHidden();
   expect(uploaded).toEqual([{ size: 2_900_000, encodedSize: 3_866_668 }]);
+  await page.getByRole("button", { name: "Subir justificante" }).click();
+  await input.setInputFiles({ name: "ticket.jpg", mimeType: "image/jpeg", buffer: Buffer.alloc(5_000_000) });
+  await expect(dialog.getByRole("status")).toContainText("5.000.000 bytes");
+  await save.click();
+  await expect.poll(() => confirmations.length).toBe(1);
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(dialog).toBeHidden();
+  // WebKit interception can omit File bodies even when the binary PUT is sent.
+  expect(blobUploads).toHaveLength(1);
+  if (browserName !== "webkit" || blobUploads[0] !== null) expect(blobUploads[0]).toBe(5_000_000);
+  expect(confirmations).toEqual(Array(2).fill({ key, name: "ticket.jpg", mime: "image/jpeg", size: 5_000_000 }));
 });
 
 test("reads and reviews a multi-category receipt locally with OpenAI disabled", async ({ page }) => {

@@ -71,6 +71,7 @@ export interface IFileStorage {
   put(input: { key: string; scope: "projects" | "professionals"; ownerId: number; filename: string; contentType: string; bytes: Uint8Array }): Promise<{ key: string }>;
   delete(key: string): Promise<void>;
   get(key: string): Promise<Uint8Array>;
+  open?(key: string): Promise<ReadableStream<Uint8Array>>;
 }
 
 export function createStorageKey(scope: "projects" | "professionals", ownerId: number, filename: string): string {
@@ -234,7 +235,7 @@ export class DownloadFileUseCase {
     private readonly files: IFileRepository,
     private readonly storage: IFileStorage,
   ) {}
-  async execute(cmd: { actorId: number; fileId: number }): Promise<{ file: ProjectFile; bytes: Uint8Array }> {
+  private async authorize(cmd: { actorId: number; fileId: number }) {
     const actor = await this.users.findById(cmd.actorId);
     if (!actor?.activo) throw new ForbiddenError();
     const file = await this.files.findById(cmd.fileId);
@@ -243,7 +244,18 @@ export class DownloadFileUseCase {
     if (!project) throw new NotFoundError("Proyecto");
     if (!PermissionPolicy.can(actor, "project.read", { project })) throw new NotFoundError("Archivo");
     if (!canReadFile(file,actor.rol)) throw new NotFoundError("Archivo");
+    return file;
+  }
+
+  async execute(cmd: { actorId: number; fileId: number }) {
+    const file = await this.authorize(cmd);
     return { file, bytes: await this.storage.get(file.storageKey) };
+  }
+
+  async open(cmd: { actorId: number; fileId: number }) {
+    const file = await this.authorize(cmd);
+    const body = this.storage.open ? await this.storage.open(file.storageKey) : await this.storage.get(file.storageKey);
+    return { file, body };
   }
 }
 
@@ -317,7 +329,7 @@ async function assertPassivePdf(bytes: Uint8Array) {
 }
 
 /** MIME is client-controlled, so verify the bytes before storage. */
-async function assertFileSignature(bytes: Uint8Array, mime: string) {
+export async function assertFileSignature(bytes: Uint8Array, mime: string) {
   const valid = (() => {
     switch (mime) {
       case "image/jpeg": return startsWith(bytes, [0xff, 0xd8, 0xff]);

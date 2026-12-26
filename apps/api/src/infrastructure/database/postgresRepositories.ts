@@ -389,7 +389,75 @@ export class PostgresSolicitudRepository implements ISolicitudRepository {
   async findById(id: number) { const r = await this.pool.query("SELECT * FROM solicitudes WHERE id=$1", [id]); return r.rows[0] ? this.map(r.rows[0]) : null; }
   async update(id: number, changes: { estado: "contactado" | "rechazado"; motivo: string | null }) { const r = await this.pool.query("UPDATE solicitudes SET estado=$2,motivo=$3 WHERE id=$1 AND estado='pendiente' RETURNING *", [id, changes.estado, changes.motivo]); if (!r.rows[0]) throw new ConflictError("La solicitud ya no está pendiente"); return this.map(r.rows[0]); }
 }
-export class PostgresFileRepository implements IFileRepository { constructor(private readonly pool: pg.Pool) {} async save(file: Omit<ProjectFile,"id">) { const r=await this.pool.query("INSERT INTO project_files(project_id,payload,uploaded_at) VALUES($1,$2,$3) RETURNING id",[file.projectId,{...file,uploadedAt:file.uploadedAt.toISOString()},file.uploadedAt]); return { ...file, id:Number(r.rows[0].id) }; } async findById(id:number) { const r=await this.pool.query("SELECT id,payload FROM project_files WHERE id=$1",[id]); return r.rows[0] ? { ...r.rows[0].payload, id:Number(r.rows[0].id), uploadedAt:date(r.rows[0].payload.uploadedAt) } as ProjectFile : null; } async findByProject(projectId:number) { const r=await this.pool.query("SELECT id,payload FROM project_files WHERE project_id=$1 ORDER BY id",[projectId]); return r.rows.map(row=>({ ...row.payload,id:Number(row.id),uploadedAt:date(row.payload.uploadedAt) } as ProjectFile)); } async findByStorageKey(storageKey:string) { const r=await this.pool.query("SELECT id,payload FROM project_files WHERE payload->>'storageKey'=$1 LIMIT 1",[storageKey]); return r.rows[0] ? { ...r.rows[0].payload,id:Number(r.rows[0].id),uploadedAt:date(r.rows[0].payload.uploadedAt) } as ProjectFile : null; } async findDeleting(limit:number) { const r=await this.pool.query("SELECT id,payload FROM project_files WHERE payload->>'deleting'='true' ORDER BY id LIMIT $1",[limit]); return r.rows.map(row=>({ ...row.payload,id:Number(row.id),uploadedAt:date(row.payload.uploadedAt) } as ProjectFile)); } async isFinanciallyLinked(id:number) { const r=await this.pool.query("SELECT 1 FROM financial_attachments WHERE file_id=$1 UNION ALL SELECT 1 FROM expense_captures WHERE file_id=$1 LIMIT 1",[id]); return r.rowCount===1; } async markDeleting(id:number) { const r=await this.pool.query("UPDATE project_files SET payload=jsonb_set(payload,'{deleting}','true'::jsonb,true) WHERE id=$1",[id]); if(r.rowCount!==1) throw new NotFoundError("Archivo"); } async delete(id:number) { await this.pool.query("DELETE FROM project_files WHERE id=$1",[id]); } }
+export class PostgresFileRepository implements IFileRepository {
+  constructor(private readonly pool: pg.Pool) {}
+
+  async save(file: Omit<ProjectFile, "id">, connection: pg.Pool | pg.PoolClient = this.pool) {
+    const result = await connection.query("INSERT INTO project_files(project_id,payload,uploaded_at) VALUES($1,$2,$3) RETURNING id",
+      [file.projectId, { ...file, uploadedAt: file.uploadedAt.toISOString() }, file.uploadedAt]);
+    return { ...file, id: Number(result.rows[0].id) };
+  }
+
+  async saveDirectExpense(file: Omit<ProjectFile, "id">) {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const project = await client.query("SELECT payload FROM projects WHERE id=$1 FOR UPDATE", [file.projectId]);
+      if (!project.rows[0]) throw new NotFoundError("Obra");
+      if (project.rows[0].payload.archivedAt) throw new ConflictError("La obra está archivada y es de solo lectura");
+      const existing = await this.findByStorageKey(file.storageKey, client);
+      if (existing?.deleting) throw new NotFoundError("Archivo");
+      if (existing) {
+        await client.query("COMMIT");
+        return { file: existing, created: false };
+      }
+      const pending = await client.query("DELETE FROM blob_cleanup_jobs WHERE storage_key=$1 AND next_attempt_at>clock_timestamp() RETURNING storage_key", [file.storageKey]);
+      if (pending.rowCount !== 1) throw new ConflictError("La autorización de carga ha caducado. Vuelve a seleccionar el archivo.");
+      const saved = await this.save(file, client);
+      await client.query("COMMIT");
+      return { file: saved, created: true };
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally { client.release(); }
+  }
+
+  private map(row: Row): ProjectFile {
+    return { ...row.payload, id: Number(row.id), uploadedAt: date(row.payload.uploadedAt) };
+  }
+
+  async findById(id: number) {
+    const result = await this.pool.query("SELECT id,payload FROM project_files WHERE id=$1", [id]);
+    return result.rows[0] ? this.map(result.rows[0]) : null;
+  }
+
+  async findByProject(projectId: number) {
+    const result = await this.pool.query("SELECT id,payload FROM project_files WHERE project_id=$1 ORDER BY id", [projectId]);
+    return result.rows.map(row => this.map(row));
+  }
+
+  async findByStorageKey(storageKey: string, connection: pg.Pool | pg.PoolClient = this.pool) {
+    const result = await connection.query("SELECT id,payload FROM project_files WHERE payload->>'storageKey'=$1 LIMIT 1", [storageKey]);
+    return result.rows[0] ? this.map(result.rows[0]) : null;
+  }
+
+  async findDeleting(limit: number) {
+    const result = await this.pool.query("SELECT id,payload FROM project_files WHERE payload->>'deleting'='true' ORDER BY id LIMIT $1", [limit]);
+    return result.rows.map(row => this.map(row));
+  }
+
+  async isFinanciallyLinked(id: number) {
+    const result = await this.pool.query("SELECT 1 FROM financial_attachments WHERE file_id=$1 UNION ALL SELECT 1 FROM expense_captures WHERE file_id=$1 LIMIT 1", [id]);
+    return result.rowCount === 1;
+  }
+
+  async markDeleting(id: number) {
+    const result = await this.pool.query("UPDATE project_files SET payload=jsonb_set(payload,'{deleting}','true'::jsonb,true) WHERE id=$1", [id]);
+    if (result.rowCount !== 1) throw new NotFoundError("Archivo");
+  }
+
+  async delete(id: number) { await this.pool.query("DELETE FROM project_files WHERE id=$1", [id]); }
+}
 
 export class PostgresProfessionalDocumentRepository implements IProfessionalDocumentRepository {
   constructor(private readonly pool: pg.Pool) {}

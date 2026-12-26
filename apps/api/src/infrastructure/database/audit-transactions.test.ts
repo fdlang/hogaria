@@ -11,6 +11,7 @@ import {
   PostgresProjectRepository,
   PostgresUserRepository,
   PostgresChangeOrderRepository,
+  PostgresFileRepository,
 } from "./postgresRepositories.js";
 import { EstimateUseCases } from "../../application/use-cases/sales.use-cases.js";
 import { UpdateProjectUseCase } from "../../application/use-cases/project.use-cases.js";
@@ -172,6 +173,26 @@ describe("Audit: PostgreSQL transactions and outbox (PGlite)", () => {
     expect(await cleanup.find(10)).toEqual([]);
     await cleanup.remove("projects/orphan.pdf");
     expect(await cleanup.find(10)).toEqual([]);
+  });
+  it("consumes the cleanup reservation and commits a direct expense file only once", async () => {
+    const project = await projects.save({
+      id: 0, estimateId, clienteId: clientId, nombre: "Obra", descripcion: "", direccion: "Madrid",
+      tipo: "Reforma", estado: "planificacion", progreso: Percentage.zero(), presupuesto: Money.of(100),
+      fechaInicio: new Date(), fechaFinPrevista: new Date(), profesionalesAsignados: [], hitos: [], createdAt: new Date(),
+    });
+    const cleanup = new PostgresBlobCleanupQueue(pool);
+    const files = new PostgresFileRepository(pool);
+    const input = {
+      storageKey: "expense-uploads/test-upload", projectId: project.id, uploadedBy: adminId, nombre: "ticket.jpg",
+      tipo: "image/jpeg", tamaño: 5_000_000, sensitive: true, classification: "reservado" as const, uploadedAt: new Date(),
+    };
+    await expect(files.saveDirectExpense(input)).rejects.toThrow("caducado");
+    await cleanup.stage(input.storageKey);
+    const [first, second] = await Promise.all([files.saveDirectExpense(input), files.saveDirectExpense(input)]);
+    expect([first.created, second.created]).toEqual([true, false]);
+    expect(first.file.id).toBe(second.file.id);
+    expect(await files.findByProject(project.id)).toHaveLength(1);
+    expect((await query("SELECT 1 FROM blob_cleanup_jobs WHERE storage_key=$1", [input.storageKey])).rows).toHaveLength(0);
   });
   it("revokes activation links when deactivating an account", async () => {
     const tokens = new PostgresActivationTokenRepository(pool, accessCipher);

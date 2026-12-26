@@ -116,7 +116,7 @@ y verifica que Hogaria muestre el texto reconocido y permita corregir el
 desglose. Esta opción usa los recursos OCR del propio despliegue. Conserva
 `OPENAI_API_KEY` como secreto del servidor si se quiere guardar la configuración
 para el futuro y usa `EXPENSE_AI_ENABLED=false` para dejar desactivado OpenAI.
-La lectura local y los filtros de categorías no añaden migraciones.
+Los justificantes de más de 3 MiB y hasta 5 MB se suben directamente a Blob privado, con autorización de administración. La lectura local y la subida directa reutilizan el esquema existente.
 
 ## Modo de mantenimiento
 

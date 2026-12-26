@@ -13,6 +13,7 @@
   "dependencies": {
     "@reformapro/domain": "*",
     "@tesseract.js-data/spa": "1.0.0",
+    "@vercel/blob": "2.4.0",
     "pdfjs-dist": "^6.4.299",
     "react": "^18.3.0",
     "react-dom": "^18.3.0",

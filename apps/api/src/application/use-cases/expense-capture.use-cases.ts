@@ -1,4 +1,4 @@
-import { EXPENSE_CAPTURE_STATUSES, privateUploadSizeError, reconcileExpenseReview, isExpenseCaptureHash, type ExpenseCaptureStatus, type ExpenseReviewLine } from "@reformapro/domain";
+import { EXPENSE_CAPTURE_STATUSES, EXPENSE_UPLOAD_MIME_TYPES, privateUploadSizeError, reconcileExpenseReview, isExpenseCaptureHash, type ExpenseCaptureStatus, type ExpenseReviewLine } from "@reformapro/domain";
 import { ConflictError, ForbiddenError, NotFoundError, RateLimitError, ValidationError } from "@reformapro/domain/errors";
 import type { IProjectRepository, IUserRepository } from "@reformapro/domain/repositories";
 import type { IFileRepository, IFileStorage } from "./file.use-cases.js";
@@ -7,7 +7,7 @@ import type { ICooldownGate } from "./solicitud.use-cases.js";
 import type { ProjectFinanceRepository } from "./project-finance.ports.js";
 import { expenseCategoryDirectory, expenseCategoryKey, normalizeExpenseCategory, validateExpenseReclassification } from "@reformapro/domain";
 
-const SUPPORTED_DOCUMENT_MIMES = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
+const SUPPORTED_DOCUMENT_MIMES = new Set<string>(EXPENSE_UPLOAD_MIME_TYPES);
 const analysisMessages: Record<ExpenseAnalysisError["reason"], string> = {
   credentials: "OpenAI no acepta la clave configurada. Comprueba OPENAI_API_KEY en el entorno de producción.",
   access: "OpenAI ha denegado el análisis. Comprueba el permiso Responses → Write y el acceso al modelo en el proyecto.",
@@ -85,7 +85,7 @@ export class ExpenseCaptureUseCases {
     catch {
       throw new ConflictError("No se pudo recuperar el justificante privado. Comprueba si puedes descargar el original.");
     }
-    const sizeError = privateUploadSizeError(bytes.length);
+    const sizeError = privateUploadSizeError(bytes.length, "expense");
     if (sizeError) throw new ValidationError(sizeError);
     try { return await analyzer.analyze(bytes, file.tipo); }
     catch (error) {

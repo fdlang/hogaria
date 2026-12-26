@@ -14,6 +14,8 @@
 import http from "node:http";
 import { requestContext, type RequestContext } from "./request-context.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { URL } from "node:url";
 import { trustedClientIp } from "./interfaces/http/trusted-client-ip.js";
 import { buildApp } from "./bootstrap.js";
@@ -97,6 +99,7 @@ function getRuntime(): Promise<Runtime> {
     const files = fileController({
       upload: app.useCases.uploadFile, delete: app.useCases.deleteFile, list: app.useCases.listFiles,
       download: app.useCases.downloadFile,
+      expenseUpload: app.useCases.expenseUpload,
     });
     const professionalDocuments = professionalDocumentController(app.useCases.professionalDocuments);
     const professionalProfiles = professionalProfileController(app.useCases.professionalProfiles);
@@ -269,6 +272,8 @@ function getRuntime(): Promise<Runtime> {
   // Files
   route("GET",    "/projects/:projectId/files", req => files.list(req   as never), { protected: true }),
   route("POST",   "/projects/:projectId/files", req => files.upload(req as never), { protected: true }),
+  route("POST", "/projects/:projectId/expense-upload/start", req => files.startExpenseUpload(req as never), { protected: true }),
+  route("POST", "/projects/:projectId/expense-upload/finish", req => files.finishExpenseUpload(req as never), { protected: true }),
   route("DELETE", "/files/:id",                 req => files.delete(req as never), { protected: true }),
   route("GET",    "/files/:id/download",        req => files.download(req as never), { protected: true }),
       ],
@@ -366,6 +371,11 @@ async function handleApiRequest(req: IncomingMessage, res: ServerResponse, sched
     const result = await match.handler(httpReq);
     scheduleNotificationFastPath({ method: req.method, pathname, status: result.status, flush: flushNotifications, schedule: scheduleBackground });
     const headers = result.headers ?? {};
+    if (result.body instanceof ReadableStream) {
+      res.writeHead(result.status, headers);
+      await pipeline(Readable.fromWeb(result.body as import("node:stream/web").ReadableStream<Uint8Array>), res, { signal: AbortSignal.timeout(60_000) });
+      return;
+    }
     if (result.body instanceof Uint8Array) {
       res.writeHead(result.status, headers).end(result.body as unknown as string);
       return;
@@ -374,6 +384,10 @@ async function handleApiRequest(req: IncomingMessage, res: ServerResponse, sched
       result.body === null ? "" : JSON.stringify(result.body)
     );
   } catch (err) {
+    if (res.headersSent || res.destroyed) {
+      res.destroy();
+      return;
+    }
     const { status, body } = toHttpError(err);
     res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(body));
   }

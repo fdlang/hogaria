@@ -13,4 +13,5 @@ export const ABUSE_LIMITS = {
   estimatePdf: { limit: 60, windowMs: 60 * 1000 },
   estimateSignature: { limit: 5, windowMs: 60 * 1000 },
   changeDecision: { limit: 5, windowMs: 60 * 1000 },
+  expenseUpload: { limit: 10, windowMs: 60 * 1000 },
 } as const;

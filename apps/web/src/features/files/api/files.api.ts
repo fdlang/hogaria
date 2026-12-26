@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiClient } from "@/shared/lib/api-client";
-import { PRIVATE_UPLOAD_LIMIT_LABEL, formatUploadBytes, privateUploadSizeError } from "@reformapro/domain";
+import { EXPENSE_UPLOAD_MIME_TYPES, PRIVATE_UPLOAD_LIMIT_LABEL, PRIVATE_UPLOAD_MAX_BYTES, formatUploadBytes, privateUploadSizeError } from "@reformapro/domain";
+import { isRecord } from "@/shared/lib/contracts";
 
 export interface FileDTO {
   id: number; projectId: number; uploadedBy: number;
@@ -36,6 +37,35 @@ export class FilesApi {
       }
       throw error;
     }
+  }
+
+  async uploadExpense(projectId: number, file: File, uploadedKey: string | null, onUploaded: (key: string) => void): Promise<FileDTO> {
+    const sizeError = privateUploadSizeError(file.size, "expense");
+    if (sizeError) throw new Error(sizeError);
+    if (!EXPENSE_UPLOAD_MIME_TYPES.some(mime => mime === file.type)) throw new Error("Selecciona una imagen JPEG, PNG, WebP o un PDF.");
+    if (file.size <= PRIVATE_UPLOAD_MAX_BYTES) return this.upload(projectId, file, true, "reservado");
+
+    const path = `/projects/${projectId}/expense-upload`;
+    const metadata = { name: file.name, mime: file.type, size: file.size };
+    let key = uploadedKey;
+    if (!key) {
+      const { put } = await import("@vercel/blob/client");
+      const upload = await this.http.post<unknown>(`${path}/start`, metadata);
+      if (!isRecord(upload) || typeof upload.key !== "string" || typeof upload.token !== "string") {
+        throw new Error("No se pudo autorizar la carga del justificante.");
+      }
+      key = upload.key;
+      try {
+        await put(key, file, {
+          access: "private", token: upload.token, contentType: file.type,
+          abortSignal: AbortSignal.timeout(90_000),
+        });
+      } catch {
+        throw new Error("No se pudo enviar el justificante al almacenamiento privado. Comprueba la conexión e inténtalo de nuevo.");
+      }
+      onUploaded(key);
+    }
+    return this.http.post(`${path}/finish`, { ...metadata, key });
   }
 
   delete(fileId: number): Promise<void> { return this.http.delete(`/files/${fileId}`); }

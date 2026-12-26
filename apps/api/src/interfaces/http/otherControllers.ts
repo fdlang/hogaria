@@ -6,6 +6,7 @@
 import { QueryAuditLogUseCase } from "../../application/use-cases/audit.use-cases.js";
 import { ListSolicitudesUseCase, Solicitud, SubmitSolicitudUseCase, UpdateSolicitudStatusUseCase } from "../../application/use-cases/solicitud.use-cases.js";
 import { DownloadFileUseCase, UploadFileUseCase, DeleteFileUseCase, ListFilesUseCase, ProjectFile } from "../../application/use-cases/file.use-cases.js";
+import type { ExpenseUploadUseCases } from "../../application/use-cases/expense-upload.use-cases.js";
 import { AuditEntry } from "@reformapro/domain/entities";
 import { ValidationError } from "@reformapro/domain/errors";
 import { toHttpError } from "./errorMiddleware.js";
@@ -124,10 +125,25 @@ export function fileController(deps: {
   delete: DeleteFileUseCase;
   list:   ListFilesUseCase;
   download: DownloadFileUseCase;
+  expenseUpload: ExpenseUploadUseCases;
 }) {
   const ctxOf = (req: HttpRequest) => ({ ip: req.ip, userAgent: req.headers["user-agent"] ?? "unknown" });
 
   return {
+    async startExpenseUpload(req: HttpRequest & { actorId: number; params: { projectId: string } }): Promise<HttpResponse> {
+      try {
+        const { name, mime, size } = (req.body ?? {}) as { name: string; mime: string; size: number };
+        const body = await deps.expenseUpload.start({ actorId: req.actorId, projectId: positiveId(req.params.projectId), name, mime, size });
+        return { status: 201, body };
+      } catch (e) { return toHttpError(e); }
+    },
+    async finishExpenseUpload(req: HttpRequest & { actorId: number; params: { projectId: string } }): Promise<HttpResponse> {
+      try {
+        const { key, name, mime, size } = (req.body ?? {}) as { key: string; name: string; mime: string; size: number };
+        const file = await deps.expenseUpload.finish({ actorId: req.actorId, projectId: positiveId(req.params.projectId), key, name, mime, size, ctx: ctxOf(req) });
+        return { status: 200, body: toFileDTO(file) };
+      } catch (e) { return toHttpError(e); }
+    },
     // POST /projects/:projectId/files — authenticated binary upload.
     async upload(req: HttpRequest & { actorId: number; params: { projectId: string } }): Promise<HttpResponse> {
       try {
@@ -166,14 +182,16 @@ export function fileController(deps: {
     // GET /files/:id/download — authorized binary response from private storage.
     async download(req: HttpRequest & { actorId: number; params: { id: string } }): Promise<HttpResponse> {
       try {
-        const { file, bytes } = await deps.download.execute({ actorId: req.actorId, fileId: positiveId(req.params.id) });
-        const filename = file.nombre.replace(/[\\"\r\n]/g, "_");
+        const { file, body } = await deps.download.open({ actorId: req.actorId, fileId: positiveId(req.params.id) });
+        const filename = file.nombre.replace(/[^\x20-\x7e]|[\\"]/g, "_");
+        const utf8Name = Buffer.from(file.nombre, "utf8").toString("utf8");
+        const encodedName = encodeURIComponent(utf8Name).replace(/['()*]/g, char => `%${char.charCodeAt(0).toString(16)}`);
         return {
-          status: 200, body: bytes,
+          status: 200, body,
           headers: {
             "Content-Type": file.tipo,
-            "Content-Length": String(bytes.byteLength),
-            "Content-Disposition": `attachment; filename="${filename}"`,
+            ...(body instanceof Uint8Array ? { "Content-Length": String(body.byteLength) } : {}),
+            "Content-Disposition": `attachment; filename="${filename}"; filename*=UTF-8''${encodedName}`,
             "Cache-Control": "private, no-store",
           },
         };

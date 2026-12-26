@@ -4,15 +4,21 @@ import type { Profesion } from "./entities/index.js";
 // Vigente desde 2026-10-13. Revisar el 2027-01-13.
 export const PRIVATE_UPLOAD_MAX_BYTES = 3 * 1024 * 1024;
 export const PRIVATE_UPLOAD_LIMIT_LABEL = `3 MiB (${formatUploadBytes(PRIVATE_UPLOAD_MAX_BYTES)})`;
+// HOG-SEC-008. El justificante original se envía directamente a Blob.
+// Vigente desde 2026-12-26. Revisar el 2027-01-13.
+export const EXPENSE_UPLOAD_MAX_BYTES = 5_000_000;
+export const EXPENSE_UPLOAD_LIMIT_LABEL = `5 MB (${formatUploadBytes(EXPENSE_UPLOAD_MAX_BYTES)})`;
+export const EXPENSE_UPLOAD_MIME_TYPES = ["image/jpeg", "image/png", "image/webp", "application/pdf"] as const;
 
 export function formatUploadBytes(bytes: number): string {
   return `${new Intl.NumberFormat("es-ES").format(bytes)} bytes`;
 }
 
-export function privateUploadSizeError(bytes: number): string | null {
+export function privateUploadSizeError(bytes: number, limit: "standard" | "expense" = "standard"): string | null {
   if (!Number.isSafeInteger(bytes) || bytes < 1) return "El archivo está vacío o su tamaño no es válido.";
-  if (bytes <= PRIVATE_UPLOAD_MAX_BYTES) return null;
-  return `El archivo pesa ${formatUploadBytes(bytes)}. El límite es de ${PRIVATE_UPLOAD_LIMIT_LABEL}.`;
+  const maximum = limit === "expense" ? EXPENSE_UPLOAD_MAX_BYTES : PRIVATE_UPLOAD_MAX_BYTES;
+  if (bytes <= maximum) return null;
+  return `El archivo pesa ${formatUploadBytes(bytes)}. El límite es de ${limit === "expense" ? EXPENSE_UPLOAD_LIMIT_LABEL : PRIVATE_UPLOAD_LIMIT_LABEL}.`;
 }
 
 export const PROJECT_TIPOS = ["Reforma integral", "Baño", "Cocina", "Pintura", "Electricidad", "Fontanería"] as const;

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { EXPENSE_CATEGORIES, EXPENSE_CATEGORY_LABELS as categoryLabels, normalizeExpenseCategory, reconcileExpenseReview, type ExpenseCategory } from "@reformapro/domain";
-import { PRIVATE_UPLOAD_LIMIT_LABEL, formatUploadBytes, privateUploadSizeError } from "@reformapro/domain";
+import { EXPENSE_UPLOAD_LIMIT_LABEL, formatUploadBytes, privateUploadSizeError } from "@reformapro/domain";
 import type { ProjectDTO } from "@/features/projects/api/projects.api";
 import type { FilesApi } from "@/features/files/api/files.api";
 import { useResource } from "@/shared/hooks/useResource";
@@ -28,6 +28,7 @@ export function ExpenseCapturePanel({ api, filesApi, project, onExpensePosted }:
   const { navigate } = useNavigation();
   const [open, setOpen] = useState(false); const [file, setFile] = useState<File | null>(null); const [saving, setSaving] = useState(false);
   const [uploadedId, setUploadedId] = useState<number | null>(null);
+  const [uploadedKey, setUploadedKey] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [review, setReview] = useState<ExpenseCaptureDTO | null>(null);
   const [history, setHistory] = useState<ExpenseCaptureDTO | null>(null);
@@ -35,15 +36,15 @@ export function ExpenseCapturePanel({ api, filesApi, project, onExpensePosted }:
   const [posting, setPosting] = useState<ExpenseCaptureDTO | null>(null);
   const [version, setVersion] = useState(0); const { push } = useNotifications();
   const captures = useResource(signal => api.expenseCaptures(project.id, signal, page), [api, project.id, version, page]);
-  const fileSizeError = file ? privateUploadSizeError(file.size) : null;
+  const fileSizeError = file ? privateUploadSizeError(file.size, "expense") : null;
   const submit = async () => {
     if (!file || fileSizeError) return;
     setSaving(true);
     try {
-      const fileId = uploadedId ?? (await filesApi.upload(project.id, file, true, "reservado")).id;
+      const fileId = uploadedId ?? (await filesApi.uploadExpense(project.id, file, uploadedKey, setUploadedKey)).id;
       setUploadedId(fileId);
       const capture = await api.createExpenseCapture(project.id, fileId);
-      setOpen(false); setFile(null); setUploadedId(null); setPage(1); setVersion(value => value + 1);
+      setOpen(false); setFile(null); setUploadedId(null); setUploadedKey(null); setPage(1); setVersion(value => value + 1);
       push(capture.fileId === fileId ? "Justificante guardado para revisión." : "Este justificante ya está en la bandeja.", "success");
     } catch (cause) { push((cause as { message?: string }).message ?? "No se pudo guardar el justificante.", "error"); }
     finally { setSaving(false); }
@@ -83,7 +84,7 @@ export function ExpenseCapturePanel({ api, filesApi, project, onExpensePosted }:
       onPosted={() => { setPosting(null); void captures.refresh(); onExpensePosted(); push("Gasto registrado en los documentos de la obra.", "success"); }} />}
     {open && <Modal open onClose={() => !saving && setOpen(false)} title="Digitalizar ticket o factura" width={560}>
       <div className="finance-form"><p className="finance-form__intro">Selecciona una imagen nítida o un PDF. El original quedará reservado y solo será visible para administración.</p>
-        <label className="finance-upload-field"><span>Archivo privado (hasta {PRIVATE_UPLOAD_LIMIT_LABEL})</span><input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" disabled={saving} aria-invalid={Boolean(fileSizeError)} onChange={event => { setFile(event.target.files?.[0] ?? null); setUploadedId(null); }} /></label>
+        <label className="finance-upload-field"><span>Archivo privado (hasta {EXPENSE_UPLOAD_LIMIT_LABEL})</span><input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" disabled={saving} aria-invalid={Boolean(fileSizeError)} onChange={event => { setFile(event.target.files?.[0] ?? null); setUploadedId(null); setUploadedKey(null); }} /></label>
         {fileSizeError ? <p role="alert" className="finance-form__notice">{fileSizeError}</p> : file && <p role="status">Tamaño del archivo seleccionado: {formatUploadBytes(file.size)}.</p>}
         <div className="finance-form__actions"><Button variant="ghost" disabled={saving} onClick={() => setOpen(false)}>Cancelar</Button><Button loading={saving} disabled={!file || Boolean(fileSizeError) || saving} onClick={() => void submit()}>Guardar justificante</Button></div>
       </div>

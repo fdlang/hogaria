@@ -36,9 +36,10 @@ import {
 } from "./application/use-cases/solicitud.use-cases.js";
 import {
   DownloadFileUseCase, UploadFileUseCase, DeleteFileUseCase, ListFilesUseCase,
-  IFileRepository, IFileStorage, ProjectFile,
+  IFileRepository, ProjectFile,
 } from "./application/use-cases/file.use-cases.js";
 import { VercelBlobFileStorage } from "./infrastructure/storage/vercelBlobFileStorage.js";
+import { ExpenseUploadUseCases } from "./application/use-cases/expense-upload.use-cases.js";
 import { ChangeOrderUseCases, EstimateUseCases, OpportunityUseCases } from "./application/use-cases/sales.use-cases.js";
 import { CatalogUseCases } from "./application/use-cases/catalog.use-cases.js";
 import { WorkTrackingUseCases } from "./application/use-cases/work-tracking.use-cases.js";
@@ -115,6 +116,11 @@ class InMemoryFileRepository implements IFileRepository {
     return this.files.filter(f => f.projectId === projectId);
   }
   async findByStorageKey(storageKey: string): Promise<ProjectFile | null> { return this.files.find(file => file.storageKey === storageKey) ?? null; }
+  async saveDirectExpense(input: Omit<ProjectFile, "id">) {
+    const existing = this.files.find(file => file.storageKey === input.storageKey);
+    if (existing?.deleting) throw new NotFoundError("Archivo");
+    return existing ? { file: existing, created: false } : { file: await this.save(input), created: true };
+  }
   async findDeleting(limit: number): Promise<ProjectFile[]> { return this.files.filter(file => file.deleting).slice(0, limit); }
   async isFinanciallyLinked(id: number): Promise<boolean> { return this.hasExpenseCapture(id); }
   async markDeleting(id: number): Promise<void> {
@@ -165,6 +171,7 @@ interface AppDependencies {
     listSolicitudes:           ListSolicitudesUseCase;
     updateSolicitudStatus:     UpdateSolicitudStatusUseCase;
     uploadFile:                UploadFileUseCase;
+    expenseUpload:            ExpenseUploadUseCases;
     deleteFile:                DeleteFileUseCase;
     listFiles:                 ListFilesUseCase;
     downloadFile:              DownloadFileUseCase;
@@ -245,8 +252,8 @@ export async function buildApp(): Promise<AppDependencies> {
   );
   const expenseCaptureStore: PostgresExpenseCaptureStore | MemoryExpenseCaptureStore = pool
     ? new PostgresExpenseCaptureStore(pool) : new MemoryExpenseCaptureStore(projectFinanceStore);
-  const files: IFileRepository = pool ? new PostgresFileRepository(pool) : new InMemoryFileRepository(id => expenseCaptureStore.hasFile(id));
-  const fileStorage: IFileStorage = new VercelBlobFileStorage();
+  const files = pool ? new PostgresFileRepository(pool) : new InMemoryFileRepository(id => expenseCaptureStore.hasFile(id));
+  const fileStorage = new VercelBlobFileStorage();
   const expenseAiKey = process.env.OPENAI_API_KEY?.trim();
   const expenseAnalysis = process.env.EXPENSE_AI_ENABLED === "true" && expenseAiKey ? {
     analyzer: new OpenAiExpenseAnalyzer(expenseAiKey, process.env.EXPENSE_AI_MODEL?.trim() || "gpt-4.1-mini"),
@@ -333,6 +340,7 @@ export async function buildApp(): Promise<AppDependencies> {
     listSolicitudes:            new ListSolicitudesUseCase(users, solicitudes),
     updateSolicitudStatus:      new UpdateSolicitudStatusUseCase(users, solicitudes),
     uploadFile:                 new UploadFileUseCase(users, projects, files, fileStorage, events, blobCleanupQueue),
+    expenseUpload:              new ExpenseUploadUseCases(users, projects, files, fileStorage, blobCleanupQueue, cooldown, events),
     deleteFile:                 new DeleteFileUseCase(users, projects, files, fileStorage),
     listFiles:                  new ListFilesUseCase(users, projects, files),
     downloadFile:               new DownloadFileUseCase(users, projects, files, fileStorage),
