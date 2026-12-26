@@ -137,6 +137,16 @@ export interface CashMovement {
   updatedAt: string;
 }
 
+export function calculateCompanyCashTotals(confirmedReceiptsCents: number, confirmedPaymentsCents: number) {
+  assertCents(confirmedReceiptsCents, "confirmedReceiptsCents");
+  assertCents(confirmedPaymentsCents, "confirmedPaymentsCents");
+  return {
+    confirmedReceiptsCents,
+    confirmedPaymentsCents,
+    netCashCents: confirmedReceiptsCents - confirmedPaymentsCents,
+  };
+}
+
 export interface CashAllocation {
   id: string;
   idempotencyKey: string;

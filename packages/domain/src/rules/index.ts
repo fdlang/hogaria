@@ -454,7 +454,7 @@ const RULE_DEFINITIONS = [
     implementation: ["packages/domain/src/project-finance.ts", "apps/api/database/project-finance.sql", "apps/api/database/project-finance-cost-plan-details.sql", "apps/api/src/application/use-cases/project-finance.use-cases.ts", "apps/api/src/infrastructure/database/postgresProjectFinanceStore.ts", "apps/api/src/interfaces/http/projectFinanceController.ts", "apps/web/src/features/finance/components/FinanceDashboard.tsx", "apps/web/src/features/finance/components/CostPlanForms.tsx"], tests: ["packages/domain/src/project-finance.test.ts", "apps/api/src/application/use-cases/project-finance.use-cases.test.ts", "apps/api/src/infrastructure/database/project-finance.migration.test.ts", "apps/api/src/interfaces/http/projectFinanceController.test.ts", "apps/web/src/features/finance/api/finance.api.test.ts", "apps/web/src/features/finance/finance-form.test.ts"],
   },
   {
-    id: "HOG-FIN-008", description: "La caja real solo incorpora cobros y pagos conciliados; la previsión suma derechos de cobro pendientes y resta obligaciones de pago pendientes sin alterar el saldo real.", origin: "legal_fiscal", owner: "administracion", status: "draft",
+    id: "HOG-FIN-008", description: "La caja real de cada obra incorpora los importes conciliados con sus documentos; la previsión suma derechos de cobro pendientes y resta obligaciones de pago pendientes sin alterar el saldo real de la obra.", origin: "legal_fiscal", owner: "administracion", status: "draft",
     blockedReason: "La previsión es control interno. Queda pendiente su validación por el gestor para uso contable.",
     assumption: "Un presupuesto aceptado genera una expectativa de cobro, pero no dinero disponible hasta que exista un movimiento confirmado y conciliado.", validScale: "Una entidad en euros. El calendario de vencimientos se rige por HOG-FIN-017.", validFrom: "2026-12-13", validUntil: null, nextReview: "2027-03-13", reviewedAt: "2026-12-26", externalValidation: "gestor",
     metrics: [metric("cash_forecast_contract_gap", "Contrato aceptado sin derecho de cobro asociado", "database"), metric("cash_forecast_variance", "Diferencia entre caja proyectada y caja realizada")],
@@ -542,6 +542,14 @@ const RULE_DEFINITIONS = [
     metrics: [metric("document_payment_count", "Pagos registrados desde documentos", "database")],
     implementation: ["packages/domain/src/project-finance.ts", "apps/api/src/application/use-cases/project-finance.use-cases.ts", "apps/web/src/features/finance/components/DocumentPaymentModal.tsx"],
     tests: ["packages/domain/src/project-finance.test.ts", "apps/api/src/application/use-cases/project-finance.use-cases.test.ts", "apps/web/e2e/finance.browser.ts"],
+  },
+  {
+    id: "HOG-FIN-020", description: "Caja real de la empresa muestra todos los cobros y pagos confirmados y su diferencia, con independencia de la conciliación y de los filtros del listado.", origin: "business", owner: "administracion", reviewedAt: "2026-12-26",
+    assumption: "El saldo global representa el neto de los movimientos registrados en Hogaria. La conciliación determina su imputación a cada obra.",
+    validScale: "Tesorería interna en EUR. Validación contable por gestor pendiente.", validFrom: "2026-12-26", validUntil: null, nextReview: "2027-03-26", externalValidation: "gestor",
+    metrics: [metric("company_cash_net", "Saldo neto de los movimientos confirmados de la empresa", "database")],
+    implementation: ["packages/domain/src/project-finance.ts", "apps/api/src/infrastructure/database/postgresProjectFinanceStore.ts", "apps/web/src/features/finance/components/FinanceDashboard.tsx"],
+    tests: ["packages/domain/src/project-finance.test.ts", "apps/api/src/infrastructure/database/project-finance.migration.test.ts", "apps/web/e2e/finance.browser.ts"],
   },
   {
     id: "HOG-BIL-001", description: "Facturas y cobros usarán estados explícitos y solo transiciones autorizadas cuando se active el módulo.", origin: "legal_fiscal", owner: "administracion", status: "draft",

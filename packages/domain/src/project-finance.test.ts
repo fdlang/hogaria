@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   calculateCashAllocation,
+  calculateCompanyCashTotals,
   canRecordDocumentPayment,
   calculateProjectCashForecast,
   calculateProjectFinancialSummary,
@@ -23,6 +24,13 @@ import {
 } from "./project-finance.js";
 
 describe("project financial governance", () => {
+  it("calculates company cash in cents, including a negative net balance", () => {
+    expect(calculateCompanyCashTotals(1_000, 1_001)).toEqual({
+      confirmedReceiptsCents: 1_000, confirmedPaymentsCents: 1_001, netCashCents: -1,
+    });
+    expect(calculateCompanyCashTotals(0, 0).netCashCents).toBe(0);
+    expect(() => calculateCompanyCashTotals(10.5, 1)).toThrow(RangeError);
+  });
   it("offers a recorded payment only for a posted payable with a positive balance", () => {
     const document = { direction: "payable", status: "posted", grossCents: 500 } as const;
     expect(canRecordDocumentPayment(document, 0)).toBe(true);

@@ -11,7 +11,8 @@ const selected = project(7, "Obra seleccionada");
 const other = project(8, "Otra obra");
 const financePage = <T>(items: T[]) => ({ items, total: items.length, page: 1, limit: 20, pages: 1 });
 
-test("recovers an empty cash list after an error, a filter and an expired page", async ({ page }) => {
+test("keeps global cash totals across pages and filters while recovering a failed cash list", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
   let first = true;
   let lastPage = 2;
@@ -23,6 +24,10 @@ test("recovers an empty cash list after an error, a filter and an expired page",
   await page.route("**/api/**", route => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/auth/me") return route.fulfill({ json: { id: 1, nombre: "Admin", email: "admin@test.invalid", rol: "admin", activo: true } });
+    if (url.pathname === "/api/finance/movements/totals") {
+      expect(url.search).toBe("");
+      return route.fulfill({ json: { confirmedReceiptsCents: 500000, confirmedPaymentsCents: 20000, netCashCents: 480000 } });
+    }
     if (url.pathname !== "/api/finance/movements") return route.fulfill({ json: url.pathname.endsWith("unread-count") ? { count: 0 } : financePage([]) });
     if (first) {
       first = false;
@@ -42,13 +47,18 @@ test("recovers an empty cash list after an error, a filter and an expired page",
   await expect(page.getByRole("alert")).toContainText("Error temporal de caja");
   await page.getByRole("button", { name: "Reintentar" }).click();
   await expect(page.getByText("COBRO-4200", { exact: true })).toBeVisible();
+  const cashTotals = page.getByRole("region", { name: "Totales de caja" });
+  await expect(cashTotals.getByText("Saldo neto de caja")).toBeVisible();
+  await expect(cashTotals.getByText(/4\.800,00/)).toBeVisible();
   await page.getByRole("checkbox", { name: "Solo pendientes de conciliar" }).check();
   await expect(page.getByLabel("Estado del movimiento")).toBeDisabled();
   await expect(page.getByText("No hay movimientos que coincidan con los filtros")).toBeVisible();
+  await expect(cashTotals.getByText(/4\.800,00/)).toBeVisible();
   await page.getByRole("button", { name: "Quitar filtros" }).click();
   await expect(page.getByText("COBRO-4200", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Siguiente", exact: true }).click();
   await expect(page.getByText("Página 2 de 2")).toBeVisible();
+  await expect(cashTotals.getByText(/4\.800,00/)).toBeVisible();
   lastPage = 1;
   const recovered = page.waitForResponse(response => {
     const url = new URL(response.url());
@@ -85,6 +95,10 @@ test("records a customer refund and reconciles it against a customer credit", as
       expect(request.postDataJSON()).toEqual({ expectedRevision: 1 });
       status = "confirmed";
       return route.fulfill({ json: { id: movementId, status, revision: 2 } });
+    }
+    if (path === "/api/finance/movements/totals") {
+      const confirmedPaymentsCents = status === "confirmed" ? 5000 : 0;
+      return route.fulfill({ json: { confirmedReceiptsCents: 0, confirmedPaymentsCents, netCashCents: -confirmedPaymentsCents } });
     }
     if (path === "/api/finance/movements") return route.fulfill({ json: financePage(status ? [{
       id: movementId, partyId, partyName: "Cliente", direction: "outflow", occurredOn: "2026-12-20",
@@ -125,8 +139,11 @@ test("records a customer refund and reconciles it against a customer credit", as
   await page.getByRole("button", { name: "Revisar movimiento" }).click();
   await expect(page.getByText("Devolución al cliente", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Crear borrador" }).click();
+  const cashTotals = page.getByRole("region", { name: "Totales de caja" });
+  await expect(cashTotals.getByText("0,00 €", { exact: true })).toHaveCount(3);
   await page.getByRole("button", { name: "Confirmar", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Confirmar", exact: true }).click();
+  await expect(cashTotals.getByText("-50,00 €", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Conciliar", exact: true }).click();
   await page.getByLabel("Documento pendiente").selectOption(obligationId);
   await page.getByLabel("Importe a conciliar (€)").fill("50");
@@ -479,6 +496,9 @@ for (const width of [390, 1440]) test(`keeps the selected project and handles co
       projectId: 7, projectRevision: 1, status: "complete", missingCount: 0, registeredCount: 1,
       blockingReason: null, documents: [],
     } });
+    if (path === "/api/finance/movements/totals") {
+      return route.fulfill({ json: { confirmedReceiptsCents: 430000, confirmedPaymentsCents: 0, netCashCents: 430000 } });
+    }
     if (path === "/api/finance/movements") return route.fulfill({ json: financePage([{
       id: "00000000-0000-4000-8000-000000000021", partyId: "00000000-0000-4000-8000-000000000001",
       partyName: "Cliente", direction: "inflow", occurredOn: "2026-12-20", amountCents: 10_000,

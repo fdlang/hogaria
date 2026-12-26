@@ -45,6 +45,7 @@ export interface ContractCoverageDTO {
   missingCount: number; registeredCount: number; blockingReason: string | null; documents: ContractCoverageDocumentDTO[];
 }
 export interface FinancePage<T> { items: T[]; total: number; page: number; limit: number; pages: number; }
+interface CompanyCashTotalsDTO { confirmedReceiptsCents: number; confirmedPaymentsCents: number; netCashCents: number; }
 export interface CostComparisonRow {
   category: string | null; budgetCents: number | null; committedCents: number; actualCents: number; deviationCents: number | null;
 }
@@ -234,6 +235,16 @@ export class FinanceApi {
     });
   }
   async movements(query: Query, signal?: AbortSignal): Promise<FinancePage<CashMovementDTO>> { return page(await this.http.get(`/finance/movements?${params(query)}`, signal), movement, "los movimientos de caja"); }
+  async companyCashTotals(signal?: AbortSignal): Promise<CompanyCashTotalsDTO> {
+    const result = await this.http.get("/finance/movements/totals", signal);
+    if (!isRecord(result)) throw new ApiContractError("los totales de caja");
+    const { confirmedReceiptsCents, confirmedPaymentsCents, netCashCents } = result;
+    if (!integer(confirmedReceiptsCents) || confirmedReceiptsCents < 0 || !integer(confirmedPaymentsCents) ||
+      confirmedPaymentsCents < 0 || !integer(netCashCents) || netCashCents !== confirmedReceiptsCents - confirmedPaymentsCents) {
+      throw new ApiContractError("los totales de caja");
+    }
+    return { confirmedReceiptsCents, confirmedPaymentsCents, netCashCents };
+  }
   async projectSummary(projectId: number, signal?: AbortSignal): Promise<ProjectFinancialSummaryDTO> { return summary(await this.http.get(`/finance/projects/${projectId}/summary`, signal)); }
   async contractCoverage(projectId: number, signal?: AbortSignal): Promise<ContractCoverageDTO> { return contractCoverage(await this.http.get(`/finance/projects/${projectId}/contract-coverage`, signal)); }
   async regularizeContract(projectId: number, expectedProjectRevision: number): Promise<ContractCoverageDTO> {

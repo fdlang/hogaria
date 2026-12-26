@@ -240,6 +240,7 @@ describe("project finance migration", () => {
     `)).rejects.toThrow("contraparte");
 
     const store = new PostgresProjectFinanceStore(adapter as unknown as Pool);
+    await expect(store.companyCashTotalsInput()).resolves.toEqual({ confirmedReceiptsCents: 10_000, confirmedPaymentsCents: 0 });
     const captures = new PostgresExpenseCaptureStore(adapter as unknown as Pool);
     const fingerprint = "a".repeat(64);
     await database.query("INSERT INTO project_files(id,project_id,payload) VALUES(902,1,$1)", [{
@@ -442,6 +443,11 @@ describe("project finance migration", () => {
       attachmentId: "00000000-0000-4000-8000-000000000098", at: "2026-12-24T10:00:00.000Z",
     };
     const beforeExpense = await store.summaryInput(1);
+    await expect(store.companyCashTotalsInput()).resolves.toEqual({ confirmedReceiptsCents: 0, confirmedPaymentsCents: 0 });
+    await store.transitionMovement("00000000-0000-4000-8000-000000000014", 1, "confirmed", "2026-12-24T10:00:00.000Z");
+    await expect(store.companyCashTotalsInput()).resolves.toEqual({ confirmedReceiptsCents: 0, confirmedPaymentsCents: 1_000 });
+    await store.transitionMovement("00000000-0000-4000-8000-000000000014", 2, "reversed", "2026-12-24T10:01:00.000Z", "Movimiento de prueba");
+    await expect(store.companyCashTotalsInput()).resolves.toEqual({ confirmedReceiptsCents: 0, confirmedPaymentsCents: 0 });
     await expect(captures.confirm({ ...expenseConfirmation, revision: 1 })).rejects.toBeInstanceOf(ConflictError);
     await expect(captures.confirm({ ...expenseConfirmation, partyId: "00000000-0000-4000-8000-000000000001" })).rejects.toBeInstanceOf(ConflictError);
     await expect(captures.confirm(expenseConfirmation)).resolves.toBe(expenseConfirmation.obligationId);

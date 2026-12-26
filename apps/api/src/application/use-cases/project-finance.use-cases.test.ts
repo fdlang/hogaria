@@ -159,6 +159,7 @@ describe("ProjectFinanceUseCases", () => {
     await expect(service.listParties(client.id, {})).rejects.toBeInstanceOf(ForbiddenError);
     await expect(service.listObligations(client.id, {})).rejects.toBeInstanceOf(ForbiddenError);
     await expect(service.listMovements(client.id, {})).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(service.companyCashTotals(client.id)).rejects.toBeInstanceOf(ForbiddenError);
     await expect(service.listCostPlanEntries(client.id, { projectId: 7 })).rejects.toBeInstanceOf(ForbiddenError);
     await expect(service.createCostPlanEntry(client.id, {})).rejects.toBeInstanceOf(ForbiddenError);
     await expect(service.listFinancialAttachments(client.id, 7)).rejects.toBeInstanceOf(ForbiddenError);

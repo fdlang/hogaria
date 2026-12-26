@@ -46,6 +46,7 @@ export function projectFinanceController(finance: ProjectFinanceUseCases) {
     discardObligation: command(204, request => finance.discardObligation(request.actorId, request.params.id!, positiveId(request.query.expectedRevision, "expectedRevision"))),
     createMovement: command(201, request => finance.createMovement(request.actorId, body(request))),
     listMovements: command(200, request => finance.listMovements(request.actorId, query(request, true))),
+    companyCashTotals: command(200, request => finance.companyCashTotals(request.actorId)),
     listAllocations: command(200, request => finance.listAllocations(request.actorId, query(request))),
     confirmMovement: command(200, request => finance.confirmMovement(request.actorId, request.params.id!, body(request).expectedRevision as number)),
     reverseMovement: command(200, request => { const value = body(request); return finance.reverseMovement(request.actorId, request.params.id!, value.expectedRevision as number, value.reason); }),

@@ -58,6 +58,7 @@ export interface ProjectFinanceRepository {
   movement(id: string): Promise<CashMovement | null>;
   movementByIdempotencyKey(key: string): Promise<CashMovement | null>;
   listMovements(query: CashMovementPageQuery): Promise<FinancePage<CashMovementListItem>>;
+  companyCashTotalsInput(): Promise<{ confirmedReceiptsCents: number; confirmedPaymentsCents: number }>;
   addMovement(movement: NewCashMovement): Promise<CashMovement>;
   transitionMovement(id: string, revision: number, status: "confirmed" | "reversed", at: string, reason?: string): Promise<CashMovement>;
   deleteDraftMovement(id: string, revision: number): Promise<void>;

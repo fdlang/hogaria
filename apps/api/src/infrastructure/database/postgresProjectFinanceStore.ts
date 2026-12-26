@@ -372,6 +372,13 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
   }
   async movement(id: string) { const row = await this.one("SELECT * FROM cash_movements WHERE id=$1", [id]); return row ? this.mapMovement(row) : null; }
   async movementByIdempotencyKey(key: string) { const row = await this.one("SELECT * FROM cash_movements WHERE idempotency_key=$1", [key]); return row ? this.mapMovement(row) : null; }
+  async companyCashTotalsInput() {
+    const row = await this.one(`SELECT
+      COALESCE(SUM(amount_cents) FILTER (WHERE direction='inflow'), 0) AS receipts,
+      COALESCE(SUM(amount_cents) FILTER (WHERE direction='outflow'), 0) AS payments
+      FROM cash_movements WHERE status='confirmed'`, []);
+    return { confirmedReceiptsCents: safeCents(row?.receipts ?? 0), confirmedPaymentsCents: safeCents(row?.payments ?? 0) };
+  }
   async listMovements(query: CashMovementPageQuery) {
     const values: unknown[] = []; const where: string[] = [];
     const add = (value: unknown) => { values.push(value); return `$${values.length}`; };
@@ -692,6 +699,16 @@ export class MemoryProjectFinanceStore implements ProjectFinanceStore {
   }
   async movement(id: string) { return this.movements.get(id) ?? null; }
   async movementByIdempotencyKey(key: string) { return [...this.movements.values()].find(item => item.idempotencyKey === key) ?? null; }
+  async companyCashTotalsInput() {
+    let confirmedReceiptsCents = 0;
+    let confirmedPaymentsCents = 0;
+    for (const movement of this.movements.values()) {
+      if (movement.status !== "confirmed") continue;
+      if (movement.direction === "inflow") confirmedReceiptsCents += movement.amountCents;
+      else confirmedPaymentsCents += movement.amountCents;
+    }
+    return { confirmedReceiptsCents: safeCents(confirmedReceiptsCents), confirmedPaymentsCents: safeCents(confirmedPaymentsCents) };
+  }
   async listMovements(query: CashMovementPageQuery) {
     const search = query.search.toLocaleLowerCase("es");
     const items: CashMovementListItem[] = [...this.movements.values()].filter(item => {

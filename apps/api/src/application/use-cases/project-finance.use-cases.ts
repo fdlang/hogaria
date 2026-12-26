@@ -1,5 +1,6 @@
 import {
   calculateCashAllocation,
+  calculateCompanyCashTotals,
   canRecordDocumentPayment,
   compareProjectCosts,
   calculateProjectFinancialSummary,
@@ -370,6 +371,12 @@ export class ProjectFinanceUseCases {
       ...(partyId ? { partyId } : {}), ...(direction ? { direction } : {}),
       ...(status ? { status } : {}), ...(unallocatedOnly !== undefined ? { unallocatedOnly } : {}),
     });
+  }
+
+  async companyCashTotals(actorId: number) {
+    await this.admin(actorId);
+    const { confirmedReceiptsCents, confirmedPaymentsCents } = await this.store.companyCashTotalsInput();
+    return calculateCompanyCashTotals(confirmedReceiptsCents, confirmedPaymentsCents);
   }
 
   async listAllocations(actorId: number, input: unknown) {

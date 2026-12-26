@@ -196,6 +196,7 @@ function getRuntime(): Promise<Runtime> {
   route("DELETE", "/finance/obligations/:id", req => projectFinance.discardObligation(req as never), { protected: true }),
   route("POST", "/finance/movements", req => projectFinance.createMovement(req as never), { protected: true }),
   route("GET", "/finance/movements", req => projectFinance.listMovements(req as never), { protected: true }),
+  route("GET", "/finance/movements/totals", req => projectFinance.companyCashTotals(req as never), { protected: true }),
   route("POST", "/finance/movements/:id/confirm", req => projectFinance.confirmMovement(req as never), { protected: true }),
   route("POST", "/finance/movements/:id/reverse", req => projectFinance.reverseMovement(req as never), { protected: true }),
   route("DELETE", "/finance/movements/:id", req => projectFinance.discardMovement(req as never), { protected: true }),

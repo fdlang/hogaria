@@ -361,6 +361,19 @@ function MovementsPanel({ api, refreshVersion, onReconcile, onHistory, onReverse
   const [confirmingId, setConfirmingId] = useState<string | null>(null); const [discardingId, setDiscardingId] = useState<string | null>(null); const confirm = useConfirm(); const { push } = useNotifications();
   const deferred = useDeferredValue(search);
   const resource = useResource(signal => api.movements({ page, limit: 20, search: deferred, status, unallocatedOnly: pending || undefined }, signal), [api, page, deferred, status, pending, refreshVersion]);
+  const totals = useResource(signal => api.companyCashTotals(signal), [api, refreshVersion]);
+  const confirmMovement = async (row: CashMovementDTO) => {
+    const accepted = await confirm({ title: "Confirmar movimiento", message: <>El {row.direction === "inflow" ? "cobro" : "pago"} de <strong>{row.partyName}</strong> por <strong>{cents(row.amountCents)}</strong> quedará inmutable. Después podrás conciliarlo con sus documentos.</>, confirmLabel: "Confirmar" });
+    if (!accepted) return;
+    setConfirmingId(row.id);
+    try {
+      await api.confirmMovement(row.id, row.revision);
+      push("Movimiento confirmado.", "success");
+      await Promise.all([resource.refresh(), totals.refresh()]);
+    } catch (cause) {
+      push((cause as { message?: string }).message ?? "No se pudo confirmar.", "error");
+    } finally { setConfirmingId(null); }
+  };
   const lastPage = resource.data?.pages;
   const recoveringPage = !resource.loading && !resource.error && resource.data?.page === page && lastPage !== undefined && page > lastPage;
   useEffect(() => {
@@ -386,7 +399,15 @@ function MovementsPanel({ api, refreshVersion, onReconcile, onHistory, onReverse
     } },
     { key: "status", header: "Estado", render: row => <Badge color={movementStatus[row.status].color}>{movementStatus[row.status].label}</Badge> },
   ];
-  return <ListPanel title="Caja real de la empresa" description="Cobros y pagos realmente registrados. Su conciliación con documentos determina a qué obra afectan." search={search} setSearch={value => { setSearch(value); setPage(1); }} filter={<>
+  return <ListPanel title="Caja real de la empresa" description="Totales de toda la empresa. Los filtros se aplican al listado de movimientos." summary={
+    totals.loading && !totals.data ? <p role="status">Cargando totales de caja…</p> : totals.error
+      ? <div className="finance-error" role="alert"><p>{totals.error}</p><Button small variant="ghost" onClick={() => void totals.refresh()}>Reintentar totales</Button></div>
+      : totals.data && <section className="finance-stat-grid finance-cash-totals" aria-label="Totales de caja">
+        <StatCard label="Cobros confirmados" value={cents(totals.data.confirmedReceiptsCents)} accent="#47715c" />
+        <StatCard label="Pagos confirmados" value={cents(totals.data.confirmedPaymentsCents)} accent="#8b674f" />
+        <StatCard label="Saldo neto de caja" value={cents(totals.data.netCashCents)} hint="Cobros menos pagos registrados" accent={totals.data.netCashCents >= 0 ? "#47715c" : "#a5463e"} />
+      </section>
+  } search={search} setSearch={value => { setSearch(value); setPage(1); }} filter={<>
     <Select aria-label="Estado del movimiento" value={status} disabled={pending} onChange={event => { setStatus(event.target.value as typeof status); setPage(1); }}>
       <option value="">Todos los estados</option><option value="draft">Borrador</option><option value="confirmed">Confirmado</option><option value="reversed">Revertido</option>
     </Select>
@@ -399,7 +420,7 @@ function MovementsPanel({ api, refreshVersion, onReconcile, onHistory, onReverse
     {hasFilters && <Button small variant="ghost" onClick={clearFilters}>Quitar filtros</Button>}
   </>}>
     {resource.error ? <ErrorState message={resource.error} retry={resource.refresh} /> :
-    <DataTable data={resource.data?.items ?? []} columns={columns} rowKey={row => row.id} loading={resource.loading} error={resource.error} emptyMessage={hasFilters ? "No hay movimientos que coincidan con los filtros" : "Aún no hay cobros ni pagos registrados"} actions={row => row.status === "draft" ? <div className="finance-row-actions"><Button small variant="ghost" loading={discardingId === row.id} disabled={confirmingId !== null || discardingId !== null} onClick={async () => { const accepted = await confirm({ title: "Eliminar borrador", message: <>Se eliminará el borrador de <strong>{row.partyName}</strong> por <strong>{cents(row.amountCents)}</strong>. No afectará a la caja porque todavía no está confirmado.</>, confirmLabel: "Eliminar", variant: "danger" }); if (!accepted) return; setDiscardingId(row.id); try { await api.discardMovement(row.id, row.revision); push("Borrador eliminado.", "success"); await resource.refresh(); } catch (cause) { push((cause as { message?: string }).message ?? "No se pudo eliminar.", "error"); } finally { setDiscardingId(null); } }}>Eliminar</Button><Button small loading={confirmingId === row.id} disabled={confirmingId !== null || discardingId !== null} onClick={async () => { const accepted = await confirm({ title: "Confirmar movimiento", message: <>El {row.direction === "inflow" ? "cobro" : "pago"} de <strong>{row.partyName}</strong> por <strong>{cents(row.amountCents)}</strong> quedará inmutable. Después podrás conciliarlo con sus documentos.</>, confirmLabel: "Confirmar" }); if (!accepted) return; setConfirmingId(row.id); try { await api.confirmMovement(row.id, row.revision); push("Movimiento confirmado.", "success"); await resource.refresh(); } catch (cause) { push((cause as { message?: string }).message ?? "No se pudo confirmar.", "error"); } finally { setConfirmingId(null); } }}>Confirmar</Button></div> : row.status === "confirmed" ? <div className="finance-row-actions"><Button small variant="ghost" onClick={() => onHistory(row)}>Histórico</Button>{row.allocatedCents < row.amountCents && <Button small onClick={() => onReconcile(row)}>Conciliar</Button>}{row.allocatedCents === 0 && <Button small variant="ghost" onClick={() => onReverse(row)}>Revertir</Button>}</div> : row.status === "reversed" ? <Button small variant="ghost" onClick={() => onHistory(row)}>Histórico</Button> : undefined} />}
+    <DataTable data={resource.data?.items ?? []} columns={columns} rowKey={row => row.id} loading={resource.loading} error={resource.error} emptyMessage={hasFilters ? "No hay movimientos que coincidan con los filtros" : "Aún no hay cobros ni pagos registrados"} actions={row => row.status === "draft" ? <div className="finance-row-actions"><Button small variant="ghost" loading={discardingId === row.id} disabled={confirmingId !== null || discardingId !== null} onClick={async () => { const accepted = await confirm({ title: "Eliminar borrador", message: <>Se eliminará el borrador de <strong>{row.partyName}</strong> por <strong>{cents(row.amountCents)}</strong>. No afectará a la caja porque todavía no está confirmado.</>, confirmLabel: "Eliminar", variant: "danger" }); if (!accepted) return; setDiscardingId(row.id); try { await api.discardMovement(row.id, row.revision); push("Borrador eliminado.", "success"); await resource.refresh(); } catch (cause) { push((cause as { message?: string }).message ?? "No se pudo eliminar.", "error"); } finally { setDiscardingId(null); } }}>Eliminar</Button><Button small loading={confirmingId === row.id} disabled={confirmingId !== null || discardingId !== null} onClick={() => void confirmMovement(row)}>Confirmar</Button></div> : row.status === "confirmed" ? <div className="finance-row-actions"><Button small variant="ghost" onClick={() => onHistory(row)}>Histórico</Button>{row.allocatedCents < row.amountCents && <Button small onClick={() => onReconcile(row)}>Conciliar</Button>}{row.allocatedCents === 0 && <Button small variant="ghost" onClick={() => onReverse(row)}>Revertir</Button>}</div> : row.status === "reversed" ? <Button small variant="ghost" onClick={() => onHistory(row)}>Histórico</Button> : undefined} />}
     <Pagination value={resource.data} page={page} setPage={setPage} loading={resource.loading} />
   </ListPanel>;
 }
@@ -420,8 +441,8 @@ function PartiesPanel({ api, refreshVersion }: { api: FinanceApi; refreshVersion
   </ListPanel>;
 }
 
-function ListPanel({ title, description, search, setSearch, filter, children }: { title: string; description: string; search: string; setSearch?: (value: string) => void; filter: ReactNode; children: ReactNode }) {
-  return <section><h2 className="finance-section-title">{title}</h2><p className="finance-section-description">{description}</p><div className="private-filter-bar finance-filters">{setSearch && <Input aria-label={`Buscar en ${title}`} placeholder="Buscar por referencia o contraparte…" value={search} onChange={event => setSearch(event.target.value)} />}<div className="finance-filters__options">{filter}</div></div>{children}</section>;
+function ListPanel({ title, description, summary, search, setSearch, filter, children }: { title: string; description: string; summary?: ReactNode; search: string; setSearch?: (value: string) => void; filter: ReactNode; children: ReactNode }) {
+  return <section><h2 className="finance-section-title">{title}</h2><p className="finance-section-description">{description}</p>{summary}<div className="private-filter-bar finance-filters">{setSearch && <Input aria-label={`Buscar en ${title}`} placeholder="Buscar por referencia o contraparte…" value={search} onChange={event => setSearch(event.target.value)} />}<div className="finance-filters__options">{filter}</div></div>{children}</section>;
 }
 function Pagination<T>({ value, page, setPage, loading }: { value: FinancePage<T> | null; page: number; setPage: (page: number) => void; loading: boolean }) {
   if (!value || value.pages <= 1) return null;
