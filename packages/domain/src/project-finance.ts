@@ -147,6 +147,33 @@ export function calculateCompanyCashTotals(confirmedReceiptsCents: number, confi
   };
 }
 
+export interface CashBoxOpening { openingOn: string; openingCents: number; }
+export interface BankAccount extends CashBoxOpening { id: string; name: string; }
+export interface BankAccountTotals extends BankAccount { receiptsCents: number; paymentsCents: number; }
+
+export function canAssignToBankAccount(movement: { status: CashMovementStatus; method: string; occurredOn: string }, openingOn: string): boolean {
+  return movement.status === "confirmed" && ["transfer", "card", "direct_debit", "other"].includes(movement.method) &&
+    movement.occurredOn >= openingOn;
+}
+
+export function calculateBankBalance(openingCents: number, receiptsCents: number, paymentsCents: number): number {
+  assertSafeCalculation(openingCents, "openingCents");
+  assertCents(receiptsCents, "receiptsCents");
+  assertCents(paymentsCents, "paymentsCents");
+  const balance = openingCents + (receiptsCents - paymentsCents);
+  assertSafeCalculation(balance, "bankBalanceCents");
+  return balance;
+}
+
+export function canAssignToCashBox(movement: Pick<CashMovement, "status" | "method" | "occurredOn">, openingOn: string): boolean {
+  return movement.status === "confirmed" && movement.method === "cash" && movement.occurredOn >= openingOn;
+}
+
+export function calculateCashBoxBalance(openingCents: number, receiptsCents: number, paymentsCents: number): number {
+  assertCents(openingCents, "openingCents");
+  return calculateBankBalance(openingCents, receiptsCents, paymentsCents);
+}
+
 export interface CashAllocation {
   id: string;
   idempotencyKey: string;

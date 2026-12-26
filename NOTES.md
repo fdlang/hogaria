@@ -1,7 +1,7 @@
 - Estado: categorías de gasto y comparativa económica por obra implementadas en local, pendientes de publicar.
 - Migraciones pendientes de publicar: `project-finance-due-dates.sql` y `project-finance-expense-reclassifications.sql`.
 - Justificantes: administración sube un original privado a una obra, guarda el desglose y confirma el gasto para incorporarlo al coste real.
-- Caja: Administración registra pagos realizados, totales o parciales, desde Documentos o Pagos pendientes. Hogaria confirma y concilia el movimiento en una operación. Los justificantes enlazan a su documento. Regla `HOG-FIN-019`.
+- Caja: efectivo y cuentas bancarias en local, con apertura verificada y asignación manual. Pendiente aplicar `project-finance-cash-box.sql` y `project-finance-bank-accounts.sql` antes de publicar, verificar saldos contra extractos y abordar traspasos internos. Reglas `HOG-FIN-019` a `HOG-FIN-022`.
 - OCR local: el lector conserva importes legibles en tickets de Obramat con lectura parcial y deja pendientes los importes dudosos. La revisión manual sigue siendo obligatoria.
 - PDF: revisión manual u OpenAI opcional si está configurado; el envío requiere confirmación por archivo.
 - OpenAI: se conserva `OPENAI_API_KEY`; con `EXPENSE_AI_ENABLED=false` queda disponible solo la lectura local para fotos.

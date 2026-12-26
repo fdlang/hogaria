@@ -552,6 +552,22 @@ const RULE_DEFINITIONS = [
     tests: ["packages/domain/src/project-finance.test.ts", "apps/api/src/infrastructure/database/project-finance.migration.test.ts", "apps/web/e2e/finance.browser.ts"],
   },
   {
+    id: "HOG-FIN-021", description: "Administración registra una apertura de caja física y asigna o retira movimientos confirmados en efectivo desde su fecha de apertura. El saldo suma las entradas asignadas y resta las salidas asignadas.", origin: "business", owner: "administracion", reviewedAt: "2026-12-26",
+    assumption: "El importe de apertura corresponde al efectivo contado al inicio de la fecha elegida. Las asignaciones conservan historial; un movimiento revertido deja de computar.",
+    validScale: "Una caja física de empresa en EUR. Validación contable por gestor pendiente.", validFrom: "2026-12-26", validUntil: null, nextReview: "2027-03-26", externalValidation: "gestor",
+    metrics: [metric("cash_box_unassigned_count", "Movimientos elegibles pendientes de asignar a caja", "database")],
+    implementation: ["packages/domain/src/project-finance.ts", "apps/api/database/project-finance-cash-box.sql", "apps/web/src/features/finance/components/CashBoxPanel.tsx"],
+    tests: ["packages/domain/src/project-finance.test.ts", "apps/api/src/application/use-cases/project-finance.use-cases.test.ts", "apps/api/src/infrastructure/database/project-finance.migration.test.ts", "apps/web/e2e/finance.browser.ts"],
+  },
+  {
+    id: "HOG-FIN-022", description: "Administración registra cuentas bancarias con saldo de apertura según extracto. Cada movimiento bancario confirmado puede asignarse a una cuenta o quedar sin asignar. Los cambios conservan su historial.", origin: "business", owner: "administracion", reviewedAt: "2026-12-26",
+    assumption: "El saldo de apertura corresponde al inicio del día y admite descubierto. Cada saldo incorpora los movimientos asignados desde esa fecha. Las reversiones se excluyen del saldo.",
+    validScale: "Varias cuentas en EUR de la misma empresa. Validación contable por gestor pendiente.", validFrom: "2026-12-26", validUntil: null, nextReview: "2027-03-26", externalValidation: "gestor",
+    metrics: [metric("bank_account_recorded_balance", "Saldo registrado por cuenta bancaria", "database")],
+    implementation: ["packages/domain/src/project-finance.ts", "apps/api/database/project-finance-bank-accounts.sql", "apps/web/src/features/finance/components/BankAccountsPanel.tsx"],
+    tests: ["packages/domain/src/project-finance.test.ts", "apps/api/src/application/use-cases/project-finance.use-cases.test.ts", "apps/api/src/infrastructure/database/project-finance.migration.test.ts", "apps/web/e2e/finance.browser.ts"],
+  },
+  {
     id: "HOG-BIL-001", description: "Facturas y cobros usarán estados explícitos y solo transiciones autorizadas cuando se active el módulo.", origin: "legal_fiscal", owner: "administracion", status: "draft",
     blockedReason: "El control económico interno ya persiste obligaciones, movimientos y conciliaciones, pero la emisión de facturas fiscales sigue fuera de alcance hasta la validación del gestor.",
     assumption: "La tesorería interna se mantiene separada de la emisión fiscal de facturas.", validScale: "Una entidad fiscal y pagos en euros; pendiente de validar por gestor antes de activar la facturación fiscal.", validFrom: "2026-09-26", validUntil: null, nextReview: "2027-03-12", externalValidation: "gestor",

@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   calculateCashAllocation,
   calculateCompanyCashTotals,
+  calculateCashBoxBalance,
+  calculateBankBalance,
+  canAssignToBankAccount,
+  canAssignToCashBox,
   canRecordDocumentPayment,
   calculateProjectCashForecast,
   calculateProjectFinancialSummary,
@@ -24,6 +28,25 @@ import {
 } from "./project-finance.js";
 
 describe("project financial governance", () => {
+  it("uses a signed bank opening balance and excludes physical cash, drafts and earlier movements", () => {
+    const opening = "2026-12-10";
+    const movement = { status: "confirmed", method: "card", occurredOn: opening } as const;
+    expect(canAssignToBankAccount(movement, opening)).toBe(true);
+    expect(canAssignToBankAccount({ ...movement, method: "cash" }, opening)).toBe(false);
+    expect(canAssignToBankAccount({ ...movement, status: "draft" }, opening)).toBe(false);
+    expect(canAssignToBankAccount(movement, "2026-12-11")).toBe(false);
+    expect(calculateBankBalance(-2_000, 10_000, 500)).toBe(7_500);
+  });
+  it("uses the opening count and accepts only confirmed cash movements from the opening date", () => {
+    const opening = "2026-12-10";
+    const movement = { status: "confirmed", method: "cash", occurredOn: opening } as const;
+    expect(canAssignToCashBox(movement, opening)).toBe(true);
+    expect(canAssignToCashBox({ ...movement, occurredOn: "2026-12-09" }, opening)).toBe(false);
+    expect(canAssignToCashBox({ ...movement, status: "reversed" }, opening)).toBe(false);
+    expect(canAssignToCashBox({ ...movement, method: "transfer" }, opening)).toBe(false);
+    expect(calculateCashBoxBalance(10000, 2500, 3525)).toBe(8975);
+    expect(calculateCashBoxBalance(0, 0, 1)).toBe(-1);
+  });
   it("calculates company cash in cents, including a negative net balance", () => {
     expect(calculateCompanyCashTotals(1_000, 1_001)).toEqual({
       confirmedReceiptsCents: 1_000, confirmedPaymentsCents: 1_001, netCashCents: -1,

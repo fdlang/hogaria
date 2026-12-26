@@ -7,6 +7,10 @@ DROP TABLE IF EXISTS
   expense_captures,
   financial_attachments,
   cash_allocations,
+  cash_box_assignments,
+  cash_box_opening,
+  treasury_bank_assignments,
+  treasury_bank_accounts,
   cash_movements,
   financial_obligation_due_dates,
   financial_obligations,
@@ -43,6 +47,7 @@ CASCADE;
 DROP FUNCTION IF EXISTS
   validate_financial_attachment(),
   guard_financial_attachment_history(),
+  reject_cash_box_history_rewrite(),
   validate_expense_capture_file(),
   guard_expense_capture_original();
 COMMIT;

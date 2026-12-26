@@ -30,6 +30,15 @@ export interface CashMovementDTO {
   id: string; partyId: string; partyName: string; direction: "inflow" | "outflow"; occurredOn: string;
   amountCents: number; allocatedCents: number; method: string; reference: string | null;
   status: MovementStatus; revision: number; createdAt: string;
+  cashBoxRevision?: number; cashBoxAssigned?: boolean;
+  bankAssignmentRevision?: number; bankAccountId?: string | null;
+}
+export interface CashBoxDTO {
+  openingOn: string; openingCents: number; receiptsCents: number; paymentsCents: number; unassignedCount: number; balanceCents: number;
+}
+export interface BankAccountDTO {
+  id: string; name: string; openingOn: string; openingCents: number;
+  receiptsCents: number; paymentsCents: number; balanceCents: number;
 }
 export interface ProjectFinancialSummaryDTO {
   contractedRevenueCents: number; receivableCents: number; customerCreditCents: number;
@@ -123,7 +132,18 @@ function obligation(value: unknown): value is FinancialObligationDTO {
 function movement(value: unknown): value is CashMovementDTO {
   return isRecord(value) && typeof value.id === "string" && typeof value.partyId === "string" && typeof value.partyName === "string" &&
     ["inflow", "outflow"].includes(String(value.direction)) && typeof value.occurredOn === "string" && integer(value.amountCents) && integer(value.allocatedCents) &&
-    typeof value.method === "string" && nullableString(value.reference) && MOVEMENT_STATUSES.includes(value.status as MovementStatus) && integer(value.revision) && typeof value.createdAt === "string";
+    typeof value.method === "string" && nullableString(value.reference) && MOVEMENT_STATUSES.includes(value.status as MovementStatus) && integer(value.revision) && typeof value.createdAt === "string" &&
+    (value.cashBoxRevision === undefined || (integer(value.cashBoxRevision) && value.cashBoxRevision >= 0)) &&
+    (value.cashBoxAssigned === undefined || typeof value.cashBoxAssigned === "boolean") &&
+    (value.bankAssignmentRevision === undefined || (integer(value.bankAssignmentRevision) && value.bankAssignmentRevision >= 0)) &&
+    (value.bankAccountId === undefined || nullableString(value.bankAccountId));
+}
+function bankAccount(value: unknown): value is BankAccountDTO {
+  return isRecord(value) && typeof value.id === "string" && typeof value.name === "string" &&
+    typeof value.openingOn === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.openingOn) &&
+    integer(value.openingCents) && integer(value.receiptsCents) && value.receiptsCents >= 0 &&
+    integer(value.paymentsCents) && value.paymentsCents >= 0 && integer(value.balanceCents) &&
+    value.balanceCents === value.openingCents + (value.receiptsCents - value.paymentsCents);
 }
 function nullableInteger(value: unknown): value is number | null { return value === null || integer(value); }
 function costPlanEntry(value: unknown): value is CostPlanEntryDTO {
@@ -244,6 +264,37 @@ export class FinanceApi {
       throw new ApiContractError("los totales de caja");
     }
     return { confirmedReceiptsCents, confirmedPaymentsCents, netCashCents };
+  }
+  async cashBox(signal?: AbortSignal): Promise<CashBoxDTO | null> {
+    const result = await this.http.get("/finance/cash-box", signal);
+    if (isRecord(result) && result.box === null) return null;
+    if (!isRecord(result) || !isRecord(result.box)) throw new ApiContractError("la caja de efectivo");
+    const { openingOn, openingCents, receiptsCents, paymentsCents, unassignedCount, balanceCents } = result.box;
+    if (typeof openingOn !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(openingOn) ||
+      !integer(openingCents) || openingCents < 0 || !integer(receiptsCents) || receiptsCents < 0 ||
+      !integer(paymentsCents) || paymentsCents < 0 || !integer(unassignedCount) || unassignedCount < 0 || !integer(balanceCents)) {
+      throw new ApiContractError("la caja de efectivo");
+    }
+    return { openingOn, openingCents, receiptsCents, paymentsCents, unassignedCount, balanceCents };
+  }
+  async openCashBox(openingOn: string, openingCents: number): Promise<void> {
+    await this.http.post("/finance/cash-box/open", { openingOn, openingCents });
+  }
+  async assignCashBoxMovement(item: CashMovementDTO, assigned: boolean): Promise<void> {
+    await this.http.post(`/finance/movements/${encodeURIComponent(item.id)}/cash-box`, { assigned, expectedRevision: item.cashBoxRevision ?? 0 });
+  }
+  async bankAccounts(signal?: AbortSignal): Promise<BankAccountDTO[]> {
+    const result = await this.http.get("/finance/bank-accounts", signal);
+    if (!Array.isArray(result) || !result.every(bankAccount)) throw new ApiContractError("las cuentas bancarias");
+    return result;
+  }
+  async openBankAccount(account: Pick<BankAccountDTO, "id" | "name" | "openingOn" | "openingCents">): Promise<void> {
+    await this.http.post("/finance/bank-accounts", account);
+  }
+  async assignBankMovement(item: CashMovementDTO, accountId: string | null): Promise<void> {
+    await this.http.post(`/finance/movements/${encodeURIComponent(item.id)}/bank-account`, {
+      accountId, expectedRevision: item.bankAssignmentRevision ?? 0,
+    });
   }
   async projectSummary(projectId: number, signal?: AbortSignal): Promise<ProjectFinancialSummaryDTO> { return summary(await this.http.get(`/finance/projects/${projectId}/summary`, signal)); }
   async contractCoverage(projectId: number, signal?: AbortSignal): Promise<ContractCoverageDTO> { return contractCoverage(await this.http.get(`/finance/projects/${projectId}/contract-coverage`, signal)); }

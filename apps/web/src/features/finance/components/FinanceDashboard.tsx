@@ -1,5 +1,5 @@
 import { Fragment, useDeferredValue, useEffect, useMemo, useState, type ReactNode } from "react";
-import { calculateProjectCashForecast, canRecordDocumentPayment, cashDueStatus } from "@reformapro/domain";
+import { calculateProjectCashForecast, canAssignToBankAccount, canRecordDocumentPayment, cashDueStatus } from "@reformapro/domain";
 import type { ProjectsApi, ProjectDTO } from "@/features/projects/api/projects.api";
 import type { SalesApi } from "@/features/sales/api/sales.api";
 import type { FilesApi } from "@/features/files/api/files.api";
@@ -24,6 +24,8 @@ import { ExpenseCapturePanel } from "./ExpenseCapturePanel";
 import { CostComparisonPanel } from "./CostComparisonPanel";
 import { DueDateModal } from "./DueDateModal";
 import { DocumentPaymentModal } from "./DocumentPaymentModal";
+import { CashBoxPanel } from "./CashBoxPanel";
+import { BankAccountsPanel, BankAssignmentModal } from "./BankAccountsPanel";
 
 const projectTabs: ReadonlyArray<readonly [FinanceTab, string]> = [["summary", "Resumen"], ["forecast", "Previsión de caja"], ["cost-plan", "Plan de costes"], ["obligations", "Documentos"]];
 const globalTabs: ReadonlyArray<readonly [FinanceTab, string]> = [["movements", "Caja real"], ["parties", "Contrapartes"]];
@@ -362,6 +364,23 @@ function MovementsPanel({ api, refreshVersion, onReconcile, onHistory, onReverse
   const deferred = useDeferredValue(search);
   const resource = useResource(signal => api.movements({ page, limit: 20, search: deferred, status, unallocatedOnly: pending || undefined }, signal), [api, page, deferred, status, pending, refreshVersion]);
   const totals = useResource(signal => api.companyCashTotals(signal), [api, refreshVersion]);
+  const cashBox = useResource(signal => api.cashBox(signal), [api, refreshVersion]);
+  const bankAccounts = useResource(signal => api.bankAccounts(signal), [api, refreshVersion]);
+  const [bankMovement, setBankMovement] = useState<CashMovementDTO | null>(null);
+  const [assigningId, setAssigningId] = useState<string | null>(null);
+  const assignToCashBox = async (item: CashMovementDTO) => {
+    const assigned = !item.cashBoxAssigned;
+    setAssigningId(item.id);
+    try {
+      await api.assignCashBoxMovement(item, assigned);
+      push(assigned ? "Movimiento asignado a la caja de efectivo." : "Movimiento retirado de la caja de efectivo.", "success");
+    } catch (cause) {
+      push((cause as { message?: string }).message ?? "No se pudo actualizar la asignación.", "error");
+    } finally {
+      await Promise.all([resource.refresh(), cashBox.refresh()]);
+      setAssigningId(null);
+    }
+  };
   const confirmMovement = async (row: CashMovementDTO) => {
     const accepted = await confirm({ title: "Confirmar movimiento", message: <>El {row.direction === "inflow" ? "cobro" : "pago"} de <strong>{row.partyName}</strong> por <strong>{cents(row.amountCents)}</strong> quedará inmutable. Después podrás conciliarlo con sus documentos.</>, confirmLabel: "Confirmar" });
     if (!accepted) return;
@@ -369,7 +388,7 @@ function MovementsPanel({ api, refreshVersion, onReconcile, onHistory, onReverse
     try {
       await api.confirmMovement(row.id, row.revision);
       push("Movimiento confirmado.", "success");
-      await Promise.all([resource.refresh(), totals.refresh()]);
+      await Promise.all([resource.refresh(), totals.refresh(), cashBox.refresh(), bankAccounts.refresh()]);
     } catch (cause) {
       push((cause as { message?: string }).message ?? "No se pudo confirmar.", "error");
     } finally { setConfirmingId(null); }
@@ -398,16 +417,37 @@ function MovementsPanel({ api, refreshVersion, onReconcile, onHistory, onReverse
         <small className="finance-cell-note">Pendiente {cents(remaining)}</small></>;
     } },
     { key: "status", header: "Estado", render: row => <Badge color={movementStatus[row.status].color}>{movementStatus[row.status].label}</Badge> },
+    { key: "treasury-account", header: "Cuenta", render: row => {
+      if (row.method !== "cash") {
+        if (row.status !== "confirmed" || !bankAccounts.data || bankAccounts.error) return "—";
+        const account = bankAccounts.data.find(item => item.id === row.bankAccountId);
+        const eligible = bankAccounts.data.some(item => canAssignToBankAccount(row, item.openingOn));
+        return <><small className="finance-cell-note">{account?.name ?? "Sin cuenta bancaria"}</small>
+          {eligible && <Button small variant="ghost" aria-label={`Asignar cuenta bancaria: ${row.reference ?? row.partyName}`}
+            onClick={() => setBankMovement(row)}>{account ? "Cambiar cuenta" : "Asignar cuenta"}</Button>}</>;
+      }
+      if (!cashBox.data || cashBox.error || row.method !== "cash" || row.status !== "confirmed") return "—";
+      if (row.occurredOn < cashBox.data.openingOn) return "Anterior a la apertura";
+      return <><small className="finance-cell-note">{row.cashBoxAssigned ? "Caja de efectivo" : "Efectivo sin asignar"}</small>
+        <Button small variant="ghost" loading={assigningId === row.id} disabled={assigningId !== null}
+          aria-label={`${row.cashBoxAssigned ? "Quitar de efectivo" : "Asignar a efectivo"}: ${row.reference ?? row.partyName}`}
+          onClick={() => void assignToCashBox(row)}>{row.cashBoxAssigned ? "Quitar de efectivo" : "Asignar a efectivo"}</Button></>;
+    } },
   ];
-  return <ListPanel title="Caja real de la empresa" description="Totales de toda la empresa. Los filtros se aplican al listado de movimientos." summary={
-    totals.loading && !totals.data ? <p role="status">Cargando totales de caja…</p> : totals.error
+  return <ListPanel title="Caja real de la empresa" description="Totales de toda la empresa. Los filtros se aplican al listado de movimientos." summary={<>
+    {totals.loading && !totals.data ? <p role="status">Cargando totales de caja…</p> : totals.error
       ? <div className="finance-error" role="alert"><p>{totals.error}</p><Button small variant="ghost" onClick={() => void totals.refresh()}>Reintentar totales</Button></div>
       : totals.data && <section className="finance-stat-grid finance-cash-totals" aria-label="Totales de caja">
         <StatCard label="Cobros confirmados" value={cents(totals.data.confirmedReceiptsCents)} accent="#47715c" />
         <StatCard label="Pagos confirmados" value={cents(totals.data.confirmedPaymentsCents)} accent="#8b674f" />
         <StatCard label="Saldo neto de caja" value={cents(totals.data.netCashCents)} hint="Cobros menos pagos registrados" accent={totals.data.netCashCents >= 0 ? "#47715c" : "#a5463e"} />
-      </section>
-  } search={search} setSearch={value => { setSearch(value); setPage(1); }} filter={<>
+      </section>}
+    <CashBoxPanel api={api} resource={cashBox} />
+    <BankAccountsPanel api={api} resource={bankAccounts} />
+    {bankMovement && bankAccounts.data && <BankAssignmentModal api={api} item={bankMovement} accounts={bankAccounts.data}
+      onClose={() => { setBankMovement(null); void resource.refresh(); }}
+      onUpdated={() => { setBankMovement(null); void resource.refresh(); void bankAccounts.refresh(); push("Cuenta bancaria actualizada.", "success"); }} />}
+  </>} search={search} setSearch={value => { setSearch(value); setPage(1); }} filter={<>
     <Select aria-label="Estado del movimiento" value={status} disabled={pending} onChange={event => { setStatus(event.target.value as typeof status); setPage(1); }}>
       <option value="">Todos los estados</option><option value="draft">Borrador</option><option value="confirmed">Confirmado</option><option value="reversed">Revertido</option>
     </Select>

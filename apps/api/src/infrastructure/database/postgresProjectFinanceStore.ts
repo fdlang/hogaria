@@ -1,6 +1,8 @@
 import type { Pool, PoolClient, QueryResult } from "pg";
 import type {
   CashAllocation,
+  CashBoxOpening,
+  BankAccount,
   CashMovement,
   CostComparisonAmount,
   ExpenseReviewLine,
@@ -11,7 +13,7 @@ import type {
   FinancialParty,
   ProjectFinancialSummaryInput,
 } from "@reformapro/domain";
-import { expenseNetCosts } from "@reformapro/domain";
+import { canAssignToBankAccount, canAssignToCashBox, expenseNetCosts } from "@reformapro/domain";
 import { ConflictError } from "@reformapro/domain/errors";
 import type {
   NewCashAllocation,
@@ -379,6 +381,81 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
       FROM cash_movements WHERE status='confirmed'`, []);
     return { confirmedReceiptsCents: safeCents(row?.receipts ?? 0), confirmedPaymentsCents: safeCents(row?.payments ?? 0) };
   }
+  async cashBoxOpening() {
+    const row = await this.one("SELECT opening_on, opening_cents FROM cash_box_opening", []);
+    return row && { openingOn: dateOnly(row.opening_on), openingCents: safeCents(row.opening_cents) };
+  }
+  async cashBoxInput() {
+    const row = await this.one(`SELECT opening.opening_on, opening.opening_cents,
+      COALESCE(SUM(m.amount_cents) FILTER (WHERE latest.assigned AND m.direction='inflow'), 0) AS receipts,
+      COALESCE(SUM(m.amount_cents) FILTER (WHERE latest.assigned AND m.direction='outflow'), 0) AS payments,
+      COUNT(m.id) FILTER (WHERE latest.assigned IS NOT TRUE) AS unassigned
+      FROM cash_box_opening opening
+      LEFT JOIN cash_movements m ON m.method='cash' AND m.status='confirmed' AND m.occurred_on>=opening.opening_on
+      LEFT JOIN LATERAL (SELECT assigned FROM cash_box_assignments WHERE movement_id=m.id ORDER BY revision DESC LIMIT 1) latest ON TRUE
+      GROUP BY opening.opening_on, opening.opening_cents`, []);
+    return row && { openingOn: dateOnly(row.opening_on), openingCents: safeCents(row.opening_cents),
+      receiptsCents: safeCents(row.receipts), paymentsCents: safeCents(row.payments), unassignedCount: safeCents(row.unassigned) };
+  }
+  async openCashBox(opening: CashBoxOpening, actorId: number) {
+    const inserted = await this.writeOne(`INSERT INTO cash_box_opening(opening_on,opening_cents,created_by)
+      VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING singleton`, [opening.openingOn, opening.openingCents, actorId], "No se pudo abrir la caja");
+    if (inserted) return;
+    const existing = await this.cashBoxOpening();
+    if (existing?.openingOn !== opening.openingOn || existing.openingCents !== opening.openingCents) throw new ConflictError("La caja ya tiene un saldo de apertura");
+  }
+  async lockCashBoxMovement(id: string) {
+    await this.db.query("SELECT id FROM cash_movements WHERE id=$1 FOR UPDATE", [id]);
+  }
+  async cashBoxAssignment(id: string) {
+    const row = await this.one("SELECT revision, assigned FROM cash_box_assignments WHERE movement_id=$1 ORDER BY revision DESC LIMIT 1", [id]);
+    return { revision: Number(row?.revision ?? 0), assigned: row?.assigned === true };
+  }
+  async addCashBoxAssignment(id: string, revision: number, assigned: boolean, actorId: number) {
+    await this.writeOne(`INSERT INTO cash_box_assignments(movement_id,revision,assigned,changed_by)
+      VALUES($1,$2,$3,$4) RETURNING revision`, [id, revision, assigned, actorId], "La asignación a caja ha cambiado");
+  }
+  private mapBankAccount(row: Row): BankAccount {
+    return { id: String(row.id), name: String(row.name), openingOn: dateOnly(row.opening_on), openingCents: safeCents(row.opening_cents) };
+  }
+  async bankAccounts() {
+    const result = await this.db.query(`WITH latest AS (
+      SELECT DISTINCT ON (movement_id) movement_id, account_id
+      FROM treasury_bank_assignments ORDER BY movement_id, revision DESC
+    )
+    SELECT account.*,
+      COALESCE(SUM(m.amount_cents) FILTER (WHERE m.direction='inflow'), 0) AS receipts,
+      COALESCE(SUM(m.amount_cents) FILTER (WHERE m.direction='outflow'), 0) AS payments
+    FROM treasury_bank_accounts account
+    LEFT JOIN latest ON latest.account_id=account.id
+    LEFT JOIN cash_movements m ON m.id=latest.movement_id AND m.status='confirmed'
+      AND m.method<>'cash' AND m.occurred_on>=account.opening_on
+    GROUP BY account.id ORDER BY lower(account.name), account.id`) as QueryResult<Row>;
+    return result.rows.map(row => ({ ...this.mapBankAccount(row), receiptsCents: safeCents(row.receipts), paymentsCents: safeCents(row.payments) }));
+  }
+  async bankAccount(id: string) {
+    const row = await this.one("SELECT * FROM treasury_bank_accounts WHERE id=$1", [id]);
+    return row && this.mapBankAccount(row);
+  }
+  async addBankAccount(account: BankAccount, actorId: number) {
+    const row = await this.writeOne(`INSERT INTO treasury_bank_accounts(id,name,opening_on,opening_cents,created_by)
+      VALUES($1,$2,$3,$4,$5) ON CONFLICT(id) DO NOTHING RETURNING id`,
+      [account.id, account.name, account.openingOn, account.openingCents, actorId], "Ya existe una cuenta con ese nombre");
+    if (row) return;
+    const current = await this.one("SELECT * FROM treasury_bank_accounts WHERE id=$1", [account.id]);
+    if (!current || Number(current.created_by) !== actorId || current.name !== account.name ||
+      dateOnly(current.opening_on) !== account.openingOn || safeCents(current.opening_cents) !== account.openingCents) {
+      throw new ConflictError("La apertura ya se registró con otros datos");
+    }
+  }
+  async bankAssignment(id: string) {
+    const row = await this.one("SELECT revision,account_id FROM treasury_bank_assignments WHERE movement_id=$1 ORDER BY revision DESC LIMIT 1", [id]);
+    return { revision: Number(row?.revision ?? 0), accountId: row?.account_id == null ? null : String(row.account_id) };
+  }
+  async addBankAssignment(id: string, revision: number, accountId: string | null, actorId: number) {
+    await this.writeOne(`INSERT INTO treasury_bank_assignments(movement_id,revision,account_id,changed_by)
+      VALUES($1,$2,$3,$4) RETURNING revision`, [id, revision, accountId, actorId], "La cuenta del movimiento ha cambiado");
+  }
   async listMovements(query: CashMovementPageQuery) {
     const values: unknown[] = []; const where: string[] = [];
     const add = (value: unknown) => { values.push(value); return `$${values.length}`; };
@@ -391,9 +468,14 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
     const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
     const count = await this.one(`SELECT COUNT(*)::int total FROM cash_movements m ${joins} ${clause}`, values);
     const offset = add((query.page - 1) * query.limit); const limit = add(query.limit);
-    const result = await this.db.query(`SELECT m.*,p.name party_name,COALESCE(a.allocated_cents,0) allocated_cents FROM cash_movements m ${joins} ${clause}
+    const result = await this.db.query(`SELECT m.*,p.name party_name,COALESCE(a.allocated_cents,0) allocated_cents,
+      box.revision cash_box_revision,box.assigned cash_box_assigned,bank.revision bank_revision,bank.account_id bank_account_id FROM cash_movements m ${joins}
+      LEFT JOIN LATERAL (SELECT revision, assigned FROM cash_box_assignments WHERE movement_id=m.id ORDER BY revision DESC LIMIT 1) box ON TRUE
+      LEFT JOIN LATERAL (SELECT revision, account_id FROM treasury_bank_assignments WHERE movement_id=m.id ORDER BY revision DESC LIMIT 1) bank ON TRUE ${clause}
       ORDER BY m.occurred_on DESC,m.created_at DESC,m.id DESC OFFSET ${offset} LIMIT ${limit}`, values) as QueryResult<Row>;
-    const items: CashMovementListItem[] = result.rows.map(row => ({ ...this.mapMovement(row), partyName: String(row.party_name), allocatedCents: safeCents(row.allocated_cents) }));
+    const items: CashMovementListItem[] = result.rows.map(row => ({ ...this.mapMovement(row), partyName: String(row.party_name), allocatedCents: safeCents(row.allocated_cents),
+      cashBoxRevision: Number(row.cash_box_revision ?? 0), cashBoxAssigned: row.cash_box_assigned === true,
+      bankAssignmentRevision: Number(row.bank_revision ?? 0), bankAccountId: row.bank_account_id == null ? null : String(row.bank_account_id) }));
     return this.page(items, Number(count?.total ?? 0), query.page, query.limit);
   }
   async addMovement(value: NewCashMovement) {
@@ -508,6 +590,10 @@ export class PostgresProjectFinanceStore extends PgProjectFinanceRepository impl
 }
 
 export class MemoryProjectFinanceStore implements ProjectFinanceStore {
+  private accounts = new Map<string, BankAccount & { actorId: number }>();
+  private bankAssignments = new Map<string, { revision: number; accountId: string | null }>();
+  private boxOpening: CashBoxOpening | null = null;
+  private boxAssignments = new Map<string, { revision: number; assigned: boolean }>();
   private readonly dueDates = new Map<string, { dueOn: string | null; dueDateRevision: number }[]>();
 
   async recordDueDate(input: { id: string; projectId: number; revision: number; dueOn: string | null; actorId: number }) {
@@ -709,6 +795,62 @@ export class MemoryProjectFinanceStore implements ProjectFinanceStore {
     }
     return { confirmedReceiptsCents: safeCents(confirmedReceiptsCents), confirmedPaymentsCents: safeCents(confirmedPaymentsCents) };
   }
+  async cashBoxOpening() { return this.boxOpening; }
+  async cashBoxInput() {
+    const opening = this.boxOpening;
+    if (!opening) return null;
+    let receiptsCents = 0, paymentsCents = 0, unassignedCount = 0;
+    for (const movement of this.movements.values()) {
+      if (!canAssignToCashBox(movement, opening.openingOn)) continue;
+      if (!this.boxAssignments.get(movement.id)?.assigned) unassignedCount++;
+      else if (movement.direction === "inflow") receiptsCents += movement.amountCents;
+      else paymentsCents += movement.amountCents;
+    }
+    return { ...opening, receiptsCents, paymentsCents, unassignedCount };
+  }
+  async openCashBox(opening: CashBoxOpening, _actorId: number) {
+    if (this.boxOpening && (this.boxOpening.openingOn !== opening.openingOn || this.boxOpening.openingCents !== opening.openingCents)) {
+      throw new ConflictError("La caja ya tiene un saldo de apertura");
+    }
+    this.boxOpening ??= { ...opening };
+  }
+  async lockCashBoxMovement(_id: string) {}
+  async cashBoxAssignment(id: string) { return this.boxAssignments.get(id) ?? { revision: 0, assigned: false }; }
+  async addCashBoxAssignment(id: string, revision: number, assigned: boolean, _actorId: number) {
+    if (revision !== (this.boxAssignments.get(id)?.revision ?? 0) + 1) throw new ConflictError("La asignación ha cambiado");
+    this.boxAssignments.set(id, { revision, assigned });
+  }
+  async bankAccounts() {
+    const accounts = [...this.accounts.values()].sort((a, b) => a.name.localeCompare(b.name, "es"));
+    return accounts.map(({ id, name, openingOn, openingCents }) => {
+      let receiptsCents = 0;
+      let paymentsCents = 0;
+      for (const movement of this.movements.values()) {
+        if (this.bankAssignments.get(movement.id)?.accountId !== id || !canAssignToBankAccount(movement, openingOn)) continue;
+        if (movement.direction === "inflow") receiptsCents += movement.amountCents;
+        else paymentsCents += movement.amountCents;
+      }
+      return { id, name, openingOn, openingCents, receiptsCents, paymentsCents };
+    });
+  }
+  async bankAccount(id: string) { return this.accounts.get(id) ?? null; }
+  async addBankAccount(account: BankAccount, actorId: number) {
+    const existing = this.accounts.get(account.id);
+    if (existing) {
+      if (existing.actorId === actorId && existing.name === account.name && existing.openingOn === account.openingOn &&
+        existing.openingCents === account.openingCents) return;
+      throw new ConflictError("La apertura ya se registró con otros datos");
+    }
+    if ([...this.accounts.values()].some(item => item.name.toLowerCase() === account.name.toLowerCase())) {
+      throw new ConflictError("Ya existe una cuenta con ese nombre");
+    }
+    this.accounts.set(account.id, { ...account, actorId });
+  }
+  async bankAssignment(id: string) { return this.bankAssignments.get(id) ?? { revision: 0, accountId: null }; }
+  async addBankAssignment(id: string, revision: number, accountId: string | null, _actorId: number) {
+    if (revision !== (this.bankAssignments.get(id)?.revision ?? 0) + 1) throw new ConflictError("La cuenta del movimiento ha cambiado");
+    this.bankAssignments.set(id, { revision, accountId });
+  }
   async listMovements(query: CashMovementPageQuery) {
     const search = query.search.toLocaleLowerCase("es");
     const items: CashMovementListItem[] = [...this.movements.values()].filter(item => {
@@ -717,7 +859,9 @@ export class MemoryProjectFinanceStore implements ProjectFinanceStore {
         (!query.partyId || item.partyId === query.partyId) && (!query.direction || item.direction === query.direction) &&
         (!query.status || item.status === query.status) && (!query.unallocatedOnly || (item.status === "confirmed" && allocatedCents < item.amountCents));
     }).sort((a, b) => b.occurredOn.localeCompare(a.occurredOn) || b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
-      .map(item => ({ ...item, partyName: this.parties.get(item.partyId)?.name ?? "", allocatedCents: this.allocated("cashMovementId", item.id) }));
+      .map(item => ({ ...item, partyName: this.parties.get(item.partyId)?.name ?? "", allocatedCents: this.allocated("cashMovementId", item.id),
+        cashBoxRevision: this.boxAssignments.get(item.id)?.revision ?? 0, cashBoxAssigned: this.boxAssignments.get(item.id)?.assigned ?? false,
+        bankAssignmentRevision: this.bankAssignments.get(item.id)?.revision ?? 0, bankAccountId: this.bankAssignments.get(item.id)?.accountId ?? null }));
     return this.page(items, query.page, query.limit);
   }
   async addMovement(value: NewCashMovement) {

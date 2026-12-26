@@ -241,6 +241,17 @@ describe("project finance migration", () => {
 
     const store = new PostgresProjectFinanceStore(adapter as unknown as Pool);
     await expect(store.companyCashTotalsInput()).resolves.toEqual({ confirmedReceiptsCents: 10_000, confirmedPaymentsCents: 0 });
+    const bank = { id: "00000000-0000-4000-8000-000000000058", name: "Banco principal", openingOn: "2026-12-11", openingCents: -100 };
+    const bankMovement = "00000000-0000-4000-8000-000000000003";
+    await store.addBankAccount(bank, 1);
+    await store.addBankAccount(bank, 1);
+    await expect(store.addBankAccount({ ...bank, id: "00000000-0000-4000-8000-000000000059" }, 1)).rejects.toBeInstanceOf(ConflictError);
+    await store.addBankAssignment(bankMovement, 1, bank.id, 1);
+    await expect(store.bankAccounts()).resolves.toEqual([{ ...bank, receiptsCents: 10_000, paymentsCents: 0 }]);
+    await expect(store.listMovements({ page: 1, limit: 1, search: "test-receipt-1" })).resolves.toMatchObject({
+      items: [{ bankAccountId: bank.id, bankAssignmentRevision: 1 }],
+    });
+    await expect(database.query("DELETE FROM treasury_bank_assignments")).rejects.toThrow("inmutable");
     const captures = new PostgresExpenseCaptureStore(adapter as unknown as Pool);
     const fingerprint = "a".repeat(64);
     await database.query("INSERT INTO project_files(id,project_id,payload) VALUES(902,1,$1)", [{
@@ -443,7 +454,26 @@ describe("project finance migration", () => {
       attachmentId: "00000000-0000-4000-8000-000000000098", at: "2026-12-24T10:00:00.000Z",
     };
     const beforeExpense = await store.summaryInput(1);
+    await expect(store.bankAccounts()).resolves.toEqual([{ ...bank, receiptsCents: 0, paymentsCents: 0 }]);
     await expect(store.companyCashTotalsInput()).resolves.toEqual({ confirmedReceiptsCents: 0, confirmedPaymentsCents: 0 });
+    const cashId = "00000000-0000-4000-8000-000000000057";
+    await store.openCashBox({ openingOn: "2026-12-24", openingCents: 5000 }, 1);
+    await store.addMovement({ id: cashId, partyId: "00000000-0000-4000-8000-000000000007", direction: "outflow",
+      occurredOn: "2026-12-24", amountCents: 1525, currency: "EUR", method: "cash", reference: "TICKET EFECTIVO",
+      status: "draft", idempotencyKey: "test-cash-box-payment", createdBy: 1 });
+    await store.transitionMovement(cashId, 1, "confirmed", "2026-12-24T10:00:00.000Z");
+    await expect(store.cashBoxInput()).resolves.toMatchObject({ openingCents: 5000, paymentsCents: 0, unassignedCount: 1 });
+    await store.addCashBoxAssignment(cashId, 1, true, 1);
+    await expect(store.cashBoxInput()).resolves.toMatchObject({ paymentsCents: 1525, unassignedCount: 0 });
+    await expect(store.listMovements({ page: 1, limit: 1, search: "TICKET EFECTIVO" })).resolves.toMatchObject({
+      items: [{ id: cashId, cashBoxRevision: 1, cashBoxAssigned: true }],
+    });
+    await store.addCashBoxAssignment(cashId, 2, false, 1);
+    await expect(store.cashBoxInput()).resolves.toMatchObject({ paymentsCents: 0, unassignedCount: 1 });
+    await store.addCashBoxAssignment(cashId, 3, true, 1);
+    await store.transitionMovement(cashId, 2, "reversed", "2026-12-24T10:01:00.000Z", "Movimiento de prueba");
+    await expect(store.cashBoxInput()).resolves.toMatchObject({ paymentsCents: 0, unassignedCount: 0 });
+    await expect(database.query("DELETE FROM cash_box_assignments")).rejects.toThrow("inmutable");
     await store.transitionMovement("00000000-0000-4000-8000-000000000014", 1, "confirmed", "2026-12-24T10:00:00.000Z");
     await expect(store.companyCashTotalsInput()).resolves.toEqual({ confirmedReceiptsCents: 0, confirmedPaymentsCents: 1_000 });
     await store.transitionMovement("00000000-0000-4000-8000-000000000014", 2, "reversed", "2026-12-24T10:01:00.000Z", "Movimiento de prueba");

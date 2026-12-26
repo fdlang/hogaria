@@ -1,6 +1,10 @@
 import {
   calculateCashAllocation,
   calculateCompanyCashTotals,
+  calculateCashBoxBalance,
+  calculateBankBalance,
+  canAssignToBankAccount,
+  canAssignToCashBox,
   canRecordDocumentPayment,
   compareProjectCosts,
   calculateProjectFinancialSummary,
@@ -377,6 +381,85 @@ export class ProjectFinanceUseCases {
     await this.admin(actorId);
     const { confirmedReceiptsCents, confirmedPaymentsCents } = await this.store.companyCashTotalsInput();
     return calculateCompanyCashTotals(confirmedReceiptsCents, confirmedPaymentsCents);
+  }
+
+  async cashBox(actorId: number) {
+    await this.admin(actorId);
+    const box = await this.store.cashBoxInput();
+    return box && { ...box, balanceCents: calculateCashBoxBalance(box.openingCents, box.receiptsCents, box.paymentsCents) };
+  }
+
+  async openCashBox(actorId: number, input: unknown) {
+    const actor = await this.admin(actorId);
+    const value = record(input);
+    const openingOn = localDate(value.openingOn, "openingOn");
+    const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Madrid" }).format(this.clock());
+    if (openingOn > today) throw new ValidationError("La fecha de apertura no puede ser futura", "openingOn");
+    await this.store.openCashBox({ openingOn, openingCents: cents(value.openingCents, "openingCents") }, actor.id);
+  }
+
+  async assignCashBoxMovement(actorId: number, id: string, input: unknown) {
+    const actor = await this.admin(actorId);
+    const movementId = uuid(id, "movementId");
+    const value = record(input);
+    const expectedRevision = value.expectedRevision === 0 ? 0 : revision(value.expectedRevision);
+    if (typeof value.assigned !== "boolean") throw new ValidationError("Indica si el movimiento pertenece a la caja", "assigned");
+    const assigned = value.assigned;
+    await this.store.transaction(async repository => {
+      await repository.lockCashBoxMovement(movementId);
+      const movement = await repository.movement(movementId);
+      if (!movement) throw new NotFoundError("Movimiento financiero");
+      const opening = await repository.cashBoxOpening();
+      if (!opening || !canAssignToCashBox(movement, opening.openingOn)) throw new ConflictError("El movimiento no está disponible para esta caja");
+      const current = await repository.cashBoxAssignment(movementId);
+      if (current.revision === expectedRevision + 1 && current.assigned === assigned) return;
+      if (current.revision !== expectedRevision) throw new ConflictError("La asignación ha cambiado. Actualiza Caja real.");
+      if (current.assigned !== assigned) await repository.addCashBoxAssignment(movementId, expectedRevision + 1, assigned, actor.id);
+    });
+  }
+
+  async listBankAccounts(actorId: number) {
+    await this.admin(actorId);
+    const accounts = await this.store.bankAccounts();
+    return accounts.map(account => ({ ...account, balanceCents: calculateBankBalance(account.openingCents, account.receiptsCents, account.paymentsCents) }));
+  }
+
+  async openBankAccount(actorId: number, input: unknown) {
+    const actor = await this.admin(actorId);
+    const value = record(input);
+    const id = uuid(value.id, "id").toLowerCase();
+    const name = text(value.name, "name", 100);
+    const openingOn = localDate(value.openingOn, "openingOn");
+    const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Madrid" }).format(this.clock());
+    if (openingOn > today) throw new ValidationError("La fecha de apertura no puede ser futura", "openingOn");
+    const openingCents = value.openingCents;
+    if (typeof openingCents !== "number" || !Number.isSafeInteger(openingCents)) {
+      throw new ValidationError("Saldo de apertura inválido", "openingCents");
+    }
+    await this.store.addBankAccount({ id, name, openingOn, openingCents }, actor.id);
+  }
+
+  async assignBankMovement(actorId: number, id: string, input: unknown) {
+    const actor = await this.admin(actorId);
+    const movementId = uuid(id, "movementId");
+    const value = record(input);
+    const expectedRevision = value.expectedRevision === 0 ? 0 : revision(value.expectedRevision);
+    const accountId = value.accountId === null ? null : uuid(value.accountId, "accountId").toLowerCase();
+    await this.store.transaction(async repository => {
+      await repository.lockCashBoxMovement(movementId);
+      const movement = await repository.movement(movementId);
+      if (!movement) throw new NotFoundError("Movimiento financiero");
+      const current = await repository.bankAssignment(movementId);
+      if (current.revision === expectedRevision + 1 && current.accountId === accountId) return;
+      if (current.revision !== expectedRevision) throw new ConflictError("La cuenta del movimiento ha cambiado. Actualiza Caja real.");
+      if (current.accountId === accountId) return;
+      const account = accountId ? await repository.bankAccount(accountId) : null;
+      if (accountId && !account) throw new NotFoundError("Cuenta bancaria");
+      if (!canAssignToBankAccount(movement, account?.openingOn ?? movement.occurredOn)) {
+        throw new ConflictError("Solo se pueden asignar movimientos bancarios confirmados desde la fecha de apertura");
+      }
+      await repository.addBankAssignment(movementId, expectedRevision + 1, accountId, actor.id);
+    });
   }
 
   async listAllocations(actorId: number, input: unknown) {

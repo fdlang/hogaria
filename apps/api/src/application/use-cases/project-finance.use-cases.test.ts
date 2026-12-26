@@ -36,6 +36,63 @@ function setup(actor: User = admin, files?: { findById(id: number): Promise<unkn
 }
 
 describe("ProjectFinanceUseCases", () => {
+  it("assigns a confirmed bank movement to one account and rejects stale revisions", async () => {
+    const store = new MemoryProjectFinanceStore();
+    const id = "00000000-0000-4000-8000-000000000033";
+    const first = { id: "00000000-0000-4000-8000-000000000034", name: "Banco principal", openingOn: "2026-12-10", openingCents: -2000 };
+    const second = { ...first, id: "00000000-0000-4000-8000-000000000035", name: "Banco secundario" };
+    await store.addMovement({ id, partyId: party.id, direction: "inflow", status: "draft", method: "transfer", reference: null,
+      currency: "EUR", occurredOn: "2026-12-11", amountCents: 5000, idempotencyKey: "test-bank-account", createdBy: admin.id });
+    const users = { findById: async (id: number) => id === admin.id ? admin : client } as IUserRepository;
+    const service = new ProjectFinanceUseCases(users, {} as IProjectRepository, store, () => id, () => new Date(now));
+    const initial = { expectedRevision: 0, accountId: first.id };
+    await expect(service.openBankAccount(client.id, first)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(service.listBankAccounts(client.id)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(service.assignBankMovement(client.id, id, initial)).rejects.toBeInstanceOf(ForbiddenError);
+    await service.openBankAccount(admin.id, first);
+    await service.openBankAccount(admin.id, first);
+    await service.openBankAccount(admin.id, second);
+    await expect(service.openBankAccount(admin.id, { ...second, name: first.name })).rejects.toBeInstanceOf(ConflictError);
+    await expect(service.assignBankMovement(admin.id, id, initial)).rejects.toBeInstanceOf(ConflictError);
+    await store.transitionMovement(id, 1, "confirmed", now);
+    await service.assignBankMovement(admin.id, id, initial);
+    await service.assignBankMovement(admin.id, id, initial);
+    await expect(service.assignBankMovement(admin.id, id, { ...initial, accountId: second.id })).rejects.toBeInstanceOf(ConflictError);
+    await service.assignBankMovement(admin.id, id, { expectedRevision: 1, accountId: second.id });
+    await expect(service.listBankAccounts(admin.id)).resolves.toMatchObject([
+      { id: first.id, receiptsCents: 0, balanceCents: -2000 },
+      { id: second.id, receiptsCents: 5000, balanceCents: 3000 },
+    ]);
+    await service.assignBankMovement(admin.id, id, { expectedRevision: 2, accountId: null });
+    await expect(store.bankAssignment(id)).resolves.toEqual({ revision: 3, accountId: null });
+  });
+  it("restricts cash-box mutations to administrators and makes opening and assignment retries safe", async () => {
+    const store = new MemoryProjectFinanceStore();
+    const id = "00000000-0000-4000-8000-000000000033";
+    await store.addMovement({ id, partyId: party.id, direction: "outflow", status: "draft", method: "cash", reference: null,
+      currency: "EUR", occurredOn: "2026-12-11", amountCents: 1500, idempotencyKey: "test-cash-box", createdBy: admin.id });
+    const users = { findById: async (id: number) => id === admin.id ? admin : client } as IUserRepository;
+    const service = new ProjectFinanceUseCases(users, {} as IProjectRepository, store, () => id, () => new Date(now));
+    const opening = { openingOn: "2026-12-11", openingCents: 5000 };
+    const assign = { expectedRevision: 0, assigned: true };
+    await expect(service.cashBox(client.id)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(service.openCashBox(client.id, opening)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(service.assignCashBoxMovement(client.id, id, assign)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(service.openCashBox(admin.id, { ...opening, openingOn: "2026-12-12" })).rejects.toBeInstanceOf(ValidationError);
+    await expect(service.cashBox(admin.id)).resolves.toBeNull();
+    await service.openCashBox(admin.id, opening);
+    await service.openCashBox(admin.id, opening);
+    await expect(service.openCashBox(admin.id, { ...opening, openingCents: 6000 })).rejects.toBeInstanceOf(ConflictError);
+    await expect(service.assignCashBoxMovement(admin.id, id, assign)).rejects.toBeInstanceOf(ConflictError);
+    await store.transitionMovement(id, 1, "confirmed", now);
+    await expect(service.cashBox(admin.id)).resolves.toMatchObject({ balanceCents: 5000, unassignedCount: 1 });
+    await service.assignCashBoxMovement(admin.id, id, assign);
+    await service.assignCashBoxMovement(admin.id, id, assign);
+    await expect(service.cashBox(admin.id)).resolves.toMatchObject({ balanceCents: 3500, paymentsCents: 1500, unassignedCount: 0 });
+    await expect(service.assignCashBoxMovement(admin.id, id, { ...assign, assigned: false })).rejects.toBeInstanceOf(ConflictError);
+    await service.assignCashBoxMovement(admin.id, id, { expectedRevision: 1, assigned: false });
+    await expect(service.cashBox(admin.id)).resolves.toMatchObject({ balanceCents: 5000, unassignedCount: 1 });
+  });
   it("records partial and final payments together with their allocations, and rolls back an excess payment", async () => {
     const store = new MemoryProjectFinanceStore();
     const supplier = await store.addParty({ id: party.id, kind: "supplier", userId: null, name: "Proveedor" });

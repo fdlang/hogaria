@@ -8,7 +8,8 @@ describe("full database reset", () => {
     for (const table of [
       "schema_migrations", "notification_event_outbox", "user_notifications",
       "catalog_price_history", "account_access_outbox", "cash_allocations",
-      "cash_movements", "financial_obligations", "financial_parties",
+      "cash_movements", "cash_box_opening", "cash_box_assignments", "financial_obligations", "financial_parties",
+      "treasury_bank_accounts", "treasury_bank_assignments",
       "project_cost_plan_entries", "project_cost_plan_versions", "financial_attachments",
       "expense_captures", "expense_capture_reclassifications", "financial_obligation_due_dates",
       "blob_cleanup_jobs",

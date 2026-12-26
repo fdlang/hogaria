@@ -11,6 +11,105 @@ const selected = project(7, "Obra seleccionada");
 const other = project(8, "Otra obra");
 const financePage = <T>(items: T[]) => ({ items, total: items.length, page: 1, limit: 20, pages: 1 });
 
+test("opens a bank account from a verified balance and assigns a transfer", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
+  const movementId = "00000000-0000-4000-8000-000000000057";
+  let account: { id: string; name: string; openingOn: string; openingCents: number } | null = null;
+  let assigned = false;
+  await page.route("**/api/**", route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/auth/me") return route.fulfill({ json: { id: 1, nombre: "Admin", email: "admin@test.invalid", rol: "admin", activo: true } });
+    if (path === "/api/finance/cash-box") return route.fulfill({ json: { box: null } });
+    if (path === "/api/finance/movements/totals") return route.fulfill({ json: { confirmedReceiptsCents: 5000, confirmedPaymentsCents: 0, netCashCents: 5000 } });
+    if (path === "/api/finance/bank-accounts" && request.method() === "POST") {
+      const body = request.postDataJSON();
+      expect(body).toMatchObject({ name: "Banco principal", openingOn: "2026-01-01", openingCents: -1230 });
+      account = body;
+      return route.fulfill({ status: 204 });
+    }
+    if (path === "/api/finance/bank-accounts") return route.fulfill({ json: account ? [{
+      ...account, receiptsCents: assigned ? 5000 : 0, paymentsCents: 0, balanceCents: assigned ? 3770 : -1230,
+    }] : [] });
+    if (path === `/api/finance/movements/${movementId}/bank-account`) {
+      expect(request.postDataJSON()).toEqual({ accountId: account?.id, expectedRevision: 0 });
+      assigned = true;
+      return route.fulfill({ status: 204 });
+    }
+    if (path === "/api/finance/movements") return route.fulfill({ json: financePage([{
+      id: movementId, partyId: "party-1", partyName: "Cliente", direction: "inflow", occurredOn: "2026-01-02", amountCents: 5000,
+      allocatedCents: 0, method: "transfer", reference: "TRANSFERENCIA", status: "confirmed", revision: 2,
+      createdAt: "2026-01-02T10:00:00Z", bankAccountId: assigned ? account?.id : null, bankAssignmentRevision: assigned ? 1 : 0,
+    }]) });
+    return route.fulfill({ json: { count: 0 } });
+  });
+  await page.goto("/#/admin/finance?tab=movements");
+  await page.getByRole("button", { name: "Añadir cuenta bancaria" }).click();
+  const opening = page.getByRole("dialog", { name: "Añadir cuenta bancaria" });
+  await opening.getByLabel("Nombre de la cuenta").fill("Banco principal");
+  await opening.getByLabel("Fecha de apertura").fill("2026-01-01");
+  await opening.getByLabel("Saldo según extracto (€)").fill("-12,30");
+  await opening.getByRole("checkbox").check();
+  await opening.getByRole("button", { name: "Crear cuenta" }).click();
+  await page.getByRole("button", { name: "Asignar cuenta bancaria: TRANSFERENCIA" }).click();
+  const assign = page.getByRole("dialog", { name: "Cuenta bancaria del movimiento" });
+  await assign.getByLabel("Cuenta bancaria", { exact: true }).selectOption({ label: "Banco principal" });
+  await assign.getByRole("button", { name: "Guardar asignación" }).click();
+  await expect(page.getByRole("region", { name: "Cuentas bancarias" }).getByText("37,70 €", { exact: true })).toBeVisible();
+});
+
+test("opens the physical cash box and updates its balance when assigning a payment", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
+  const id = "00000000-0000-4000-8000-000000000057";
+  let opened = false;
+  let assigned = false;
+  let revision = 0;
+  await page.route("**/api/**", route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/auth/me") return route.fulfill({ json: { id: 1, nombre: "Admin", email: "admin@test.invalid", rol: "admin", activo: true } });
+    if (path === "/api/finance/cash-box") return route.fulfill({ json: { box: opened ? {
+      openingOn: "2026-01-01", openingCents: 5000, receiptsCents: 0, paymentsCents: assigned ? 1525 : 0,
+      unassignedCount: assigned ? 0 : 1, balanceCents: assigned ? 3475 : 5000,
+    } : null } });
+    if (path === "/api/finance/cash-box/open") {
+      expect(request.postDataJSON()).toEqual({ openingOn: "2026-01-01", openingCents: 5000 });
+      opened = true;
+      return route.fulfill({ status: 204 });
+    }
+    if (path === `/api/finance/movements/${id}/cash-box`) {
+      const body = request.postDataJSON();
+      expect(body).toEqual({ assigned: !assigned, expectedRevision: revision });
+      assigned = body.assigned;
+      revision++;
+      return route.fulfill({ status: 204 });
+    }
+    if (path === "/api/finance/movements/totals") return route.fulfill({ json: { confirmedReceiptsCents: 0, confirmedPaymentsCents: 1525, netCashCents: -1525 } });
+    if (path === "/api/finance/bank-accounts") return route.fulfill({ json: [] });
+    if (path === "/api/finance/movements") return route.fulfill({ json: financePage([{
+      id, partyId: "party-1", partyName: "Proveedor", direction: "outflow", occurredOn: "2026-01-02", amountCents: 1525,
+      allocatedCents: 0, method: "cash", reference: "TICKET EFECTIVO", status: "confirmed", revision: 2,
+      createdAt: "2026-01-02T10:00:00Z", cashBoxRevision: revision, cashBoxAssigned: assigned,
+    }]) });
+    return route.fulfill({ json: { count: 0 } });
+  });
+  await page.goto("/#/admin/finance?tab=movements");
+  await page.getByRole("button", { name: "Abrir caja de efectivo" }).click();
+  const dialog = page.getByRole("dialog", { name: "Abrir caja de efectivo" });
+  await dialog.getByLabel("Fecha de apertura").fill("2026-01-01");
+  await dialog.getByLabel("Efectivo contado (€)").fill("50");
+  await expect(dialog.getByRole("button", { name: "Confirmar apertura" })).toBeDisabled();
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByRole("button", { name: "Confirmar apertura" }).click();
+  await page.getByRole("button", { name: "Asignar a efectivo: TICKET EFECTIVO" }).click();
+  const box = page.getByRole("region", { name: "Caja de efectivo" });
+  await expect(box.getByText("34,75 €", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Quitar de efectivo: TICKET EFECTIVO" }).click();
+  await expect(box.getByText(/1 movimiento/)).toBeVisible();
+});
+
 test("keeps global cash totals across pages and filters while recovering a failed cash list", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
@@ -24,6 +123,8 @@ test("keeps global cash totals across pages and filters while recovering a faile
   await page.route("**/api/**", route => {
     const url = new URL(route.request().url());
     if (url.pathname === "/api/auth/me") return route.fulfill({ json: { id: 1, nombre: "Admin", email: "admin@test.invalid", rol: "admin", activo: true } });
+    if (url.pathname === "/api/finance/cash-box") return route.fulfill({ json: { box: null } });
+    if (url.pathname === "/api/finance/bank-accounts") return route.fulfill({ json: [] });
     if (url.pathname === "/api/finance/movements/totals") {
       expect(url.search).toBe("");
       return route.fulfill({ json: { confirmedReceiptsCents: 500000, confirmedPaymentsCents: 20000, netCashCents: 480000 } });
@@ -100,6 +201,8 @@ test("records a customer refund and reconciles it against a customer credit", as
       const confirmedPaymentsCents = status === "confirmed" ? 5000 : 0;
       return route.fulfill({ json: { confirmedReceiptsCents: 0, confirmedPaymentsCents, netCashCents: -confirmedPaymentsCents } });
     }
+    if (path === "/api/finance/cash-box") return route.fulfill({ json: { box: null } });
+    if (path === "/api/finance/bank-accounts") return route.fulfill({ json: [] });
     if (path === "/api/finance/movements") return route.fulfill({ json: financePage(status ? [{
       id: movementId, partyId, partyName: "Cliente", direction: "outflow", occurredOn: "2026-12-20",
       amountCents: 5000, allocatedCents, method: "transfer", reference: null, status,
@@ -499,6 +602,8 @@ for (const width of [390, 1440]) test(`keeps the selected project and handles co
     if (path === "/api/finance/movements/totals") {
       return route.fulfill({ json: { confirmedReceiptsCents: 430000, confirmedPaymentsCents: 0, netCashCents: 430000 } });
     }
+    if (path === "/api/finance/cash-box") return route.fulfill({ json: { box: null } });
+    if (path === "/api/finance/bank-accounts") return route.fulfill({ json: [] });
     if (path === "/api/finance/movements") return route.fulfill({ json: financePage([{
       id: "00000000-0000-4000-8000-000000000021", partyId: "00000000-0000-4000-8000-000000000001",
       partyName: "Cliente", direction: "inflow", occurredOn: "2026-12-20", amountCents: 10_000,

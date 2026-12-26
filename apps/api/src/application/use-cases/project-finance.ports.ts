@@ -1,5 +1,8 @@
 import type {
   CashAllocation,
+  CashBoxOpening,
+  BankAccount,
+  BankAccountTotals,
   CashMovement,
   CostPlanEntry,
   CostPlanVersion,
@@ -22,7 +25,10 @@ export interface FinancialObligationPageQuery { page: number; limit: number; sea
 export interface CashMovementPageQuery { page: number; limit: number; search: string; partyId?: string; direction?: CashMovement["direction"]; status?: CashMovement["status"]; unallocatedOnly?: boolean; }
 export interface CostPlanEntryPageQuery { page: number; limit: number; search: string; projectId: number; kind?: CostPlanEntry["kind"]; status?: CostPlanEntry["status"]; versionStatus?: CostPlanVersion["status"]; }
 export type FinancialObligationListItem = FinancialObligation & { partyName: string; allocatedCents: number; dueOn: string | null; dueDateRevision: number };
-export type CashMovementListItem = CashMovement & { partyName: string; allocatedCents: number };
+export type CashMovementListItem = CashMovement & {
+  partyName: string; allocatedCents: number; cashBoxRevision: number; cashBoxAssigned: boolean;
+  bankAssignmentRevision: number; bankAccountId: string | null;
+};
 export type CashAllocationListItem = CashAllocation & { projectId: number; obligationSourceId: string; reversed: boolean; reversalReason: string | null };
 export type CostPlanEntryListItem = CostPlanEntry & { partyName: string | null };
 export type FinancialAttachmentListItem = FinancialAttachment & { fileName: string; mimeType: string; size: number };
@@ -59,6 +65,17 @@ export interface ProjectFinanceRepository {
   movementByIdempotencyKey(key: string): Promise<CashMovement | null>;
   listMovements(query: CashMovementPageQuery): Promise<FinancePage<CashMovementListItem>>;
   companyCashTotalsInput(): Promise<{ confirmedReceiptsCents: number; confirmedPaymentsCents: number }>;
+  cashBoxInput(): Promise<(CashBoxOpening & { receiptsCents: number; paymentsCents: number; unassignedCount: number }) | null>;
+  cashBoxOpening(): Promise<CashBoxOpening | null>;
+  openCashBox(opening: CashBoxOpening, actorId: number): Promise<void>;
+  lockCashBoxMovement(id: string): Promise<void>;
+  cashBoxAssignment(id: string): Promise<{ revision: number; assigned: boolean }>;
+  addCashBoxAssignment(id: string, revision: number, assigned: boolean, actorId: number): Promise<void>;
+  bankAccounts(): Promise<BankAccountTotals[]>;
+  bankAccount(id: string): Promise<BankAccount | null>;
+  addBankAccount(account: BankAccount, actorId: number): Promise<void>;
+  bankAssignment(id: string): Promise<{ revision: number; accountId: string | null }>;
+  addBankAssignment(id: string, revision: number, accountId: string | null, actorId: number): Promise<void>;
   addMovement(movement: NewCashMovement): Promise<CashMovement>;
   transitionMovement(id: string, revision: number, status: "confirmed" | "reversed", at: string, reason?: string): Promise<CashMovement>;
   deleteDraftMovement(id: string, revision: number): Promise<void>;
