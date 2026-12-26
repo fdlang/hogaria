@@ -27,6 +27,7 @@ import { DocumentPaymentModal } from "./DocumentPaymentModal";
 import { CashBoxPanel } from "./CashBoxPanel";
 import { BankAccountsPanel, BankAssignmentModal } from "./BankAccountsPanel";
 import { TreasuryTransfersPanel } from "./TreasuryTransfersPanel";
+import { TreasuryBalanceChecksPanel } from "./TreasuryBalanceChecksPanel";
 
 const projectTabs: ReadonlyArray<readonly [FinanceTab, string]> = [["summary", "Resumen"], ["forecast", "Previsión de caja"], ["cost-plan", "Plan de costes"], ["obligations", "Documentos"]];
 const globalTabs: ReadonlyArray<readonly [FinanceTab, string]> = [["movements", "Caja real"], ["parties", "Contrapartes"]];
@@ -448,6 +449,9 @@ function MovementsPanel({ api, refreshVersion, onReconcile, onHistory, onReverse
     <TreasuryTransfersPanel api={api} accounts={bankAccounts.error ? [] : bankAccounts.data ?? []}
       cashBox={cashBox.error ? null : cashBox.data} refreshVersion={refreshVersion}
       onUpdated={() => { void cashBox.refresh(); void bankAccounts.refresh(); }} />
+    <TreasuryBalanceChecksPanel api={api} accounts={bankAccounts.error ? [] : bankAccounts.data ?? []}
+      cashBox={cashBox.error ? null : cashBox.data} refreshVersion={refreshVersion}
+      onRefreshAccounts={async () => { await Promise.all([cashBox.refresh(), bankAccounts.refresh()]); }} />
     {bankMovement && bankAccounts.data && <BankAssignmentModal api={api} item={bankMovement} accounts={bankAccounts.data}
       onClose={() => { setBankMovement(null); void resource.refresh(); }}
       onUpdated={() => { setBankMovement(null); void resource.refresh(); void bankAccounts.refresh(); push("Cuenta bancaria actualizada.", "success"); }} />}

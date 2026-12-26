@@ -5,6 +5,8 @@ import {
   calculateBankBalance,
   canAssignToBankAccount,
   treasuryTransferIssue,
+  treasuryBalanceCheckIssue,
+  treasuryBalanceDifference,
   type TreasuryTransferInput,
   canAssignToCashBox,
   canRecordDocumentPayment,
@@ -430,6 +432,45 @@ export class ProjectFinanceUseCases {
     await this.admin(actorId);
     const value = record(input);
     return this.store.listTreasuryTransfers(page(value.page), limit(value.limit));
+  }
+
+  async listTreasuryBalanceChecks(actorId: number, input: unknown) {
+    await this.admin(actorId);
+    const value = record(input);
+    const result = await this.store.listTreasuryBalanceChecks(page(value.page), limit(value.limit));
+    return { ...result, items: result.items.map(check => ({ ...check, differenceCents: treasuryBalanceDifference(check.recordedCents, check.verifiedCents) })) };
+  }
+
+  async recordTreasuryBalanceCheck(actorId: number, input: unknown) {
+    const actor = await this.admin(actorId);
+    const value = record(input);
+    const id = uuid(value.id).toLowerCase();
+    const bankAccountId = value.bankAccountId === null ? null : uuid(value.bankAccountId, "bankAccountId").toLowerCase();
+    if (typeof value.recordedCents !== "number" || typeof value.verifiedCents !== "number") {
+      throw new ValidationError("Importe inválido", "verifiedCents");
+    }
+    const check = { id, bankAccountId, recordedCents: value.recordedCents, verifiedCents: value.verifiedCents,
+      note: optionalText(value.note, "note", 500), checkedBy: actor.id, checkedAt: this.now() };
+    switch (treasuryBalanceCheckIssue(check)) {
+      case "negative_cash": throw new ValidationError("El efectivo contado debe ser igual o mayor que cero", "verifiedCents");
+      case "invalid_balance": throw new ValidationError("Importe fuera del rango permitido", "verifiedCents");
+      case "missing_note": throw new ValidationError("Anota el motivo de la diferencia o qué queda por revisar", "note");
+    }
+    // On retry, keep the amount and timestamp from the original snapshot.
+    const existing = await this.store.treasuryBalanceCheck(check.id);
+    if (existing) {
+      await this.store.addTreasuryBalanceCheck(check);
+      return;
+    }
+    const balance = bankAccountId === null
+      ? await this.store.cashBoxInput()
+      : (await this.store.bankAccounts()).find(account => account.id === bankAccountId);
+    if (!balance) throw new NotFoundError("Caja o cuenta bancaria");
+    if (calculateBankBalance(balance.openingCents, balance.receiptsCents, balance.paymentsCents) !== check.recordedCents) {
+      // Another request with the same key may have saved the snapshot during the balance read.
+      if (!await this.store.treasuryBalanceCheck(check.id)) throw new ConflictError("El saldo registrado ha cambiado. Consulta el saldo actualizado.");
+    }
+    await this.store.addTreasuryBalanceCheck(check);
   }
 
   async recordTreasuryTransfer(actorId: number, input: unknown) {

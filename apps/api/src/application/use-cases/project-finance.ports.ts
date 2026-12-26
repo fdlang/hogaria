@@ -11,6 +11,7 @@ import type {
   FinancialParty,
   ProjectFinancialSummaryInput,
   TreasuryTransfer,
+  TreasuryBalanceCheck,
   TreasuryTransferInput,
 } from "@reformapro/domain";
 
@@ -82,6 +83,9 @@ export interface ProjectFinanceRepository {
   treasuryTransfer(id: string): Promise<TreasuryTransfer | null>;
   addTreasuryTransfer(input: TreasuryTransferInput, actorId: number): Promise<void>;
   reverseTreasuryTransfer(id: string, reason: string, actorId: number): Promise<void>;
+  listTreasuryBalanceChecks(page: number, limit: number): Promise<FinancePage<TreasuryBalanceCheck>>;
+  treasuryBalanceCheck(id: string): Promise<TreasuryBalanceCheck | null>;
+  addTreasuryBalanceCheck(check: TreasuryBalanceCheck): Promise<TreasuryBalanceCheck>;
   addMovement(movement: NewCashMovement): Promise<CashMovement>;
   transitionMovement(id: string, revision: number, status: "confirmed" | "reversed", at: string, reason?: string): Promise<CashMovement>;
   deleteDraftMovement(id: string, revision: number): Promise<void>;

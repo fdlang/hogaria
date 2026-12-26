@@ -202,6 +202,8 @@ function getRuntime(): Promise<Runtime> {
   route("POST", "/finance/movements/:id/cash-box", req => projectFinance.assignCashBoxMovement(req as never), { protected: true }),
   route("GET", "/finance/bank-accounts", req => projectFinance.listBankAccounts(req as never), { protected: true }),
   route("GET", "/finance/treasury-transfers", req => projectFinance.listTreasuryTransfers(req as never), { protected: true }),
+  route("GET", "/finance/treasury-balance-checks", req => projectFinance.listTreasuryBalanceChecks(req as never), { protected: true }),
+  route("POST", "/finance/treasury-balance-checks", req => projectFinance.recordTreasuryBalanceCheck(req as never), { protected: true }),
   route("POST", "/finance/treasury-transfers", req => projectFinance.recordTreasuryTransfer(req as never), { protected: true }),
   route("POST", "/finance/treasury-transfers/:id/reverse", req => projectFinance.reverseTreasuryTransfer(req as never), { protected: true }),
   route("POST", "/finance/bank-accounts", req => projectFinance.openBankAccount(req as never), { protected: true }),

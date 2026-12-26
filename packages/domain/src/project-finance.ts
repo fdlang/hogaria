@@ -151,6 +151,35 @@ export interface CashBoxOpening { openingOn: string; openingCents: number; }
 export interface BankAccount extends CashBoxOpening { id: string; name: string; }
 export interface BankAccountTotals extends BankAccount { receiptsCents: number; paymentsCents: number; }
 
+export interface TreasuryBalanceCheckInput {
+  id: string;
+  bankAccountId: string | null;
+  recordedCents: number;
+  verifiedCents: number;
+  note: string | null;
+}
+
+export interface TreasuryBalanceCheck extends TreasuryBalanceCheckInput {
+  checkedBy: number;
+  checkedAt: string;
+}
+
+export function treasuryBalanceDifference(recordedCents: number, verifiedCents: number): number {
+  assertSafeCalculation(recordedCents, "recordedCents");
+  assertSafeCalculation(verifiedCents, "verifiedCents");
+  const difference = verifiedCents - recordedCents;
+  assertSafeCalculation(difference, "differenceCents");
+  return difference;
+}
+
+export function treasuryBalanceCheckIssue(input: Pick<TreasuryBalanceCheckInput, "bankAccountId" | "recordedCents" | "verifiedCents" | "note">) {
+  if (input.bankAccountId === null && input.verifiedCents < 0) return "negative_cash";
+  if (!Number.isSafeInteger(input.recordedCents) || !Number.isSafeInteger(input.verifiedCents) ||
+      !Number.isSafeInteger(input.verifiedCents - input.recordedCents)) return "invalid_balance";
+  if (treasuryBalanceDifference(input.recordedCents, input.verifiedCents) !== 0 && !input.note?.trim()) return "missing_note";
+  return null;
+}
+
 export interface TreasuryTransferInput {
   id: string;
   sourceBankId: string | null;

@@ -36,6 +36,26 @@ function setup(actor: User = admin, files?: { findById(id: number): Promise<unkn
 }
 
 describe("ProjectFinanceUseCases", () => {
+  it("preserves a verified balance snapshot, rejects a stale balance, and leaves treasury untouched", async () => {
+    const store = new MemoryProjectFinanceStore();
+    const id = "00000000-0000-4000-8000-000000000033";
+    const users = { findById: async (id: number) => id === admin.id ? admin : client } as IUserRepository;
+    const service = new ProjectFinanceUseCases(users, {} as IProjectRepository, store, () => id, () => new Date(now));
+    const check = { id, bankAccountId: null, recordedCents: 5000, verifiedCents: 4950, note: "Pendiente revisar ticket" };
+    await expect(service.recordTreasuryBalanceCheck(client.id, check)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(service.listTreasuryBalanceChecks(client.id, {})).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(service.recordTreasuryBalanceCheck(admin.id, check)).rejects.toBeInstanceOf(NotFoundError);
+    await store.openCashBox({ openingOn: "2026-12-10", openingCents: 5000 }, admin.id);
+    await expect(service.recordTreasuryBalanceCheck(admin.id, { ...check, note: null })).rejects.toBeInstanceOf(ValidationError);
+    await expect(service.recordTreasuryBalanceCheck(admin.id, { ...check, recordedCents: 5001 })).rejects.toBeInstanceOf(ConflictError);
+    await service.recordTreasuryBalanceCheck(admin.id, check);
+    await service.recordTreasuryBalanceCheck(admin.id, check);
+    await expect(service.recordTreasuryBalanceCheck(admin.id, { ...check, note: "Otra nota" })).rejects.toBeInstanceOf(ConflictError);
+    await expect(service.cashBox(admin.id)).resolves.toMatchObject({ balanceCents: 5000 });
+    await expect(service.listTreasuryBalanceChecks(admin.id, {})).resolves.toMatchObject({
+      total: 1, items: [{ ...check, differenceCents: -50, checkedBy: admin.id, checkedAt: now }],
+    });
+  });
   it("registers one internal transfer across both accounts and reverses it without changing company cash", async () => {
     const store = new MemoryProjectFinanceStore();
     const bankId = "00000000-0000-4000-8000-000000000034";

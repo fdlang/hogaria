@@ -1,6 +1,9 @@
 import { ApiClient } from "@/shared/lib/api-client";
 import { ApiContractError, isRecord } from "@/shared/lib/contracts";
-import { EXPENSE_CATEGORIES, type ExpenseReviewLine, type ExpenseSuggestion, type TreasuryTransfer, type TreasuryTransferInput } from "@reformapro/domain";
+import { EXPENSE_CATEGORIES, type ExpenseReviewLine, type ExpenseSuggestion, type TreasuryTransfer, type TreasuryTransferInput,
+  type TreasuryBalanceCheck, type TreasuryBalanceCheckInput } from "@reformapro/domain";
+
+type TreasuryBalanceCheckDTO = TreasuryBalanceCheck & { differenceCents: number };
 
 interface ExpenseClassificationHistory {
   items: Array<{ revision: number; reason: string; actorId: number; actorName: string | null; changedAt: string; lines: ExpenseReviewLine[] }>;
@@ -153,6 +156,12 @@ function treasuryTransfer(value: unknown): value is TreasuryTransfer {
     integer(value.createdBy) && (value.reversal === null || (isRecord(value.reversal) &&
       typeof value.reversal.reason === "string" && typeof value.reversal.reversedAt === "string" && integer(value.reversal.reversedBy)));
 }
+function treasuryBalanceCheck(value: unknown): value is TreasuryBalanceCheckDTO {
+  return isRecord(value) && typeof value.id === "string" && nullableString(value.bankAccountId) &&
+    integer(value.recordedCents) && integer(value.verifiedCents) && integer(value.differenceCents) &&
+    value.differenceCents === value.verifiedCents - value.recordedCents && nullableString(value.note) &&
+    integer(value.checkedBy) && typeof value.checkedAt === "string" && Number.isFinite(Date.parse(value.checkedAt));
+}
 function nullableInteger(value: unknown): value is number | null { return value === null || integer(value); }
 function costPlanEntry(value: unknown): value is CostPlanEntryDTO {
   return isRecord(value) && typeof value.id === "string" && typeof value.idempotencyKey === "string" && integer(value.projectId) &&
@@ -298,6 +307,12 @@ export class FinanceApi {
   }
   async treasuryTransfers(pageNumber: number, signal?: AbortSignal): Promise<FinancePage<TreasuryTransfer>> {
     return page(await this.http.get(`/finance/treasury-transfers?${params({ page: pageNumber, limit: 10 })}`, signal), treasuryTransfer, "los traspasos internos");
+  }
+  async treasuryBalanceChecks(pageNumber: number, signal?: AbortSignal): Promise<FinancePage<TreasuryBalanceCheckDTO>> {
+    return page(await this.http.get(`/finance/treasury-balance-checks?${params({ page: pageNumber, limit: 10 })}`, signal), treasuryBalanceCheck, "las comprobaciones de saldo");
+  }
+  async recordTreasuryBalanceCheck(input: TreasuryBalanceCheckInput): Promise<void> {
+    await this.http.post("/finance/treasury-balance-checks", input);
   }
   async recordTreasuryTransfer(input: TreasuryTransferInput): Promise<void> {
     await this.http.post("/finance/treasury-transfers", { ...input, confirmed: true });

@@ -489,6 +489,14 @@ describe("project finance migration", () => {
     await expect(store.bankAccounts()).resolves.toMatchObject([{ paymentsCents: 0 }]);
     await expect(store.treasuryTransfer(internal.id)).resolves.toMatchObject({ reversal: { reason: "Registro duplicado", reversedBy: 1 } });
     await expect(database.query("DELETE FROM treasury_transfer_reversals")).rejects.toThrow("inmutable");
+    const balanceCheck = { id: "00000000-0000-4000-8000-000000000067", bankAccountId: bank.id,
+      recordedCents: -100, verifiedCents: -105, note: "Pendiente cotejar extracto", checkedBy: 1, checkedAt: "2026-12-24T11:00:00.000Z" };
+    await expect(store.addTreasuryBalanceCheck(balanceCheck)).resolves.toEqual(balanceCheck);
+    await expect(store.addTreasuryBalanceCheck({ ...balanceCheck, checkedAt: "2026-12-24T11:01:00.000Z" })).resolves.toEqual(balanceCheck);
+    await expect(store.addTreasuryBalanceCheck({ ...balanceCheck, id: "00000000-0000-4000-8000-000000000068", note: null })).rejects.toBeInstanceOf(ConflictError);
+    await expect(store.listTreasuryBalanceChecks(1, 10)).resolves.toMatchObject({ items: [balanceCheck], total: 1 });
+    await expect(database.query("DELETE FROM treasury_balance_checks")).rejects.toThrow("inmutable");
+    await expect(store.bankAccounts()).resolves.toMatchObject([{ openingCents: -100, receiptsCents: 0, paymentsCents: 0 }]);
     await store.transitionMovement("00000000-0000-4000-8000-000000000014", 1, "confirmed", "2026-12-24T10:00:00.000Z");
     await expect(store.companyCashTotalsInput()).resolves.toEqual({ confirmedReceiptsCents: 0, confirmedPaymentsCents: 1_000 });
     await store.transitionMovement("00000000-0000-4000-8000-000000000014", 2, "reversed", "2026-12-24T10:01:00.000Z", "Movimiento de prueba");

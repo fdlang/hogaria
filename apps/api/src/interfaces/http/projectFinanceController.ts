@@ -52,6 +52,8 @@ export function projectFinanceController(finance: ProjectFinanceUseCases) {
     assignCashBoxMovement: command(204, request => finance.assignCashBoxMovement(request.actorId, request.params.id!, body(request))),
     listBankAccounts: command(200, request => finance.listBankAccounts(request.actorId)),
     listTreasuryTransfers: command(200, request => finance.listTreasuryTransfers(request.actorId, query(request))),
+    listTreasuryBalanceChecks: command(200, request => finance.listTreasuryBalanceChecks(request.actorId, query(request))),
+    recordTreasuryBalanceCheck: command(204, request => finance.recordTreasuryBalanceCheck(request.actorId, body(request))),
     recordTreasuryTransfer: command(204, request => finance.recordTreasuryTransfer(request.actorId, body(request))),
     reverseTreasuryTransfer: command(204, request => finance.reverseTreasuryTransfer(request.actorId, request.params.id!, body(request))),
     openBankAccount: command(204, request => finance.openBankAccount(request.actorId, body(request))),

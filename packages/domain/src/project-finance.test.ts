@@ -5,6 +5,8 @@ import {
   calculateCashBoxBalance,
   calculateBankBalance,
   treasuryTransferIssue,
+  treasuryBalanceCheckIssue,
+  treasuryBalanceDifference,
   canAssignToBankAccount,
   canAssignToCashBox,
   canRecordDocumentPayment,
@@ -29,6 +31,15 @@ import {
 } from "./project-finance.js";
 
 describe("project financial governance", () => {
+  it("requires a note for a discrepancy and disallows negative counted cash", () => {
+    const check = { bankAccountId: null, recordedCents: 500, verifiedCents: 500, note: null };
+    expect(treasuryBalanceCheckIssue(check)).toBeNull();
+    expect(treasuryBalanceCheckIssue({ ...check, verifiedCents: 495 })).toBe("missing_note");
+    expect(treasuryBalanceCheckIssue({ ...check, verifiedCents: -1 })).toBe("negative_cash");
+    expect(treasuryBalanceCheckIssue({ ...check, bankAccountId: "bank", verifiedCents: -1, note: "Descubierto" })).toBeNull();
+    expect(treasuryBalanceCheckIssue({ ...check, recordedCents: -Number.MAX_SAFE_INTEGER })).toBe("invalid_balance");
+    expect(treasuryBalanceDifference(500, 495)).toBe(-5);
+  });
   it("only accepts positive transfers between distinct opened accounts for an elapsed date", () => {
     const data = { id: "t", sourceBankId: "bank", destinationBankId: null, occurredOn: "2026-12-10", amountCents: 500, reference: null };
     const issue = (change = {}) => treasuryTransferIssue({ ...data, ...change }, "2026-12-09", "2026-12-10", "2026-12-11");

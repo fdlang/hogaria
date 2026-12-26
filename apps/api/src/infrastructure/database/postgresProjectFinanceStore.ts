@@ -13,6 +13,7 @@ import type {
   FinancialParty,
   ProjectFinancialSummaryInput,
   TreasuryTransfer,
+  TreasuryBalanceCheck,
   TreasuryTransferInput,
 } from "@reformapro/domain";
 import { canAssignToBankAccount, canAssignToCashBox, expenseNetCosts } from "@reformapro/domain";
@@ -56,6 +57,11 @@ function sameTreasuryTransfer(current: TreasuryTransfer | null, input: TreasuryT
   return current?.createdBy === actorId && current.sourceBankId === input.sourceBankId &&
     current.destinationBankId === input.destinationBankId && current.occurredOn === input.occurredOn &&
     current.amountCents === input.amountCents && current.reference === input.reference;
+}
+
+function sameTreasuryBalanceCheck(current: TreasuryBalanceCheck | null, check: TreasuryBalanceCheck) {
+  return current?.checkedBy === check.checkedBy && current.bankAccountId === check.bankAccountId &&
+    current.recordedCents === check.recordedCents && current.verifiedCents === check.verifiedCents && current.note === check.note;
 }
 
 export class PgProjectFinanceRepository implements ProjectFinanceRepository {
@@ -505,6 +511,33 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
     const reversal = (await this.treasuryTransfer(id))?.reversal;
     if (reversal?.reason !== reason || reversal.reversedBy !== actorId) throw new ConflictError("El traspaso ya está revertido");
   }
+  private mapTreasuryBalanceCheck(row: Row): TreasuryBalanceCheck {
+    return {
+      id: String(row.id), bankAccountId: row.bank_account_id == null ? null : String(row.bank_account_id),
+      recordedCents: safeCents(row.recorded_cents), verifiedCents: safeCents(row.verified_cents),
+      note: row.note == null ? null : String(row.note), checkedBy: Number(row.checked_by), checkedAt: iso(row.checked_at),
+    };
+  }
+  async listTreasuryBalanceChecks(page: number, limit: number) {
+    const count = await this.one("SELECT COUNT(*) AS total FROM treasury_balance_checks", []);
+    const result = await this.db.query(`SELECT * FROM treasury_balance_checks
+      ORDER BY checked_at DESC,id DESC OFFSET $1 LIMIT $2`, [(page - 1) * limit, limit]) as QueryResult<Row>;
+    return this.page(result.rows.map(row => this.mapTreasuryBalanceCheck(row)), safeCents(count?.total ?? 0), page, limit);
+  }
+  async treasuryBalanceCheck(id: string) {
+    const row = await this.one("SELECT * FROM treasury_balance_checks WHERE id=$1", [id]);
+    return row && this.mapTreasuryBalanceCheck(row);
+  }
+  async addTreasuryBalanceCheck(check: TreasuryBalanceCheck) {
+    const row = await this.writeOne(`INSERT INTO treasury_balance_checks(id,bank_account_id,recorded_cents,verified_cents,note,checked_by,checked_at)
+      VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO NOTHING RETURNING *`,
+      [check.id, check.bankAccountId, check.recordedCents, check.verifiedCents, check.note, check.checkedBy, check.checkedAt],
+      "No se pudo guardar la comprobación de saldo");
+    if (row) return this.mapTreasuryBalanceCheck(row);
+    const existing = await this.treasuryBalanceCheck(check.id);
+    if (!existing || !sameTreasuryBalanceCheck(existing, check)) throw new ConflictError("La comprobación ya se registró con otros datos");
+    return existing;
+  }
   async listMovements(query: CashMovementPageQuery) {
     const values: unknown[] = []; const where: string[] = [];
     const add = (value: unknown) => { values.push(value); return `$${values.length}`; };
@@ -639,6 +672,7 @@ export class PostgresProjectFinanceStore extends PgProjectFinanceRepository impl
 }
 
 export class MemoryProjectFinanceStore implements ProjectFinanceStore {
+  private balanceChecks = new Map<string, TreasuryBalanceCheck>();
   private transfers = new Map<string, TreasuryTransfer>();
 
   private internalTransferTotals(bankId: string | null) {
@@ -927,6 +961,20 @@ export class MemoryProjectFinanceStore implements ProjectFinanceStore {
     if (!current) throw new ConflictError("No se pudo revertir el traspaso");
     if (!current.reversal) this.transfers.set(id, { ...current, reversal: { reason, reversedBy: actorId, reversedAt: this.now() } });
     else if (current.reversal.reason !== reason || current.reversal.reversedBy !== actorId) throw new ConflictError("El traspaso ya está revertido");
+  }
+  async listTreasuryBalanceChecks(page: number, limit: number) {
+    const checks = [...this.balanceChecks.values()].sort((a, b) => b.checkedAt.localeCompare(a.checkedAt) || b.id.localeCompare(a.id));
+    return this.page(checks, page, limit);
+  }
+  async treasuryBalanceCheck(id: string) { return this.balanceChecks.get(id) ?? null; }
+  async addTreasuryBalanceCheck(check: TreasuryBalanceCheck) {
+    const existing = this.balanceChecks.get(check.id);
+    if (existing) {
+      if (!sameTreasuryBalanceCheck(existing, check)) throw new ConflictError("La comprobación ya se registró con otros datos");
+      return existing;
+    }
+    this.balanceChecks.set(check.id, { ...check });
+    return check;
   }
   async listMovements(query: CashMovementPageQuery) {
     const search = query.search.toLocaleLowerCase("es");
