@@ -1,7 +1,7 @@
 - Estado: categorías de gasto y comparativa económica por obra implementadas en local, pendientes de publicar.
 - Migraciones pendientes de publicar: `project-finance-due-dates.sql` y `project-finance-expense-reclassifications.sql`.
 - Justificantes: administración sube un original privado a una obra, guarda el desglose y confirma el gasto para incorporarlo al coste real.
-- Caja: el pago se registra y concilia por separado; repetir la misma confirmación del gasto es idempotente.
+- Caja: Administración puede registrar una devolución y conciliarla con un saldo a favor del cliente. El pago de justificantes se registra y concilia por separado.
 - OCR local: el lector conserva importes legibles en tickets de Obramat con lectura parcial y deja pendientes los importes dudosos. La revisión manual sigue siendo obligatoria.
 - PDF: revisión manual u OpenAI opcional si está configurado; el envío requiere confirmación por archivo.
 - OpenAI: se conserva `OPENAI_API_KEY`; con `EXPENSE_AI_ENABLED=false` queda disponible solo la lectura local para fotos.

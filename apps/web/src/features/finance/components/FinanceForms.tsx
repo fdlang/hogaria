@@ -132,8 +132,11 @@ export function MovementFormModal({ api, onClose, onCreated }: { api: FinanceApi
   const parties = useResource(signal => api.parties({ page: 1, limit: 50, status: "active", search: deferredSearch }, signal), [api, deferredSearch]);
   const [party, setParty] = useState<FinancialPartyDTO | null>(null); const [initialOccurredOn] = useState(localDate); const [occurredOn, setOccurredOn] = useState(initialOccurredOn);
   const [amount, setAmount] = useState(""); const [method, setMethod] = useState<CashMethod>("transfer"); const [reference, setReference] = useState("");
+  const [clientDirection, setClientDirection] = useState<"inflow" | "outflow">("inflow");
   const [key] = useState(idempotencyKey); const [review, setReview] = useState(false); const [saving, setSaving] = useState(false); const [error, setError] = useState<string | null>(null);
-  const amountCents = eurosToCents(amount); const direction = party?.kind === "client" ? "inflow" : "outflow";
+  const amountCents = eurosToCents(amount);
+  const direction = party?.kind === "client" ? clientDirection : "outflow";
+  const movementLabel = direction === "inflow" ? "Cobro" : party?.kind === "client" ? "Devolución al cliente" : "Pago";
   const validate = () => {
     if (!party) return "Selecciona una contraparte.";
     if (!/^\d{4}-\d{2}-\d{2}$/.test(occurredOn)) return "Indica una fecha válida.";
@@ -154,18 +157,25 @@ export function MovementFormModal({ api, onClose, onCreated }: { api: FinanceApi
     {!review ? <form onSubmit={continueToReview} className="finance-form">
       <p className="finance-form__intro">Registra primero el movimiento global de caja. Después de confirmarlo podrás conciliarlo con un documento y una obra.</p>
       <Input label="Buscar contraparte" value={partySearch} onChange={event => setPartySearch(event.target.value)} placeholder="Nombre del cliente, profesional o proveedor" />
-      <Select label="Contraparte" value={party?.id ?? ""} onChange={event => setParty(parties.data?.items.find(item => item.id === event.target.value) ?? null)} disabled={parties.loading}>
+      <Select label="Contraparte" value={party?.id ?? ""} onChange={event => {
+        setParty(parties.data?.items.find(item => item.id === event.target.value) ?? null);
+        setClientDirection("inflow");
+      }} disabled={parties.loading}>
         <option value="">Selecciona una contraparte</option>{party && !parties.data?.items.some(item => item.id === party.id) && <option value={party.id}>{party.name}</option>}{parties.data?.items.map(item => <option key={item.id} value={item.id}>{item.name} · {item.kind === "client" ? "Cliente" : item.kind === "professional" ? "Profesional" : item.kind === "supplier" ? "Proveedor" : "Otro"}</option>)}
       </Select>
       {parties.error && <p role="alert" className="finance-form__error">{parties.error}</p>}
-      {party && <div className="finance-form__context"><span>Tipo de movimiento</span><strong>{direction === "inflow" ? "Cobro" : "Pago"}</strong></div>}
+      {party?.kind === "client" ? <Select label="Tipo de movimiento" value={clientDirection}
+        onChange={event => setClientDirection(event.target.value === "outflow" ? "outflow" : "inflow")}>
+        <option value="inflow">Cobro del cliente</option>
+        <option value="outflow">Devolución al cliente</option>
+      </Select> : party && <div className="finance-form__context"><span>Tipo de movimiento</span><strong>Pago</strong></div>}
       <div className="finance-form__grid"><Input label="Fecha" type="date" value={occurredOn} onChange={event => setOccurredOn(event.target.value)} /><Input label="Importe (€)" inputMode="decimal" value={amount} onChange={event => setAmount(event.target.value)} placeholder="0,00" /></div>
       <div className="finance-form__grid"><Select label="Medio" value={method} onChange={event => setMethod(event.target.value as CashMethod)}>{cashMethods.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</Select><Input label="Referencia (opcional)" value={reference} maxLength={160} onChange={event => setReference(event.target.value)} placeholder="Ej. transferencia 12/12" /></div>
       {error && <p role="alert" className="finance-form__error">{error}</p>}
       <footer className="finance-form__actions"><Button type="button" variant="ghost" onClick={requestClose}>Cancelar</Button><Button type="submit">Revisar movimiento</Button></footer>
     </form> : <div className="finance-form">
       <p className="finance-form__intro">Comprueba los datos. El movimiento se guardará como borrador y no afectará a la caja hasta que lo confirmes.</p>
-      <dl className="finance-review"><div><dt>Movimiento</dt><dd>{direction === "inflow" ? "Cobro" : "Pago"}</dd></div><div><dt>Contraparte</dt><dd>{party?.name}</dd></div><div><dt>Fecha</dt><dd>{occurredOn}</dd></div><div><dt>Medio</dt><dd>{cashMethods.find(option => option.value === method)?.label}</dd></div><div><dt>Referencia</dt><dd>{reference.trim() || "Sin referencia"}</dd></div><div><dt>Importe</dt><dd><strong>{formatMoney((amountCents ?? 0) / 100)}</strong></dd></div></dl>
+      <dl className="finance-review"><div><dt>Movimiento</dt><dd>{movementLabel}</dd></div><div><dt>Contraparte</dt><dd>{party?.name}</dd></div><div><dt>Fecha</dt><dd>{occurredOn}</dd></div><div><dt>Medio</dt><dd>{cashMethods.find(option => option.value === method)?.label}</dd></div><div><dt>Referencia</dt><dd>{reference.trim() || "Sin referencia"}</dd></div><div><dt>Importe</dt><dd><strong>{formatMoney((amountCents ?? 0) / 100)}</strong></dd></div></dl>
       {error && <p role="alert" className="finance-form__error">{error}</p>}
       <footer className="finance-form__actions"><Button type="button" variant="ghost" onClick={() => setReview(false)} disabled={saving}>Volver</Button><Button type="button" loading={saving} onClick={() => void save()}>Crear borrador</Button></footer>
     </div>}
