@@ -19,6 +19,12 @@
 - Las reglas fiscales y contables se marcan como "a validar por gestor". Las reglas retiradas se marcan como obsoletas con vigencia hasta una fecha; no se borran si afectan a datos históricos.
 - Umbrales, importes y tipos impositivos no se escriben a fuego: son parámetros con vigencia.
 
+## Seguimiento de precios de reformas
+- La tarea recurrente «Precios de reformas en Madrid» revisa cada lunes los precios de ejecución de reformas integrales de vivienda en Madrid y su área metropolitana.
+- Organiza el informe por categorías y partidas. Usa la unidad que corresponda (m², ml, ud, h o global) y separa mano de obra, rendimiento, materiales, medios auxiliares, transporte, gastos generales y margen cuando haya datos publicados. Distingue coste directo, precio instalado y precio de venta.
+- Usa fuentes públicas verificables y contrasta dos fuentes independientes cuando existan referencias comparables. Registra el enlace directo, la fecha, la vigencia, la zona, el alcance y el tratamiento del IVA. Marca como pendiente cualquier importe sin evidencia.
+- Entrega las variaciones y los precios documentados como propuestas para revisión humana. Trata el catálogo y los presupuestos de Hogaria como datos de solo lectura.
+
 ## Seguridad
 - No abras, leas ni imprimas `apps/api/.env` ni ningún secreto.
 - Si encuentras un secreto en el código o en el historial, reporta solo archivo, línea y tipo. Nunca copies su valor.

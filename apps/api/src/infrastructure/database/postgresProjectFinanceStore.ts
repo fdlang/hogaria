@@ -49,6 +49,16 @@ function safeCents(value: unknown): number {
 export class PgProjectFinanceRepository implements ProjectFinanceRepository {
   constructor(protected readonly db: Queryable) {}
 
+  async approvedCostPlanCategories(): Promise<string[]> {
+    const { rows } = await this.db.query<{ category: string }>(`
+      SELECT DISTINCT entry.category
+      FROM project_cost_plan_entries entry
+      LEFT JOIN project_cost_plan_versions version ON version.id=entry.plan_version_id
+      WHERE entry.status='approved' AND (entry.kind='commitment' OR version.status='approved')
+    `);
+    return rows.map(row => row.category);
+  }
+
   async costComparison(projectId: number): Promise<CostComparisonAmount[]> {
     const result = await this.db.query(`WITH capture_categories AS (
       SELECT expense.obligation_id, MIN(btrim(line->>'category')) AS category
@@ -456,6 +466,11 @@ export class PostgresProjectFinanceStore extends PgProjectFinanceRepository impl
 
 export class MemoryProjectFinanceStore implements ProjectFinanceStore {
   constructor(private readonly categoryForExpense: (id: string) => string | null = () => null) {}
+  async approvedCostPlanCategories(): Promise<string[]> {
+    return [...new Set([...this.costPlanEntries.values()]
+      .filter(item => item.status === "approved" && (item.kind === "commitment" || item.planVersionStatus === "approved"))
+      .map(item => item.category))];
+  }
   async costComparison(projectId: number): Promise<CostComparisonAmount[]> {
     const entries = [...this.costPlanEntries.values()].filter(item => item.projectId === projectId && item.status === "approved" &&
       (item.kind === "commitment" || item.planVersionStatus === "approved"));

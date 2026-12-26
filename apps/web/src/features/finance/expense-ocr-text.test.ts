@@ -28,7 +28,7 @@ Factura simplificada`);
       ["materials", 695], ["tools", 205],
     ]);
   });
-  it("recognizes split construction-store lines and corroborates a damaged total", () => {
+  it("keeps legible amounts from the damaged receipt and leaves doubtful amounts blank", () => {
     const result = extractExpenseSuggestion(`r do —— —
 o OBRAMAT ALCORCÓN —
 EUR
@@ -52,13 +52,23 @@ Factura simplificada emitida por 50009833`);
     expect(result).toMatchObject({
       supplierName: "OBRAMAT", documentKind: "expense_receipt", grossCents: 3525, baseCents: 2913, taxCents: 612,
       lines: [
-        { description: expect.stringMatching(/^MANGUITO/), category: "materials", grossCents: null },
+        { description: expect.stringMatching(/^MANGUITO/), category: "materials", grossCents: 1275 },
         { description: expect.stringMatching(/^LATIGUILLO/), category: "materials", grossCents: null },
         { description: expect.stringMatching(/^LLAVE CORTE/), category: "materials", grossCents: null },
-        { description: expect.stringMatching(/^ALARGADERA/), category: "materials", grossCents: null },
-        { description: expect.stringMatching(/^GUANTE/), category: "tools", grossCents: null },
+        { description: expect.stringMatching(/^ALARGADERA/), category: "materials", grossCents: 210 },
+        { description: expect.stringMatching(/^GUANTE/), category: "tools", grossCents: 205 },
       ],
     });
+  });
+  it("ignores an impossible partial subtotal and does not infer a missing amount from the total", () => {
+    const receipt = (total: string) => extractExpenseSuggestion(`OBRAMAT
+MANGUITO
+8474407448239 12.75
+LATIGUILLO
+8424902409143 Ze
+TOTAL 2 ART. (EUR) ${total}`);
+    expect(receipt("12.75").lines.map(line => line.grossCents)).toEqual([null, null]);
+    expect(receipt("15.00").lines.map(line => line.grossCents)).toEqual([1275, null]);
   });
   it("extracts labelled totals and reconciles category proposals", () => {
     const result = extractExpenseSuggestion("FACTURA F-1\nProveedor: Ferretería\nBroca 5,00\nGasóleo 7,10\nBase imponible: 10,00\nIVA 21% 2,10\nTOTAL A PAGAR 12,10 €");

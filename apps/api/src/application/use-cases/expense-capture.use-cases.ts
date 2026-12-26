@@ -4,9 +4,8 @@ import type { IProjectRepository, IUserRepository } from "@reformapro/domain/rep
 import type { IFileRepository, IFileStorage } from "./file.use-cases.js";
 import { ExpenseAnalysisError, type ExpenseAnalyzer, type ExpenseCaptureStore } from "./expense-capture.ports.js";
 import type { ICooldownGate } from "./solicitud.use-cases.js";
-import { normalizeExpenseCategory, EXPENSE_CATEGORIES, EXPENSE_CATEGORY_LABELS } from "@reformapro/domain";
-
-const categoryKey = (name: string) => name.toLocaleLowerCase("es");
+import type { ProjectFinanceRepository } from "./project-finance.ports.js";
+import { expenseCategoryDirectory, expenseCategoryKey, normalizeExpenseCategory } from "@reformapro/domain";
 
 const SUPPORTED_DOCUMENT_MIMES = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
 const analysisMessages: Record<ExpenseAnalysisError["reason"], string> = {
@@ -35,6 +34,7 @@ export class ExpenseCaptureUseCases {
     private readonly store: ExpenseCaptureStore,
     private readonly newId: () => string,
     private readonly analysis?: { analyzer: ExpenseAnalyzer; storage: Pick<IFileStorage, "get">; gate: ICooldownGate },
+    private readonly planCategories?: Pick<ProjectFinanceRepository, "approvedCostPlanCategories">,
   ) {}
 
   private async admin(actorId: number) {
@@ -53,13 +53,11 @@ export class ExpenseCaptureUseCases {
   }
 
   private async categoryNames() {
-    const names = new Map<string, string>(EXPENSE_CATEGORIES.map(value => [value, value]));
-    for (const value of EXPENSE_CATEGORIES) names.set(categoryKey(EXPENSE_CATEGORY_LABELS[value]), value);
-    for (const raw of (await this.store.categories()).sort((a, b) => a.localeCompare(b, "es"))) {
-      const name = normalizeExpenseCategory(raw);
-      if (name && !names.has(categoryKey(name))) names.set(categoryKey(name), name);
-    }
-    return names;
+    const [reviewed, planned] = await Promise.all([
+      this.store.categories(),
+      this.planCategories?.approvedCostPlanCategories() ?? [],
+    ]);
+    return expenseCategoryDirectory(reviewed, planned);
   }
 
   async suggest(actorId: number, projectId: number, id: string, input: Record<string, unknown>) {
@@ -150,7 +148,7 @@ export class ExpenseCaptureUseCases {
       if (typeof description !== "string") throw new ValidationError("Descripción inválida");
       const name = normalizeExpenseCategory(category);
       if (!name) throw new ValidationError("Introduce una categoría válida de hasta 80 caracteres");
-      const key = categoryKey(name);
+      const key = expenseCategoryKey(name);
       const canonical = categoryNames.get(key) ?? name;
       categoryNames.set(key, canonical);
       return { description: description.trim(), category: canonical, grossCents };

@@ -2,14 +2,14 @@
 - Migraciones: OCR, categorías y comparativa reutilizan el esquema de justificantes.
 - Justificantes: administración sube un original privado a una obra, guarda el desglose y confirma el gasto para incorporarlo al coste real.
 - Caja: el pago se registra y concilia por separado; repetir la misma confirmación del gasto es idempotente.
-- OCR local: JPG, PNG y WebP en navegador, con progreso, texto reconocido y revisión manual de los valores dudosos.
+- OCR local: el lector conserva importes legibles en tickets de Obramat con lectura parcial y deja pendientes los importes dudosos. La revisión manual sigue siendo obligatoria.
 - PDF: revisión manual u OpenAI opcional si está configurado; el envío requiere confirmación por archivo.
 - OpenAI: se conserva `OPENAI_API_KEY`; con `EXPENSE_AI_ENABLED=false` queda disponible solo la lectura local para fotos.
-- Categorías de gasto: administración crea un nombre al guardar el desglose y lo reutiliza mientras figure en un justificante revisado o confirmado.
+- Categorías de coste: el plan y los justificantes comparten sugerencias procedentes de gastos revisados o confirmados, compromisos aprobados y presupuestos de costes vigentes.
 - Catálogo: el filtro usa todas las páginas; Administración puede incluir archivadas y presupuestos muestra partidas verificadas y vigentes.
 - Reglas: `HOG-FIN-012` cubre lectura y confirmación, `HOG-FIN-013` categorías y `HOG-FIN-014` la comparativa económica.
 - Comparativa: administración consulta presupuesto aprobado vigente, compromisos aprobados y costes contabilizados sin IVA. La desviación se calcula en categorías presupuestadas.
 - Los justificantes mixtos y documentos sin clasificación conservan su importe íntegro en «Sin categoría asignable».
 - Pendiente: comprobar categorías y OCR con justificantes reales tras publicar los cambios.
-- Siguiente: compartir categorías entre el plan y los gastos, y diseñar el desglose de base e IVA por línea para justificantes mixtos.
+- Siguiente: diseñar y validar el desglose de base e IVA por línea para justificantes mixtos.
 - Después: alertas de desviación, calendario de vencimientos y revisión por el gestor de los criterios fiscales.

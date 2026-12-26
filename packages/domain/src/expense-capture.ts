@@ -23,13 +23,30 @@ export const EXPENSE_CATEGORY_LABELS: Record<ExpenseCategory, string> = {
   materials: "Materiales", tools: "Herramientas", fuel: "Combustible",
   professional_services: "Profesionales", transport: "Transporte", other: "Otros",
 };
+export const MAX_EXPENSE_CATEGORY_LENGTH = 80;
 
 /** HOG-FIN-012. Reviewed expenses may introduce reusable categories. Business
  * origin: administrative classification. Effective 2026-12-26, review 2027-03-23. */
 export function normalizeExpenseCategory(value: unknown): string | null {
   if (typeof value !== "string" || /[\p{C}]/u.test(value)) return null;
   const name = value.normalize("NFC").trim().replace(/\s+/g, " ");
-  return name.length > 0 && name.length <= 80 ? name : null;
+  return name.length > 0 && name.length <= MAX_EXPENSE_CATEGORY_LENGTH ? name : null;
+}
+
+export const expenseCategoryKey = (name: string) => name.toLocaleLowerCase("es");
+
+/** HOG-FIN-013. Business origin: reuse internal classifications between reviewed
+ * expenses and approved costs. Effective 2026-12-26; review 2027-03-23. */
+export function expenseCategoryDirectory(reviewed: readonly string[], planned: readonly string[]) {
+  const names = new Map<string, string>(EXPENSE_CATEGORIES.map(value => [value, value]));
+  for (const value of EXPENSE_CATEGORIES) names.set(expenseCategoryKey(EXPENSE_CATEGORY_LABELS[value]), value);
+  for (const source of [reviewed, planned]) {
+    for (const raw of [...source].sort((a, b) => a.localeCompare(b, "es"))) {
+      const name = normalizeExpenseCategory(raw);
+      if (name && !names.has(expenseCategoryKey(name))) names.set(expenseCategoryKey(name), name);
+    }
+  }
+  return names;
 }
 
 export interface ExpenseReviewLine {

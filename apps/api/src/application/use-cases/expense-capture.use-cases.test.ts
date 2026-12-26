@@ -17,17 +17,33 @@ function setup(actor: User = admin, file: ProjectFile = {
   id: 9, projectId: 7, uploadedBy: 1, nombre: "ticket.jpg", tipo: "image/jpeg", tamaño: 100,
   storageKey: "projects/7/ticket.jpg", sensitive: true, classification: "reservado" as const,
   contentSha256: fingerprint, uploadedAt: new Date(),
-}, analysis?: ConstructorParameters<typeof ExpenseCaptureUseCases>[5]) {
+}, analysis?: ConstructorParameters<typeof ExpenseCaptureUseCases>[5], planCategories?: ConstructorParameters<typeof ExpenseCaptureUseCases>[6]) {
   const users = { findById: vi.fn(async () => actor) } as unknown as IUserRepository;
   const projects = { findById: vi.fn(async (id: number) => id === 7 ? project : null) } as unknown as IProjectRepository;
   const files = { findById: vi.fn(async (id: number) => id === 9 ? file : null) };
   const store = new MemoryExpenseCaptureStore();
   let sequence = 1;
-  const useCases = new ExpenseCaptureUseCases(users, projects, files, store, () => `00000000-0000-4000-8000-${String(sequence++).padStart(12, "0")}`, analysis);
+  const useCases = new ExpenseCaptureUseCases(users, projects, files, store, () => `00000000-0000-4000-8000-${String(sequence++).padStart(12, "0")}`, analysis, planCategories);
   return { useCases, store, files };
 }
 
 describe("ExpenseCaptureUseCases", () => {
+  it("reuses approved plan categories in reviewed expense lines for administrators", async () => {
+    const approvedCostPlanCategories = vi.fn(async () => ["Gestión de residuos"]);
+    const source = { approvedCostPlanCategories };
+    const { useCases } = setup(admin, undefined, undefined, source);
+    await expect(setup(client, undefined, undefined, source).useCases.categories(client.id)).rejects.toBeInstanceOf(ForbiddenError);
+    expect(approvedCostPlanCategories).not.toHaveBeenCalled();
+    await expect(useCases.categories(admin.id)).resolves.toContain("Gestión de residuos");
+    const capture = await useCases.create(admin.id, { projectId: 7, fileId: 9 });
+    await useCases.saveReview(admin.id, 7, capture.id, {
+      expectedRevision: 1, supplierName: "Proveedor", documentKind: "expense_receipt", baseCents: 100, taxCents: 21,
+      lines: [{ description: "Saco", category: "gestión  de RESIDUOS", grossCents: 121 }],
+    });
+    await expect(useCases.list(admin.id, { projectId: 7 })).resolves.toMatchObject({
+      items: [{ reviewLines: [{ category: "Gestión de residuos" }] }],
+    });
+  });
   it("reuses categories saved in a review and normalizes case and spacing", async () => {
     const { useCases } = setup();
     const capture = await useCases.create(admin.id, { projectId: 7, fileId: 9 });

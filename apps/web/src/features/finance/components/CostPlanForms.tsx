@@ -1,5 +1,5 @@
-import { useDeferredValue, useState, type FormEvent } from "react";
-import { calculateCostPlanLine, COST_PLAN_MEASUREMENT_UNITS, CURRENT_FISCAL_POLICY } from "@reformapro/domain";
+import { useDeferredValue, useId, useState, type FormEvent } from "react";
+import { calculateCostPlanLine, COST_PLAN_MEASUREMENT_UNITS, CURRENT_FISCAL_POLICY, EXPENSE_CATEGORY_LABELS, expenseCategoryKey, MAX_EXPENSE_CATEGORY_LENGTH, normalizeExpenseCategory } from "@reformapro/domain";
 import type { ProjectDTO } from "@/features/projects/api/projects.api";
 import { useResource } from "@/shared/hooks/useResource";
 import { useGuardedClose } from "@/shared/hooks/useGuardedClose";
@@ -26,10 +26,20 @@ export function CostPlanEntryFormModal({ api, project, initialKind, onClose, onC
     : Promise.resolve({ items: [], total: 0, page: 1, limit: 50, pages: 1 }),
   [api, kind, deferredPartySearch]);
   const candidates = parties.data?.items.filter(item => item.kind !== "client") ?? [];
+  const directory = useResource(signal => api.expenseCategories(signal), [api]);
+  const categoryList = useId();
+  const categories = [...new Set([
+    ...Object.values(EXPENSE_CATEGORY_LABELS),
+    ...(directory.data ?? []).map(name => Object.hasOwn(EXPENSE_CATEGORY_LABELS, name)
+      ? EXPENSE_CATEGORY_LABELS[name as keyof typeof EXPENSE_CATEGORY_LABELS] : name),
+  ])].sort((a, b) => a.localeCompare(b, "es"));
+  const typedCategory = normalizeExpenseCategory(category);
+  const existingCategory = typedCategory && categories.find(name => expenseCategoryKey(name) === expenseCategoryKey(typedCategory));
+  const categoryName = existingCategory || typedCategory;
   const quantityMilli = decimalToMilli(quantity); const unitPriceCents = eurosToCents(unitPrice);
   const totals = (() => { try { return quantityMilli && unitPriceCents ? calculateCostPlanLine(quantityMilli, unitPriceCents, vatRate * 100) : null; } catch { return null; } })();
   const validate = () => {
-    if (!category.trim()) return "Indica una categoría para poder agrupar y comparar los costes.";
+    if (!categoryName) return "Indica una categoría válida para poder agrupar y comparar los costes.";
     if (!description.trim()) return "Describe el trabajo, suministro o compromiso.";
     if (quantityMilli === null || quantityMilli <= 0) return "Indica una cantidad válida con un máximo de tres decimales.";
     if (unitPriceCents === null || unitPriceCents <= 0) return "Indica un precio unitario válido con un máximo de dos decimales.";
@@ -39,13 +49,21 @@ export function CostPlanEntryFormModal({ api, project, initialKind, onClose, onC
     if (kind === "commitment" && !party) return "Selecciona el proveedor o profesional del compromiso.";
     return null;
   };
-  const continueToReview = (event: FormEvent) => { event.preventDefault(); const issue = validate(); setError(issue); if (!issue) setReview(true); };
+  const continueToReview = (event: FormEvent) => {
+    event.preventDefault();
+    const issue = validate();
+    setError(issue);
+    if (!issue && categoryName) {
+      setCategory(categoryName);
+      setReview(true);
+    }
+  };
   const save = async () => {
     const issue = validate();
-    if (issue || quantityMilli === null || unitPriceCents === null || !totals) { setError(issue); setReview(false); return; }
+    if (issue || !categoryName || quantityMilli === null || unitPriceCents === null || !totals) { setError(issue); setReview(false); return; }
     setSaving(true); setError(null);
     try {
-      await api.createCostPlanEntry({ projectId: project.id, kind, ...(kind === "commitment" && party ? { partyId: party.id } : {}), category: category.trim(), description: description.trim(), quantityMilli, measurementUnit: unit, unitPriceCents, vatRate, ...(plannedStartOn ? { plannedStartOn } : {}), ...(plannedEndOn ? { plannedEndOn } : {}), idempotencyKey: key });
+      await api.createCostPlanEntry({ projectId: project.id, kind, ...(kind === "commitment" && party ? { partyId: party.id } : {}), category, description: description.trim(), quantityMilli, measurementUnit: unit, unitPriceCents, vatRate, ...(plannedStartOn ? { plannedStartOn } : {}), ...(plannedEndOn ? { plannedEndOn } : {}), idempotencyKey: key });
       onCreated();
     } catch (cause) { setError((cause as { message?: string }).message ?? "No se pudo guardar la previsión de costes."); }
     finally { setSaving(false); }
@@ -69,7 +87,15 @@ export function CostPlanEntryFormModal({ api, project, initialKind, onClose, onC
         </Select>
         {parties.error && <p role="alert" className="finance-form__error">{parties.error}</p>}
       </>}
-      <div className="finance-form__grid"><Input label="Categoría" value={category} maxLength={100} onChange={event => setCategory(event.target.value)} placeholder="Ej. Carpintería" /><Input label="Cantidad" inputMode="decimal" value={quantity} onChange={event => setQuantity(event.target.value)} placeholder="1" /></div>
+      <div className="finance-form__grid">
+        <div>
+          <Input label="Categoría" value={category} list={categoryList} maxLength={MAX_EXPENSE_CATEGORY_LENGTH} aria-describedby={`${categoryList}-help`} onChange={event => setCategory(event.target.value)} placeholder="Ej. Materiales" />
+          <datalist id={categoryList}>{categories.map(name => <option key={name} value={name} />)}</datalist>
+          <p className="finance-form__intro" id={`${categoryList}-help`}>Selecciona una categoría existente o escribe una nueva.</p>
+          {directory.error && <p role="status">No se han cargado las categorías guardadas. <Button type="button" small variant="ghost" onClick={() => void directory.refresh()}>Reintentar</Button></p>}
+        </div>
+        <Input label="Cantidad" inputMode="decimal" value={quantity} onChange={event => setQuantity(event.target.value)} placeholder="1" />
+      </div>
       <div className="finance-form__grid"><Select label="Unidad" value={unit} onChange={event => setUnit(event.target.value as CostPlanMeasurementUnit)}>{COST_PLAN_MEASUREMENT_UNITS.map(value => <option key={value} value={value}>{value}</option>)}</Select><Input label="Precio unitario sin IVA (€)" inputMode="decimal" value={unitPrice} onChange={event => setUnitPrice(event.target.value)} placeholder="0,00" /></div>
       <div className="finance-form__grid"><Select label="IVA" value={vatRate} onChange={event => setVatRate(Number(event.target.value))}>{CURRENT_FISCAL_POLICY.selectableVatRates.map(rate => <option key={rate} value={rate}>{rate} %</option>)}</Select><div /></div>
       <div className="finance-form__grid"><Input label="Inicio previsto (opcional)" type="date" value={plannedStartOn} onChange={event => setPlannedStartOn(event.target.value)} /><Input label="Fin previsto (opcional)" type="date" value={plannedEndOn} onChange={event => setPlannedEndOn(event.target.value)} /></div>
@@ -78,6 +104,7 @@ export function CostPlanEntryFormModal({ api, project, initialKind, onClose, onC
       <footer className="finance-form__actions"><Button type="button" variant="ghost" onClick={requestClose}>Cancelar</Button><Button type="submit">Revisar previsión</Button></footer>
     </form> : <div className="finance-form">
       <p className="finance-form__intro">Comprueba los datos antes de crear el borrador. Todavía podrás eliminarlo mientras no se apruebe.</p>
+      {directory.data && !existingCategory && <p className="finance-form__notice">«{category}» se ofrecerá como categoría al aprobar la previsión.</p>}
       <dl className="finance-review"><div><dt>Obra</dt><dd>{project.nombre}</dd></div><div><dt>Tipo</dt><dd>{kind === "budget" ? "Presupuesto objetivo" : "Compromiso"}</dd></div>{kind === "commitment" && <div><dt>Contraparte</dt><dd>{party?.name}</dd></div>}<div><dt>Categoría</dt><dd>{category.trim()}</dd></div><div><dt>Descripción</dt><dd>{description.trim()}</dd></div><div><dt>Medición</dt><dd>{quantity.replace(".", ",")} {unit} × {formatMoney((unitPriceCents ?? 0) / 100)}</dd></div><div><dt>Base sin IVA</dt><dd>{formatMoney((totals?.amountCents ?? 0) / 100)}</dd></div><div><dt>IVA ({vatRate} %)</dt><dd>{formatMoney((totals?.taxCents ?? 0) / 100)}</dd></div><div><dt>Total previsto</dt><dd><strong>{formatMoney((totals?.grossCents ?? 0) / 100)}</strong></dd></div>{(plannedStartOn || plannedEndOn) && <div><dt>Periodo previsto</dt><dd>{plannedStartOn || "Sin inicio"} — {plannedEndOn || "Sin fin"}</dd></div>}</dl>
       {kind === "budget" && <p className="finance-form__notice">Esta línea se incorporará a la versión de presupuesto en borrador. La aprobación posterior afectará a todas las líneas de esa versión.</p>}
       {error && <p role="alert" className="finance-form__error">{error}</p>}

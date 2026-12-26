@@ -184,7 +184,7 @@ describe("project finance migration", () => {
       INSERT INTO project_cost_plan_versions(id,project_id,version_number,created_by)
       VALUES('00000000-0000-4000-8000-000000000027',1,1,1);
       INSERT INTO project_cost_plan_entries(id,project_id,plan_version_id,kind,category,description,amount_cents,created_by)
-      VALUES('00000000-0000-4000-8000-000000000015',1,'00000000-0000-4000-8000-000000000027','budget','General','Presupuesto aprobado',8000,1);
+      VALUES('00000000-0000-4000-8000-000000000015',1,'00000000-0000-4000-8000-000000000027','budget','Histórica','Presupuesto aprobado',8000,1);
       INSERT INTO project_cost_plan_entries(id,project_id,party_id,kind,category,description,amount_cents,status,approved_at,created_by)
       VALUES('00000000-0000-4000-8000-000000000016',1,'00000000-0000-4000-8000-000000000007','commitment','General','Oferta aceptada',7000,'approved',now(),1);
       INSERT INTO financial_obligations(
@@ -263,6 +263,7 @@ describe("project finance migration", () => {
     await expect(store.transaction(repository => repository.activateCostPlanVersion(
       '00000000-0000-4000-8000-000000000027', 1, '2026-12-11T12:00:00.000Z',
     ))).resolves.toMatchObject({ status: "approved", versionNumber: 1, revision: 2 });
+    await expect(store.approvedCostPlanCategories()).resolves.toEqual(expect.arrayContaining(["Histórica", "General"]));
     await expect(store.party('00000000-0000-4000-8000-000000000001')).resolves.toMatchObject({ kind: "client", userId: 2 });
     await expect(store.addParty({ id: '00000000-0000-4000-8000-000000000010', kind: "client", userId: 2, name: "Duplicado" })).rejects.toBeInstanceOf(ConflictError);
     const obligationRetry = {
@@ -325,7 +326,7 @@ describe("project finance migration", () => {
       direction: "outflow", occurredOn: "2026-12-12", amountCents: 1_210, currency: "EUR", method: "transfer",
       reference: "Devolución", status: "draft", idempotencyKey: "client-refund-1", createdBy: 1,
     })).resolves.toMatchObject({ direction: "outflow" });
-    await expect(store.listCostPlanEntries({ page: 1, limit: 10, search: "General", projectId: 1, status: "approved" })).resolves.toMatchObject({ total: 2 });
+    await expect(store.listCostPlanEntries({ page: 1, limit: 10, search: "General", projectId: 1, status: "approved" })).resolves.toMatchObject({ total: 1 });
     await database.query(`INSERT INTO project_cost_plan_versions(id,project_id,version_number,created_by)
       VALUES('00000000-0000-4000-8000-000000000028',1,2,1)`);
     await database.query(`INSERT INTO project_cost_plan_entries(id,project_id,plan_version_id,kind,category,description,amount_cents,created_by)
@@ -355,6 +356,7 @@ describe("project finance migration", () => {
       '00000000-0000-4000-8000-000000000040', 1, '2026-12-12T12:01:00.000Z',
     ))).rejects.toBeInstanceOf(ConflictError);
     await expect(store.costPlanEntry('00000000-0000-4000-8000-000000000015')).resolves.toMatchObject({ planVersionStatus: "superseded" });
+    await expect(store.approvedCostPlanCategories()).resolves.toEqual(["General"]);
     await expect(store.listCostPlanEntries({ page: 1, limit: 10, search: "", projectId: 1, kind: "budget", status: "approved", versionStatus: "approved" })).resolves.toMatchObject({ total: 1, items: [{ description: "Presupuesto revisado", planVersionStatus: "approved" }] });
     await expect(store.summaryInput(1)).resolves.toMatchObject({ approvedCostBudgetNetCents: 9_000 });
     await expect(store.listParties({ page: 1, limit: 10, search: "Client", status: "active" })).resolves.toMatchObject({ total: 1, items: [{ kind: "client" }] });

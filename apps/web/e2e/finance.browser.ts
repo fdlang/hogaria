@@ -11,6 +11,34 @@ const selected = project(7, "Obra seleccionada");
 const other = project(8, "Otra obra");
 const financePage = <T>(items: T[]) => ({ items, total: items.length, page: 1, limit: 20, pages: 1 });
 
+test("reuses expense categories in the cost plan form after retry", async ({ page }) => {
+  await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
+  let requests = 0;
+  await page.route("**/api/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/auth/me") return route.fulfill({ json: { id: 1, nombre: "Admin", email: "admin@test.invalid", rol: "admin", activo: true } });
+    if (path === "/api/projects") return route.fulfill({ json: financePage([selected]) });
+    if (path === "/api/projects/7") return route.fulfill({ json: selected });
+    if (path === "/api/finance/projects/7/cost-comparison") return route.fulfill({ json: { projectId: 7, rows: [] } });
+    if (path === "/api/finance/expense-categories") {
+      if (++requests === 1) return route.fulfill({ status: 500, json: { message: "Error temporal" } });
+      return route.fulfill({ json: ["materials", "Gestión de residuos"] });
+    }
+    return route.fulfill({ json: path.endsWith("unread-count") ? { count: 0 } : financePage([]) });
+  });
+  await page.goto("/#/admin/finance?project=7&tab=cost-plan");
+  await page.getByRole("button", { name: "Añadir al presupuesto" }).click();
+  const modal = page.getByRole("dialog");
+  await modal.getByRole("button", { name: "Reintentar" }).click();
+  await expect(modal.locator("datalist option[value='Gestión de residuos']")).toHaveCount(1);
+  await expect(modal.locator("datalist option[value='Materiales']")).toHaveCount(1);
+  await modal.getByLabel("Categoría").fill("gestión  de RESIDUOS");
+  await modal.getByLabel("Precio unitario sin IVA (€)").fill("25");
+  await modal.getByLabel("Descripción").fill("Retirada de escombros");
+  await modal.getByRole("button", { name: "Revisar previsión" }).click();
+  await expect(modal.getByText("Gestión de residuos", { exact: true })).toBeVisible();
+});
+
 test("retries the cost comparison and keeps the table within a mobile viewport", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
@@ -94,6 +122,7 @@ test("reads a synthetic receipt locally with OpenAI disabled", async ({ page }) 
   await page.getByRole("button", { name: "Leer en este dispositivo" }).click();
   await expect(page.getByLabel("Base (€)", { exact: true })).toHaveValue("10.00", { timeout: 65_000 });
   await expect(page.getByLabel("IVA (€)", { exact: true })).toHaveValue("2.10");
+  await expect(page.getByLabel("Importe con IVA (€)", { exact: true })).toHaveValue("12.10");
   await expect(page.getByRole("combobox", { name: "Categoría", exact: true })).toHaveValue("tools");
   await page.getByText("Ver texto reconocido", { exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Texto reconocido del justificante" })).toHaveValue(/Broca/i);

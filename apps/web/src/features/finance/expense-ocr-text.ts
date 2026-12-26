@@ -4,22 +4,20 @@ import { eurosToCents } from "./finance-form";
 const normalize = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const amountsAtEnd = /(?:^|\s)((?:\d{1,3}(?:\.\d{3})+|\d+)[,.]\d{2})\s*(?:€|EUR)?\s*$/i;
 const decimal = (raw: string) => eurosToCents(raw.replace(/\s/g, "").replace(/\.(?=.*[,])/g, ""));
-const sku = /\b\d{13}\b/;
-const damagedSku = /^\d{8,12}[)'][\d')]{2,6}\s/;
+const productCode = /^(?:[|!Ili]\s+)?(?:\d{13}|(?=[\d')]{13,14}(?:\s|$))\d{8,12}[)'][\d')]+)(?=\s|$)\s*/;
 const retailer = /\bobramat\b/i;
 const skipLine = /^(?:total\b|importe total\b|base\b|iva\b|cuota\b|sub\s*total\b|factura\b|ticket\b|efectivo\b|tarjeta\b|cambio\b|descuento\b|pagado\b|entregado\b|a pagar\b)/;
 
 function splitProductAmount(row: string, nextRow: string | undefined) {
-  const amounts = /^\d{13}(?:\s+(.*))?$/.exec(row)?.[1];
-  if (amounts === undefined) {
-    return /^\d{13}$/.test(row) && nextRow && /^\d+[,.]\d{2}$/.test(nextRow) ? decimal(nextRow) : null;
-  }
+  const amounts = row.replace(productCode, "").replace(/\s+(?:Fo|[¡!|][A-Z]?)$/i, "").trim();
+  if (!amounts) return nextRow && /^\d+[,.]\d{2}$/.test(nextRow) ? decimal(nextRow) : null;
   if (/^\d+[,.]\d{2}$/.test(amounts)) return decimal(amounts);
-  const multipack = /^(\d+)\s*[x×]\s*(\d+[,.]\d{2})\s+(\d+[,.]\d{2})$/i.exec(amounts);
+  const multipack = /^(\d+)\s*[x×]\s*(\d+[,.]\d{2})\s+(\d+(?:[,.]\d{2})?)$/i.exec(amounts);
   if (!multipack) return null;
   const unit = decimal(multipack[2]!);
-  const total = decimal(multipack[3]!);
-  return unit !== null && total !== null && Number(multipack[1]) * unit === total ? total : null;
+  const printedTotal = multipack[3]!;
+  const total = /^[1-9]\d{2,}$/.test(printedTotal) ? Number(printedTotal) : decimal(printedTotal);
+  return unit !== null && total !== null && Number.isSafeInteger(total) && Number(multipack[1]) * unit === total ? total : null;
 }
 const categories: [RegExp, ExpenseCategory][] = [
   [/\b(gasoleo|gasoil|diesel|gasolina|combustible|adblue)\b/, "fuel"],
@@ -71,10 +69,10 @@ export function extractExpenseSuggestion(text: string): ExpenseSuggestion {
     grossCents = null;
   }
   const lines = rows.flatMap((row, index) => {
-    if (skipLine.test(normalize(row)) || sku.test(row)) return [];
+    if (skipLine.test(normalize(row)) || productCode.test(row)) return [];
     const match = amountsAtEnd.exec(row);
     const productRow = rows[index + 1];
-    const splitProduct = merchant && productRow !== undefined && (sku.test(productRow) || damagedSku.test(productRow));
+    const splitProduct = merchant && productRow !== undefined && productCode.test(productRow);
     if (merchant && !splitProduct) return [];
     if (!splitProduct && (!match || /[-−]\s*$/.test(row.slice(0, match.index + 1)))) return [];
     const description = (splitProduct ? row.replace(/^[a-z]\s+(?=[A-ZÁÉÍÓÚ])/, "") : row.slice(0, match!.index)).trim().slice(0, 240);
@@ -84,14 +82,15 @@ export function extractExpenseSuggestion(text: string): ExpenseSuggestion {
     const category = categories.find(([pattern]) => pattern.test(normalize(description)))?.[1] ?? "other";
     return [{ description, category, grossCents: cents }];
   }).slice(0, 100);
-  const amountsMatch = grossCents !== null && lines.every(line => line.grossCents !== null) &&
-    lines.reduce((total, line) => total + (line.grossCents ?? 0), 0) === grossCents;
+  const knownTotal = lines.reduce((total, line) => total + (line.grossCents ?? 0), 0);
+  const complete = lines.every(line => line.grossCents !== null);
+  const amountsUsable = grossCents !== null && (complete ? knownTotal === grossCents : merchant && knownTotal < grossCents);
   const title = rows.find(row => /^factura(?:\s+simplificada)?\b|^ti[ck]k?et\b/i.test(row));
   const supplier = rows.slice(0, 5).find(row => /^(?:proveedor|emisor|raz[oó]n social)\s*:/i.test(row));
   return {
     supplierName: supplier?.split(":").slice(1).join(":").trim().slice(0, 160) || (merchant ? "OBRAMAT" : null),
     documentKind: title ? /^factura\b/i.test(title) && !/^factura\s+simplificada/i.test(title) ? "supplier_invoice" : "expense_receipt" : null,
     baseCents, taxCents, grossCents,
-    lines: lines.map(line => ({ ...line, grossCents: amountsMatch ? line.grossCents : null })),
+    lines: lines.map(line => ({ ...line, grossCents: amountsUsable ? line.grossCents : null })),
   };
 }

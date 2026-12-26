@@ -238,6 +238,7 @@ function ExpenseReviewModal({ item, filesApi, api, archived, onClose, onSaved }:
       {!readOnly && !isImage && !analysis.data && <p>La lectura local admite fotos JPG, PNG y WebP. Puedes consultar el PDF e introducir el desglose manualmente.</p>}
       {analyzing && <p role="status">{analysisProgress}</p>}
       {suggested && <p role="status">{suggested === "local" ? "Propuesta de lectura local." : "Propuesta de OpenAI."} Comprueba los campos con el original.{detectedTotal !== null && ` Total detectado: ${formatMoney(detectedTotal / 100)}.`}</p>}
+      {suggested && lines.some(line => !line.amount.trim()) && <p>Completa los importes vacíos con el justificante original.</p>}
       {recognizedText && <details className="finance-expense-fields">
         <summary>Ver texto reconocido</summary>
         <textarea readOnly aria-label="Texto reconocido del justificante" rows={8} value={recognizedText} />
