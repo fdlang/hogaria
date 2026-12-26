@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { canEditFinancialPartyKind, CURRENT_FISCAL_POLICY, EXTERNAL_FINANCIAL_PARTY_KINDS } from "@reformapro/domain";
+import { canEditFinancialPartyKind, CURRENT_FISCAL_POLICY, EXTERNAL_FINANCIAL_PARTY_KINDS, professionalTradeLabel } from "@reformapro/domain";
 import type { ProjectDTO } from "@/features/projects/api/projects.api";
 import type { UserDTO, UsersApi } from "@/features/users/api/users.api";
 import { useResource } from "@/shared/hooks/useResource";
@@ -11,26 +11,37 @@ import type { CashAllocationHistoryDTO, CashMethod, CashMovementDTO, FinanceApi,
 import { eurosToCents, taxCentsFor } from "../finance-form";
 
 const externalPartyLabels = { supplier: "Proveedor", professional: "Profesional", other: "Otro" };
+type ProfessionalSource = "profile" | "account" | "external";
+const normalizeProfileSearch = (text: string) => text.trim().normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("es");
 
 export function PartyFormModal({ api, usersApi, onClose, onCreated }: { api: FinanceApi; usersApi: UsersApi; onClose: () => void; onCreated: (party: FinancialPartyDTO) => void }) {
   const [kind, setKind] = useState<PartyKind>("supplier"); const [name, setName] = useState("");
-  const [linkProfessional, setLinkProfessional] = useState(false);
+  const [professionalSource, setProfessionalSource] = useState<ProfessionalSource>("profile");
+  const [profileSearch, setProfileSearch] = useState("");
+  const [profileId, setProfileId] = useState<number | null>(null);
   const [userSearch, setUserSearch] = useState(""); const deferredUserSearch = useDeferredValue(userSearch);
   const [selectedUser, setSelectedUser] = useState<UserDTO | null>(null);
   const [saving, setSaving] = useState(false); const [error, setError] = useState<string | null>(null);
-  const linked = kind === "client" || (kind === "professional" && linkProfessional);
+  const linked = kind === "client" || (kind === "professional" && professionalSource === "account");
+  const fromProfile = kind === "professional" && professionalSource === "profile";
+  const profiles = useResource(signal => fromProfile ? usersApi.listProfessionalProfiles(signal) : Promise.resolve([]), [usersApi, fromProfile]);
+  const profile = profiles.data?.find(item => item.id === profileId);
+  const profileQuery = normalizeProfileSearch(profileSearch);
+  const visibleProfiles = (profiles.data ?? []).filter(item =>
+    item.id === profileId || normalizeProfileSearch(`${item.nombre} ${professionalTradeLabel(item.profesion)}`).includes(profileQuery));
   const role = kind === "client" ? "cliente" : "profesional";
   const users = useResource(signal => linked
     ? usersApi.page({ page: 1, limit: 50, role, status: "active", search: deferredUserSearch }, signal)
     : Promise.resolve({ items: [], total: 0, page: 1, limit: 50, pages: 0 }),
   [usersApi, linked, role, deferredUserSearch]);
   const candidates = users.data?.items.filter(user => user.activo) ?? [];
-  useEffect(() => { setSelectedUser(null); setUserSearch(""); setError(null); }, [kind, linked]);
+  useEffect(() => { setSelectedUser(null); setUserSearch(""); setProfileId(null); setProfileSearch(""); setError(null); }, [kind, professionalSource]);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault(); setError(null);
     const user = linked ? selectedUser : null;
-    const resolvedName = user?.nombre ?? name.trim();
+    const resolvedName = fromProfile ? profile?.nombre.trim() : user?.nombre ?? name.trim();
+    if (fromProfile && (profiles.loading || profiles.error || !profile)) { setError("Selecciona una ficha profesional."); return; }
     if (!resolvedName || (linked && !user)) { setError(linked ? "Selecciona un usuario activo." : "Indica el nombre de la contraparte."); return; }
     setSaving(true);
     try { onCreated(await api.createParty({ kind, name: resolvedName, ...(user ? { userId: user.id } : {}) })); }
@@ -43,16 +54,28 @@ export function PartyFormModal({ api, usersApi, onClose, onCreated }: { api: Fin
   return <Modal open onClose={saving ? undefined : requestClose} title="Nueva contraparte" width={560} unclosable={saving}>
     <form onSubmit={submit} className="finance-form">
       <p className="finance-form__intro">Crea solo la identidad operativa. Los datos fiscales se incorporarán cuando el gestor valide su estructura.</p>
-      <Select label="Tipo" value={kind} disabled={saving} onChange={event => { setKind(event.target.value as PartyKind); setLinkProfessional(false); }}>
+      <Select label="Tipo" value={kind} disabled={saving} onChange={event => { setKind(event.target.value as PartyKind); setProfessionalSource("profile"); }}>
         {EXTERNAL_FINANCIAL_PARTY_KINDS.map(value => <option key={value} value={value}>{externalPartyLabels[value]}</option>)}
         <option value="client">Cliente</option>
       </Select>
-      {kind === "professional" && <Select label="Vinculación" value={linkProfessional ? "account" : "external"} disabled={saving}
-        onChange={event => setLinkProfessional(event.target.value === "account")}>
-        <option value="external">Sin cuenta</option>
+      {kind === "professional" && <Select label="Origen del profesional" value={professionalSource} disabled={saving}
+        onChange={event => setProfessionalSource(event.target.value as ProfessionalSource)}>
+        <option value="profile">Usar ficha existente sin cuenta</option>
         <option value="account">Vincular cuenta existente</option>
+        <option value="external">Introducir nombre manualmente</option>
       </Select>}
-      {linked ? <>
+      {fromProfile ? <>
+        <Input label="Buscar ficha profesional" value={profileSearch} onChange={event => setProfileSearch(event.target.value)} placeholder="Nombre u oficio" disabled={saving} />
+        <Select label="Ficha profesional" value={profileId ?? ""} onChange={event => setProfileId(Number(event.target.value) || null)}
+          disabled={profiles.loading || Boolean(profiles.error) || saving}>
+          <option value="">Selecciona un profesional</option>
+          {visibleProfiles.map(item => <option key={item.id} value={item.id}>{item.nombre} · {professionalTradeLabel(item.profesion)}</option>)}
+        </Select>
+        {profile && <p className="finance-form__intro">Se usará el nombre de la ficha para crear la contraparte.</p>}
+        {profiles.loading && <p role="status">Cargando fichas profesionales…</p>}
+        {profiles.error && <p role="alert" className="finance-form__error">{profiles.error} <Button type="button" small variant="ghost" onClick={() => void profiles.refresh()}>Reintentar</Button></p>}
+        {!profiles.loading && !profiles.error && visibleProfiles.length === 0 && <p role="status">No se encontraron fichas profesionales.</p>}
+      </> : linked ? <>
         <Input label="Buscar usuario" value={userSearch} onChange={event => setUserSearch(event.target.value)} placeholder="Nombre o correo electrónico" autoFocus />
         <Select label={kind === "client" ? "Cliente" : "Profesional"} value={selectedUser?.id ?? ""} onChange={event => setSelectedUser(candidates.find(item => item.id === Number(event.target.value)) ?? null)} disabled={users.loading || saving}>
           <option value="">Selecciona un usuario</option>
@@ -63,7 +86,7 @@ export function PartyFormModal({ api, usersApi, onClose, onCreated }: { api: Fin
       {users.loading && linked && <p className="finance-form__loading"><Spinner size={14} /> Cargando usuarios…</p>}
       {users.error && linked && <p role="alert" className="finance-form__error">{users.error}</p>}
       {error && <p role="alert" className="finance-form__error">{error}</p>}
-      <footer className="finance-form__actions"><Button type="button" variant="ghost" onClick={requestClose} disabled={saving}>Cancelar</Button><Button type="submit" loading={saving}>Crear contraparte</Button></footer>
+      <footer className="finance-form__actions"><Button type="button" variant="ghost" onClick={requestClose} disabled={saving}>Cancelar</Button><Button type="submit" loading={saving} disabled={fromProfile && (!profile || profiles.loading || Boolean(profiles.error))}>Crear contraparte</Button></footer>
     </form>
   </Modal>;
 }

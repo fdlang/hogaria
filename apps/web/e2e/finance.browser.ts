@@ -11,6 +11,37 @@ const selected = project(7, "Obra seleccionada");
 const other = project(8, "Otra obra");
 const financePage = <T>(items: T[]) => ({ items, total: items.length, page: 1, limit: 20, pages: 1 });
 
+test("creates a financial party from a professional profile with a custom trade", async ({ page }) => {
+  await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
+  const parties: { id: string; kind: string; name: string; userId: null; revision: number; archivedAt: null }[] = [];
+  const profile = { id: 22, nombre: "Álvaro Ruiz", profesion: "ayudante", email: null, telefono: null, createdAt: "2026-12-24T10:00:00.000Z" };
+  await page.route("**/api/**", route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/auth/me") return route.fulfill({ json: { id: 1, nombre: "Admin", email: "admin@test.invalid", rol: "admin", activo: true } });
+    if (path === "/api/professional-profiles") return route.fulfill({ json: [profile, { ...profile, id: 23, nombre: "José", profesion: "fontanero" }] });
+    if (path === "/api/finance/parties" && request.method() === "POST") {
+      expect(request.postDataJSON()).toEqual({ kind: "professional", name: profile.nombre });
+      const party = { id: "00000000-0000-4000-8000-000000000034", kind: "professional", name: profile.nombre, userId: null, revision: 1, archivedAt: null };
+      parties.push(party);
+      return route.fulfill({ status: 201, json: party });
+    }
+    return route.fulfill({ json: path.endsWith("unread-count") ? { count: 0 } : financePage(parties) });
+  });
+  await page.goto("/admin/finance?tab=parties");
+  await page.getByRole("button", { name: "Nueva contraparte" }).click();
+  const dialog = page.getByRole("dialog", { name: "Nueva contraparte" });
+  await dialog.getByLabel("Tipo").selectOption("professional");
+  await dialog.getByLabel("Buscar ficha profesional").fill("ayudante");
+  const selector = dialog.getByLabel("Ficha profesional", { exact: true });
+  await expect(selector.getByRole("option", { name: /Álvaro Ruiz · ayudante/i })).toHaveCount(1);
+  await expect(selector.getByRole("option", { name: /José/ })).toHaveCount(0);
+  await selector.selectOption("22");
+  await dialog.getByRole("button", { name: "Crear contraparte" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("button", { name: "Editar contraparte Álvaro Ruiz" })).toBeVisible();
+});
+
 test("edits a financial party and refreshes the list on mobile", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
