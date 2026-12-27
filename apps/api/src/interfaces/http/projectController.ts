@@ -19,8 +19,8 @@ export function toProjectDTO(p: Project, audience: "full" | "professional" | "cl
     direccion: p.direccion, tipo: p.tipo,
     estado: p.estado,
     progreso: p.progreso.value,
-    fechaInicio:      p.fechaInicio.toISOString(),
-    fechaFinPrevista: p.fechaFinPrevista.toISOString(),
+    fechaInicio:      p.fechaInicio?.toISOString() ?? "",
+    fechaFinPrevista: p.fechaFinPrevista?.toISOString() ?? "",
     hitos: p.hitos.map(h => ({
       id: h.id, nombre: h.nombre, completado: h.completado,
       fecha: h.fecha.toISOString(),
@@ -35,12 +35,11 @@ export function toProjectDTO(p: Project, audience: "full" | "professional" | "cl
   if (audience === "professional") return operational;
   const commercial = {
     ...(audience === "client" ? shared : operational),
-    estimateId: p.estimateId,
-    clienteId: p.clienteId,
-    presupuesto: p.presupuesto.amount,
+    ...(p.estimateId !== null ? { estimateId: p.estimateId, presupuesto: p.presupuesto.amount } : {}),
+    ...(p.clienteId !== null ? { clienteId: p.clienteId } : {}),
     financialSummary: p.fiscalSnapshots?.length ? aggregateFiscalSnapshots(p.fiscalSnapshots) : null,
     ...(audience === "full" ? { archivedAt: p.archivedAt?.toISOString() ?? null, archiveReason: p.archiveReason ?? null,
-      fichasProfesionalesAsignadas: p.fichasProfesionalesAsignadas ?? [] } : {}),
+      fichasProfesionalesAsignadas: p.fichasProfesionalesAsignadas ?? [], ...(p.historicalImportKey ? { historical: true } : {}) } : {}),
   };
   return commercial;
 }

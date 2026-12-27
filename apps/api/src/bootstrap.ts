@@ -265,7 +265,7 @@ export async function buildApp(): Promise<AppDependencies> {
   const opportunities: IOpportunityRepository = pool ? new PostgresOpportunityRepository(pool) : new InMemoryOpportunityRepository();
   const estimates: IEstimateRepository = pool ? new PostgresEstimateRepository(pool) : new InMemoryEstimateRepository();
   const changes: IChangeOrderRepository = pool ? new PostgresChangeOrderRepository(pool, async (client, input) => {
-    const customer = await new PostgresUserRepository(client, hasher).findById(input.project.clienteId);
+    const customer = input.project.clienteId === null ? null : await new PostgresUserRepository(client, hasher).findById(input.project.clienteId);
     if (!customer || customer.rol !== "cliente") throw new Error("CHANGE_ORDER_CLIENT_NOT_AVAILABLE");
     const post = input.order.payload.scopeAdjustment?.type === "deduction" ? postClientCredit : postClientReceivable;
     await post(new PgProjectFinanceRepository(client), {

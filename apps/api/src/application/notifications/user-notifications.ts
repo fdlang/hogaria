@@ -100,7 +100,7 @@ export class UserNotifications {
       const project = await this.projects.findById(projectId);
       if (!project) throw new NotFoundError("Proyecto");
       event.projectId = project.id;
-      if (raw.payload.clientVisible !== false) event.clientId = project.clienteId;
+      if (raw.payload.clientVisible !== false && project.clienteId !== null) event.clientId = project.clienteId;
       event.professionalIds = raw.kind === "project_archived"
         ? integerArray(raw.payload.professionalIds)
         : project.profesionalesAsignados.map(item => item.userId);

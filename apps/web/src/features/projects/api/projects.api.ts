@@ -9,7 +9,7 @@ import { ApiContractError, isRecord } from "@/shared/lib/contracts";
 export interface ProjectDTO {
   revision?: number;
   id: number; estimateId?: number; clienteId?: number; nombre: string; descripcion: string;
-  direccion: string; tipo: string;
+  direccion: string; tipo: string; historical?: boolean;
   estado: "planificacion" | "en_curso" | "pausado" | "finalizado";
   progreso: number; presupuesto?: number;
   financialSummary?: {
@@ -38,6 +38,7 @@ const isProject = (value: unknown): value is ProjectDTO => isRecord(value) &&
   Number.isSafeInteger(value.id) && (value.revision === undefined || Number.isSafeInteger(value.revision)) &&
   (value.estimateId === undefined || Number.isSafeInteger(value.estimateId)) &&
   (value.clienteId === undefined || Number.isSafeInteger(value.clienteId)) &&
+  (value.historical === undefined || typeof value.historical === "boolean") &&
   typeof value.nombre === "string" && typeof value.descripcion === "string" && typeof value.direccion === "string" &&
   typeof value.tipo === "string" && projectStates.includes(value.estado as ProjectDTO["estado"]) &&
   finiteNumber(value.progreso) && (value.presupuesto === undefined || finiteNumber(value.presupuesto)) &&

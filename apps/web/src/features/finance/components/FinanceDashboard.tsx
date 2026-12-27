@@ -133,6 +133,7 @@ export function FinanceDashboard({ api, projectsApi, usersApi, salesApi, filesAp
       </div>
       {partyForm && <PartyFormModal api={api} usersApi={usersApi} onClose={() => setPartyForm(false)} onCreated={party => { setPartyForm(false); setRefreshVersion(value => value + 1); setTab("parties"); push(`Contraparte ${party.name} creada.`, "success"); }} />}
       {importPreview && <ExpenseImportPreviewModal api={api} projectsApi={projectsApi} onClose={() => setImportPreview(false)}
+        onProjectCreated={() => void projects.refresh()}
         onDraftSaved={() => { setRefreshVersion(value => value + 1); push("Documento guardado como borrador.", "success"); }} />}
       {editingParty && <EditPartyModal api={api} party={editingParty} kindLabel={partyKind[editingParty.kind]} onClose={() => setEditingParty(null)}
         onSaved={party => { setEditingParty(null); setRefreshVersion(value => value + 1); push(`Contraparte ${party.name} actualizada.`, "success"); }} />}

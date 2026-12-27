@@ -6,6 +6,7 @@ import type { IProjectRepository, IUserRepository } from "@reformapro/domain/rep
 import type { ProjectFinanceStore } from "./project-finance.ports.js";
 import { ProjectFinanceUseCases } from "./project-finance.use-cases.js";
 import { MemoryProjectFinanceStore } from "../../infrastructure/database/postgresProjectFinanceStore.js";
+import { InMemoryProjectRepository } from "../../infrastructure/database/inMemoryRepositories.js";
 
 const now = "2026-12-11T12:00:00.000Z";
 const admin = { id: 1, email: Email.of("admin@test.invalid"), nombre: "Admin", rol: "admin", activo: true, createdAt: new Date(now) } as User;
@@ -36,6 +37,30 @@ function setup(actor: User = admin, files?: { findById(id: number): Promise<unkn
 }
 
 describe("ProjectFinanceUseCases", () => {
+  it("creates a single historical project for a named CSV group and keeps its transactions pending", async () => {
+    const projects = new InMemoryProjectRepository();
+    const store = new MemoryProjectFinanceStore();
+    const users = { findById: async (id: number) => id === admin.id ? admin : client } as IUserRepository;
+    const service = new ProjectFinanceUseCases(users, projects, store, () => crypto.randomUUID());
+    await expect(service.createHistoricalImportProject(client.id, "Leganés")).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(service.createHistoricalImportProject(admin.id, " ")).rejects.toBeInstanceOf(ValidationError);
+    const [created, repeated] = await Promise.all([
+      service.createHistoricalImportProject(admin.id, " Leganés "),
+      service.createHistoricalImportProject(admin.id, "LEGANES"),
+    ]);
+    expect(created).toMatchObject({ nombre: "Leganés", estimateId: null, clienteId: null, fechaInicio: null, fechaFinPrevista: null });
+    expect(repeated.id).toBe(created.id);
+    expect(await projects.findAll()).toHaveLength(1);
+    expect(await projects.findByClient(client.id)).toEqual([]);
+    await expect(service.stageHistoricalImports(admin.id, { projectId: created.id, rows: [{
+      originId: "sample:movimientos:16", row: 16,
+      details: { reference: "", date: "2026-12-01", project: "Leganés", party: "Proveedor", category: "Material",
+        description: "Compra", income: 0, expense: 1210, tax: 210, salesTax: null, reportedNet: 1000,
+        notes: "", contract: "", code: "", issuer: "", issue: "" },
+    }] })).resolves.toMatchObject([{ projectId: created.id, status: "pending" }]);
+    await expect(store.companyCashTotalsInput()).resolves.toEqual({ confirmedReceiptsCents: 0, confirmedPaymentsCents: 0 });
+  });
+
   it("replays a historical batch without duplicates and preserves reviewed categories without affecting cash", async () => {
     const store = new MemoryProjectFinanceStore();
     const users = { findById: async (id: number) => id === admin.id ? admin : client } as IUserRepository;

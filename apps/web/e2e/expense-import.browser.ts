@@ -14,6 +14,10 @@ test("imports CSV only and saves a reviewed expense on mobile", async ({ page })
   const writes: string[] = [];
   const history = new Map<string, HistoricalImportReview>();
   let secondProjectFails = true;
+  const historicalProject = {
+    id: 8, nombre: "Otra obra", descripcion: "", direccion: "", tipo: "Obra histórica", historical: true,
+    estado: "planificacion", progreso: 0, fechaInicio: "", fechaFinPrevista: "", hitos: [],
+  };
   await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
   await page.route("**/api/**", route => {
     const request = route.request();
@@ -25,6 +29,10 @@ test("imports CSV only and saves a reviewed expense on mobile", async ({ page })
     }
     if (request.method() !== "GET") writes.push(path);
     if (path === "/api/auth/me") return route.fulfill({ json: { id: 1, nombre: "Admin", email: "admin@test.invalid", rol: "admin", activo: true } });
+    if (path === "/api/finance/historical-import/project") {
+      expect(request.postDataJSON()).toEqual({ source: "Otra obra" });
+      return route.fulfill({ json: historicalProject });
+    }
     if (path === "/api/finance/historical-import") {
       if (request.method() === "GET") return route.fulfill({ json: [...history.values()].filter(item => item.projectId === Number(url.searchParams.get("projectId"))) });
       const { projectId, rows } = request.postDataJSON();
@@ -68,11 +76,7 @@ test("imports CSV only and saves a reviewed expense on mobile", async ({ page })
       id: 7, revision: 1, estimateId: 1, clienteId: 2, nombre: "Reforma de baño", descripcion: "", direccion: "Alcorcón",
       tipo: "Reforma integral", estado: "planificacion", progreso: 0, presupuesto: 1000, fechaInicio: "2026-12-01",
       fechaFinPrevista: "2026-12-31", profesionalesAsignados: [], hitos: [], archivedAt: null, archiveReason: null,
-    }, {
-      id: 8, revision: 1, estimateId: 2, clienteId: 2, nombre: "Otra obra activa", descripcion: "", direccion: "Madrid",
-      tipo: "Reforma integral", estado: "planificacion", progreso: 0, presupuesto: 1000, fechaInicio: "2026-12-01",
-      fechaFinPrevista: "2026-12-31", profesionalesAsignados: [], hitos: [], archivedAt: null, archiveReason: null,
-    }], total: 2, page: 1, limit: 100, pages: 1 } });
+    }], total: 1, page: 1, limit: 100, pages: 1 } });
     if (path === "/api/finance/expense-captures") {
       expect(new URL(request.url()).searchParams.get("projectId")).toBe("7");
       return route.fulfill({ json: { items: [{
@@ -105,7 +109,8 @@ test("imports CSV only and saves a reviewed expense on mobile", async ({ page })
   await modal.getByLabel("CSV de control por obra (opcional)").setInputFiles([]);
   await expect(modal.getByRole("button", { name: "Importar apuntes", exact: true })).toBeDisabled();
   await modal.getByLabel("Obra en Hogaria para Alcorcón").selectOption("7");
-  await modal.getByLabel("Obra en Hogaria para Otra obra").selectOption("8");
+  await modal.getByRole("button", { name: "Crear obra histórica para Otra obra" }).click();
+  await expect(modal.getByLabel("Obra en Hogaria para Otra obra")).toHaveValue("8");
   await modal.getByRole("button", { name: "Importar 4 apuntes" }).click();
   await expect(modal.getByText(/3 de 4 apuntes guardados/)).toBeVisible();
   await expect(modal.getByRole("alert")).toHaveText("Fallo temporal en la segunda obra");
@@ -130,5 +135,5 @@ test("imports CSV only and saves a reviewed expense on mobile", async ({ page })
   await modal.getByLabel("Estado de los apuntes").selectOption("created");
   await expect(modal.getByRole("button", { name: "Revisar apunte 12" })).toContainText("Guardado en Documentos");
   expect(history.size).toBe(4);
-  expect(writes).toEqual([...Array(3).fill("/api/finance/historical-import"), "/api/finance/historical-import/review"]);
+  expect(writes).toEqual(["/api/finance/historical-import/project", ...Array(3).fill("/api/finance/historical-import"), "/api/finance/historical-import/review"]);
 });

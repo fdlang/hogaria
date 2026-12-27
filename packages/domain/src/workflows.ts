@@ -1,4 +1,25 @@
 import type { EstimateStatus, OpportunityStatus, Project } from "./entities/index.js";
+import { ValidationError } from "./errors/index.js";
+import { Money, Percentage } from "./value-objects/index.js";
+
+export function historicalProjectKey(name: string): string {
+  return name.trim().replace(/\s+/gu, " ").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
+/** Negocio. Un CSV puede identificar una obra sin aportar contrato, cliente ni fechas.
+ * Vigente desde 2026-12-27. Revisar 2027-03-27. */
+export function createHistoricalProject(source: unknown, now: Date): Project & { historicalImportKey: string } {
+  const nombre = typeof source === "string" ? source.trim().replace(/\s+/gu, " ") : "";
+  const historicalImportKey = historicalProjectKey(nombre);
+  if (!historicalImportKey || nombre.length > 200 || /\p{Cc}/u.test(nombre) || !/[\p{L}\p{N}]/u.test(nombre))
+    throw new ValidationError("El nombre de la obra del CSV no es válido", "source");
+  return {
+    id: 0, nombre, historicalImportKey, descripcion: "", direccion: "", tipo: "Obra histórica",
+    clienteId: null, estimateId: null, fechaInicio: null, fechaFinPrevista: null,
+    estado: "planificacion", progreso: Percentage.zero(), presupuesto: Money.of(0),
+    profesionalesAsignados: [], hitos: [], createdAt: now,
+  };
+}
 
 export type OpportunityTransitionReason = "manual" | "signed_conversion";
 
@@ -31,8 +52,8 @@ export type ProjectReadinessRequirement =
   | "milestone";
 
 export interface ProjectReadinessInput {
-  fechaInicio: Date;
-  fechaFinPrevista: Date;
+  fechaInicio: Date | null;
+  fechaFinPrevista: Date | null;
   profesionalesAsignados: readonly { userId: number }[];
   fichasProfesionalesAsignadas?: Project["fichasProfesionalesAsignadas"];
   hitos: readonly { id: string }[];
@@ -43,7 +64,7 @@ export function canStartProject(input: ProjectReadinessInput): {
   missing: ProjectReadinessRequirement[];
 } {
   const missing: ProjectReadinessRequirement[] = [];
-  if (input.fechaFinPrevista.getTime() <= input.fechaInicio.getTime()) missing.push("end_after_start");
+  if (!input.fechaInicio || !input.fechaFinPrevista || input.fechaFinPrevista <= input.fechaInicio) missing.push("end_after_start");
   if (input.profesionalesAsignados.length === 0 && !input.fichasProfesionalesAsignadas?.length) missing.push("assigned_professional");
   if (input.hitos.length === 0) missing.push("milestone");
   return { ready: missing.length === 0, missing };
@@ -56,10 +77,10 @@ export function projectStateViolation(
   return state === "finalizado" && progress !== 100 ? "finalized_progress" : null;
 }
 
-/** Regla de negocio. El cierre congela el alcance contractual de la obra.
- * Vigente desde 2026-12-26. Revisar 2027-03-26. */
-export function canChangeProjectScope(project: { estado: string; archivedAt?: Date | string | null }): boolean {
-  return project.estado !== "finalizado" && !project.archivedAt;
+/** Negocio. El cierre congela el alcance y las obras importadas carecen de contrato.
+ * Actualizada el 2026-12-27. Revisar 2027-03-27. */
+export function canChangeProjectScope(project: { estado: string; archivedAt?: Date | string | null; historicalImportKey?: string }): boolean {
+  return project.estado !== "finalizado" && !project.archivedAt && !project.historicalImportKey;
 }
 
 export function canPermanentlyDeleteEstimate(status: EstimateStatus, publishedVersions: number): boolean {

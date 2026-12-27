@@ -1,6 +1,7 @@
 import type { ProjectFinanceUseCases } from "../../application/use-cases/project-finance.use-cases.js";
 import type { HttpRequest, HttpResponse } from "./authController.js";
 import { toHttpError } from "./errorMiddleware.js";
+import { toProjectDTO } from "./projectController.js";
 import { positiveId } from "./requestValidation.js";
 import { ValidationError } from "@reformapro/domain/errors";
 
@@ -44,6 +45,7 @@ export function projectFinanceController(finance: ProjectFinanceUseCases) {
     recordDocumentPayment: command(201, request => finance.recordDocumentPayment(request.actorId, request.params.id!, body(request))),
     createObligation: command(201, request => finance.createObligation(request.actorId, body(request))),
     listHistoricalImports: command(200, request => finance.listHistoricalImports(request.actorId, positiveId(request.query.projectId, "projectId"))),
+    createHistoricalImportProject: command(200, async request => toProjectDTO(await finance.createHistoricalImportProject(request.actorId, body(request).source))),
     stageHistoricalImports: command(200, request => finance.stageHistoricalImports(request.actorId, body(request))),
     reviewHistoricalImport: command(200, request => finance.reviewHistoricalImport(request.actorId, body(request))),
     postObligation: command(200, request => finance.postObligation(request.actorId, request.params.id!, body(request).expectedRevision as number)),

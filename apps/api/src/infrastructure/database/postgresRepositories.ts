@@ -12,8 +12,8 @@ import { applyApprovedScopeDeduction, calculateContractProgress, canChangeProjec
 type Row = Record<string, any>;
 const LOGIN_DUMMY_HASH = "$2a$12$86OJUCQ24qCL8ZbIgPWwc.qmeldCwtoTkqEWKfbbxEIc0sX7XvWhu";
 const date = (value: string | Date) => new Date(value);
-const projectPayload = (p: Project) => ({ ...p, progreso: p.progreso.value, presupuesto: p.presupuesto.amount, fiscalSnapshots: p.fiscalSnapshots?.map(snapshot => ({ ...snapshot, capturedAt: snapshot.capturedAt.toISOString() })), fechaInicio: p.fechaInicio.toISOString(), fechaFinPrevista: p.fechaFinPrevista.toISOString(), archivedAt: p.archivedAt?.toISOString() ?? null, createdAt: p.createdAt.toISOString(), hitos: p.hitos.map(h => ({ ...h, fecha: h.fecha.toISOString() })) });
-const restoreProject = (id: number, p: any): Project => ({ ...p, id, progreso: Percentage.of(p.progreso), presupuesto: Money.of(p.presupuesto), fiscalSnapshots: Array.isArray(p.fiscalSnapshots) ? p.fiscalSnapshots.map((snapshot: any) => ({ ...snapshot, capturedAt: date(snapshot.capturedAt) })) : undefined, fechaInicio: date(p.fechaInicio), fechaFinPrevista: date(p.fechaFinPrevista), archivedAt: p.archivedAt ? date(p.archivedAt) : null, archiveReason: p.archiveReason ?? null, createdAt: date(p.createdAt), hitos: p.hitos.map((h: any) => ({ ...h, fecha: date(h.fecha) })) });
+const projectPayload = (p: Project) => ({ ...p, progreso: p.progreso.value, presupuesto: p.presupuesto.amount, fiscalSnapshots: p.fiscalSnapshots?.map(snapshot => ({ ...snapshot, capturedAt: snapshot.capturedAt.toISOString() })), fechaInicio: p.fechaInicio?.toISOString() ?? null, fechaFinPrevista: p.fechaFinPrevista?.toISOString() ?? null, archivedAt: p.archivedAt?.toISOString() ?? null, createdAt: p.createdAt.toISOString(), hitos: p.hitos.map(h => ({ ...h, fecha: h.fecha.toISOString() })) });
+const restoreProject = (id: number, p: any): Project => ({ ...p, id, progreso: Percentage.of(p.progreso), presupuesto: Money.of(p.presupuesto), fiscalSnapshots: Array.isArray(p.fiscalSnapshots) ? p.fiscalSnapshots.map((snapshot: any) => ({ ...snapshot, capturedAt: date(snapshot.capturedAt) })) : undefined, fechaInicio: p.fechaInicio ? date(p.fechaInicio) : null, fechaFinPrevista: p.fechaFinPrevista ? date(p.fechaFinPrevista) : null, archivedAt: p.archivedAt ? date(p.archivedAt) : null, archiveReason: p.archiveReason ?? null, createdAt: date(p.createdAt), hitos: p.hitos.map((h: any) => ({ ...h, fecha: date(h.fecha) })) });
 
 export class PostgresUserRepository implements IUserRepository {
   constructor(private readonly pool: pg.Pool | pg.PoolClient, private readonly hasher: PasswordHasher) {}
@@ -80,6 +80,16 @@ export class PostgresProjectRepository implements IProjectRepository {
   async findById(id:number){const r=await this.pool.query("SELECT * FROM projects WHERE id=$1",[id]);return r.rows[0]?this.map(r.rows[0]):null} async findByClient(id:number){return(await this.pool.query("SELECT * FROM projects WHERE cliente_id=$1 AND COALESCE(payload->>'archivedAt','')=''",[id])).rows.map(r=>this.map(r))} async findByProfesional(id:number){return(await this.pool.query("SELECT * FROM projects WHERE COALESCE(payload->>'archivedAt','')='' AND payload->'profesionalesAsignados' @> $1::jsonb",[JSON.stringify([{userId:id}])])).rows.map(r=>this.map(r))} async findAll(){return(await this.pool.query("SELECT * FROM projects ORDER BY id")).rows.map(r=>this.map(r))}
   async findPage(query: import("@reformapro/domain/repositories").ProjectPageQuery) { const values:unknown[]=[];const where:string[]=[];const add=(value:unknown)=>{values.push(value);return `$${values.length}`;};if(query.clientId!==undefined)where.push(`cliente_id=${add(query.clientId)}`);if(query.professionalId!==undefined)where.push(`payload->'profesionalesAsignados' @> ${add(JSON.stringify([{userId:query.professionalId}]))}::jsonb`);if(query.clientId!==undefined||query.professionalId!==undefined)where.push(`COALESCE(payload->>'archivedAt','')=''`);if(query.status&&query.status!=="all")where.push(query.status==="archivado"?`COALESCE(payload->>'archivedAt','')<>''`:`COALESCE(payload->>'archivedAt','')='' AND payload->>'estado'=${add(query.status)}`);if(query.search){const term=add(`%${query.search}%`);where.push(`(payload->>'nombre' ILIKE ${term} OR payload->>'direccion' ILIKE ${term})`);}const clause=where.length?`WHERE ${where.join(" AND ")}`:"";const count=await this.pool.query(`SELECT COUNT(*)::int AS total FROM projects ${clause}`,values);const offset=add((query.page-1)*query.limit);const limit=add(query.limit);const rows=await this.pool.query(`SELECT * FROM projects ${clause} ORDER BY id DESC OFFSET ${offset} LIMIT ${limit}`,values);const total=Number(count.rows[0]?.total??0);return {items:rows.rows.map(row=>this.map(row)),total,page:query.page,limit:query.limit,pages:Math.max(1,Math.ceil(total/query.limit))};}
   async save(p:Project){const r=await this.pool.query("INSERT INTO projects(cliente_id,estimate_id,payload) VALUES($1,$2,$3) RETURNING *",[p.clienteId,p.estimateId,projectPayload(p)]);return this.map(r.rows[0])}
+  async saveHistorical(project: Project & { historicalImportKey: string }) {
+    const inserted = await this.pool.query(
+      "INSERT INTO projects(historical_import_key,payload) VALUES($1,$2) ON CONFLICT(historical_import_key) DO NOTHING RETURNING *",
+      [project.historicalImportKey, projectPayload(project)],
+    );
+    if (inserted.rows[0]) return this.map(inserted.rows[0]);
+    const existing = await this.pool.query("SELECT * FROM projects WHERE historical_import_key=$1", [project.historicalImportKey]);
+    if (!existing.rows[0]) throw new ConflictError("No se pudo recuperar la obra histórica");
+    return this.map(existing.rows[0]);
+  }
   async update(id:number,c:Partial<Omit<Project,"id"|"createdAt">>,expectedRevision?:number){
     const old=await this.findById(id);if(!old)throw new NotFoundError("Proyecto");
     const revision=expectedRevision ?? old.revision ?? 0;
@@ -296,6 +306,7 @@ export class PostgresChangeOrderRepository implements IChangeOrderRepository {
       const result = await client.query("UPDATE change_orders SET estado=$4,revision=revision+1,aprobado_at=CASE WHEN $4='aprobado' THEN now() ELSE NULL END,decision=jsonb_build_object('actorId',$5::bigint,'at',now(),'state',$4::text) WHERE id=$1 AND project_id=$2 AND estado=$3 AND revision=$6 RETURNING *", [id,projectId,expected,next,actorId,expectedRevision]);
       if (!result.rows[0]) throw new ConflictError("La orden ha cambiado o ya fue resuelta. Actualiza los datos.");
       if (next === "aprobado") {
+        if (!current.fechaFinPrevista) throw new ConflictError("Falta la fecha de entrega de la obra");
         const order = this.map(result.rows[0]);
         const isDeduction = order.payload.scopeAdjustment?.type === "deduction";
         const fiscalSnapshot = createFiscalSnapshot(order.payload.partidas, { type: "change_order", id: order.id }, order.aprobadoAt!, isDeduction ? "decrease" : "increase");

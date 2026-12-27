@@ -33,6 +33,8 @@ import {
   FINANCIAL_ATTACHMENT_KINDS,
   isFinancialAttachmentTargetValid,
   historicalImportOriginIsValid,
+  createHistoricalProject,
+  historicalProjectKey,
   expenseImportIssues,
   historicalExpenseDraftAmounts,
   historicalCashMatchAmount,
@@ -267,6 +269,21 @@ export class ProjectFinanceUseCases {
     return user;
   }
   private now(): string { return this.clock().toISOString(); }
+  async createHistoricalImportProject(actorId: number, source: unknown) {
+    await this.admin(actorId);
+    const candidate = createHistoricalProject(source, this.clock());
+    const projects = await this.projects.findAll();
+    const matching = projects.filter(project => !project.archivedAt &&
+      (project.historicalImportKey === candidate.historicalImportKey || historicalProjectKey(project.nombre) === candidate.historicalImportKey));
+    if (matching.length > 1) throw new ConflictError("Hay varias obras con ese nombre. Selecciona la que corresponda.");
+    if (matching[0]) return matching[0];
+    if (projects.some(project => project.archivedAt &&
+      (project.historicalImportKey === candidate.historicalImportKey || historicalProjectKey(project.nombre) === candidate.historicalImportKey)))
+      throw new ConflictError("Ya existe una obra archivada con ese nombre. Revisa su ficha antes de importar.");
+    const project = await this.projects.saveHistorical(candidate);
+    if (project.archivedAt) throw new ConflictError("La obra histórica está archivada");
+    return project;
+  }
   private async activeProject(id: number) {
     const project = await this.projects.findById(positiveId(id, "projectId"));
     if (!project) throw new NotFoundError("Obra");
@@ -286,6 +303,7 @@ export class ProjectFinanceUseCases {
       blockingReason: reason,
       documents: [],
     });
+    if (project.estimateId === null || project.clienteId === null) return blocked("Esta obra no tiene presupuesto contractual vinculado.");
     if (!this.estimates || !this.changes || !this.signatureCrypto) throw new ConflictError("La regularización contractual no está configurada");
     const estimate = await this.estimates.findById(project.estimateId);
     if (!estimate || estimate.clienteId !== project.clienteId || estimate.estado !== "aceptado") {
@@ -359,7 +377,7 @@ export class ProjectFinanceUseCases {
     if (preview.missingCount === 0) return preview;
     const actor = await this.admin(actorId);
     const project = await this.activeProject(projectId);
-    const client = await this.users.findById(project.clienteId);
+    const client = project.clienteId === null ? null : await this.users.findById(project.clienteId);
     if (!client || client.rol !== "cliente") throw new ConflictError("El cliente contractual ya no está disponible");
     await this.store.transaction(async repository => {
       const current = await this.contractCoverageWith(repository, actorId, projectId);
@@ -835,7 +853,7 @@ export class ProjectFinanceUseCases {
     if (!isFinancialObligationClassificationValid(direction, sourceType, party.kind)) {
       throw new ValidationError("La fuente, contraparte y dirección financiera no son compatibles", "sourceType");
     }
-    if (direction === "receivable" && party.userId !== project.clienteId) {
+    if (direction === "receivable" && (project.clienteId === null || party.userId !== project.clienteId)) {
       throw new ValidationError("La contraparte no pertenece al cliente de la obra", "partyId");
     }
     const sourceId = text(value.sourceId, "sourceId", 160);

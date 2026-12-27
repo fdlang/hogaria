@@ -158,6 +158,9 @@ export class InMemoryProjectRepository implements IProjectRepository {
     this.projects.push(stored);
     return stored;
   }
+  async saveHistorical(project: Project & { historicalImportKey: string }): Promise<Project> {
+    return this.projects.find(item => item.historicalImportKey === project.historicalImportKey) ?? this.save(project);
+  }
   async update(id: number, changes: Partial<Omit<Project, "id" | "createdAt">>, expectedRevision?: number): Promise<Project> {
     const idx = this.projects.findIndex(p => p.id === id);
     const current = this.projects[idx];
@@ -261,6 +264,7 @@ export class InMemoryChangeOrderRepository implements IChangeOrderRepository {
       if (next === "aprobado") {
         const project = currentProject;
         if (!project || !this.projects) throw new NotFoundError("Proyecto");
+        if (!project.fechaFinPrevista) throw new ConflictError("Falta la fecha de entrega de la obra");
         const violation = scopeDeductionViolation(project.hitos, item.payload);
         if (violation) throw new ValidationError(violation, "scopeAdjustment");
         const approvedAt = new Date();

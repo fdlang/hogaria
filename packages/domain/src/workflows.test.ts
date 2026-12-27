@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   canAdministrativelyCancelEstimate,
   canArchiveProject,
+  canChangeProjectScope,
   canPermanentlyDeleteEstimate,
   canStartProject,
   canTransitionOpportunity,
+  createHistoricalProject,
   projectStateViolation,
 } from "./workflows.js";
 
@@ -18,6 +20,16 @@ const project = {
 };
 
 describe("workflow policies", () => {
+  it("creates an operational record without a contract or inferred dates", () => {
+    const historical = createHistoricalProject("  Leganés   Centro ", new Date("2026-12-27T00:00:00Z"));
+    expect(historical).toMatchObject({
+      nombre: "Leganés Centro", historicalImportKey: "leganes centro",
+      estimateId: null, clienteId: null, fechaInicio: null, fechaFinPrevista: null,
+    });
+    expect(canChangeProjectScope(historical)).toBe(false);
+    expect(canStartProject(historical).ready).toBe(false);
+    expect(() => createHistoricalProject("Obra\u0000", new Date())).toThrow();
+  });
   it("does not allow manually closing an opportunity as won", () => {
     expect(canTransitionOpportunity("en_estudio", "ganada", "manual")).toBe(false);
     expect(canTransitionOpportunity("en_estudio", "ganada", "signed_conversion")).toBe(true);

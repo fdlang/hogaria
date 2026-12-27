@@ -6,7 +6,8 @@ import { ConflictError } from "@reformapro/domain/errors";
 import { applyMigrations, MIGRATIONS } from "../../../scripts/migrations.mjs";
 import { MemoryProjectFinanceStore, PostgresProjectFinanceStore } from "./postgresProjectFinanceStore.js";
 import { PostgresExpenseCaptureStore } from "./postgresExpenseCaptureStore.js";
-import type { HistoricalImportReview } from "@reformapro/domain";
+import { createHistoricalProject, type HistoricalImportReview } from "@reformapro/domain";
+import { PostgresProjectRepository } from "./postgresRepositories.js";
 
 let database: PGlite | undefined;
 
@@ -75,6 +76,7 @@ describe("project finance migration", () => {
     expect(applied.filter(name => name === "project-finance-external-professionals.sql")).toHaveLength(1);
     expect(applied.filter(name => name === "project-finance-historical-import.sql")).toHaveLength(1);
     expect(applied.filter(name => name === "project-finance-accounting-staging.sql")).toHaveLength(1);
+    expect(applied.filter(name => name === "project-finance-historical-projects.sql")).toHaveLength(1);
     await expect(applyMigrations(adapter)).resolves.toEqual([]);
 
     await database.exec(`
@@ -98,6 +100,14 @@ describe("project finance migration", () => {
         10000,2100,12100,'draft',1
       );
     `);
+
+    await database.query("SELECT setval('projects_id_seq', 1)");
+    const projects = new PostgresProjectRepository(adapter as unknown as Pool);
+    const historical = await projects.saveHistorical(createHistoricalProject("Leganés", new Date()));
+    await expect(projects.saveHistorical(createHistoricalProject("LEGANES", new Date()))).resolves.toMatchObject({
+      id: historical.id, nombre: "Leganés", clienteId: null, estimateId: null, fechaInicio: null, fechaFinPrevista: null,
+    });
+    await expect(database.query("INSERT INTO projects(payload) VALUES ('{}')")).rejects.toThrow("project_contract_or_historical");
 
     const schema = "contabilidad_importacion";
     await database.exec(`

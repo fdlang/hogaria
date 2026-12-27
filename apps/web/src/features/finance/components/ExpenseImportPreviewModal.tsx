@@ -1,5 +1,5 @@
 ﻿import { useId, useRef, useState } from "react";
-import { expenseImportIssues, type ExpenseImportRow } from "@reformapro/domain";
+import { expenseImportIssues, historicalProjectKey, type ExpenseImportRow } from "@reformapro/domain";
 import { Button, Input, Modal, Select } from "@/shared/ui";
 import { formatMoney } from "@/shared/lib/formatters";
 import { useResource } from "@/shared/hooks/useResource";
@@ -13,8 +13,8 @@ const money = (cents: number) => formatMoney(cents / 100);
 const uploadSize = 10 * 1024 * 1024;
 type GroupResult = { projectId: number; saved: number; error?: string };
 
-export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSaved }: {
-  api: FinanceApi; projectsApi: ProjectsApi; onClose: () => void; onDraftSaved: () => void;
+export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSaved, onProjectCreated }: {
+  api: FinanceApi; projectsApi: ProjectsApi; onClose: () => void; onDraftSaved: () => void; onProjectCreated: () => void;
 }) {
   const [book, setBook] = useState<ReturnType<typeof readExpenseCsv> | null>(null);
   const [name, setName] = useState("");
@@ -23,6 +23,8 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
   const [step, setStep] = useState<"mapping" | "result" | "review">("mapping");
   const [reviewProject, setReviewProject] = useState("");
   const [saving, setSaving] = useState(false);
+  const [creating, setCreating] = useState<string | null>(null);
+  const [creationError, setCreationError] = useState<{ source: string; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [control, setControl] = useState<{ count?: number; error?: string; checking?: boolean } | null>(null);
@@ -43,7 +45,7 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
   const load = async (file?: File) => {
     const request = ++version.current;
     controlVersion.current++;
-    setControl(null); setBook(null); setError(null); setMapping({}); setResults({});
+    setControl(null); setBook(null); setError(null); setMapping({}); setResults({}); setCreationError(null);
     setName(file?.name ?? "");
     setBusy(Boolean(file));
     if (!file) return;
@@ -83,10 +85,12 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
   }
   const groups = [...grouped].sort(([a], [b]) => a.localeCompare(b, "es")).map(([source, rows]) => {
     const result = Object.hasOwn(results, source) ? results[source] : undefined;
-    const projectId = result?.projectId ?? (Object.hasOwn(mapping, source) ? mapping[source] : undefined);
+    const matches = source ? projectsInApp.data?.filter(project => historicalProjectKey(project.nombre) === historicalProjectKey(source)) : undefined;
+    const suggestedId = matches?.length === 1 ? matches[0]?.id : undefined;
+    const projectId = result?.projectId ?? (Object.hasOwn(mapping, source) ? mapping[source] : suggestedId);
     const target = projectsInApp.data?.find(project => project.id === projectId);
     return {
-      source, rows, result, target,
+      source, rows, result, target, canCreate: Boolean(source) && matches?.length === 0,
       invalid: rows.filter(row => !row.originId).length,
       income: rows.reduce((sum, row) => sum + row.income, 0),
       expense: rows.reduce((sum, row) => sum + row.expense, 0),
@@ -107,16 +111,32 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
     duplicates.set(key, current);
   }
   const blocked = new Set([...duplicates.values()].filter(items => items.length > 1).flat());
+  const locked = saving || creating !== null;
 
   const importBlock = projectsInApp.loading ? "Cargando obras de Hogaria…" :
     projectsInApp.error ? "Reintenta cargar las obras de Hogaria." :
-    !projectsInApp.data?.length ? "No hay obras activas en Hogaria. Crea o activa las fichas antes de importar." :
     control?.checking ? "Comprobando el CSV de control…" :
     control?.error ? "Corrige o retira el CSV de control." :
-    !toImport ? "Asigna al menos una obra de Hogaria para importar sus apuntes." : null;
+    !toImport ? "Asigna o crea al menos una obra para importar sus apuntes." : null;
+
+  const createProject = async (source: string) => {
+    if (locked) return;
+    setCreating(source);
+    setCreationError(null);
+    try {
+      const project = await api.createHistoricalImportProject(source);
+      projectsInApp.setData(items => items?.some(item => item.id === project.id) ? items : [project, ...(items ?? [])]);
+      setMapping(current => ({ ...current, [source]: project.id }));
+      onProjectCreated();
+    } catch (cause) {
+      setCreationError({ source, message: cause instanceof Error ? cause.message : "No se pudo crear la obra." });
+    } finally {
+      setCreating(null);
+    }
+  };
 
   const importMapped = async () => {
-    if (!book || importBlock || importing.current || saving) return;
+    if (!book || importBlock || importing.current || locked) return;
     importing.current = true;
     setSaving(true);
     try {
@@ -152,8 +172,8 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
     }
   };
 
-  return <Modal open onClose={saving ? undefined : () => { version.current++; controlVersion.current++; onClose(); }}
-    unclosable={saving} title="Importar contabilidad" width={880} className="finance-import-modal">
+  return <Modal open onClose={locked ? undefined : () => { version.current++; controlVersion.current++; onClose(); }}
+    unclosable={locked} title="Importar contabilidad" width={880} className="finance-import-modal">
     <div className="finance-form">
       {step === "review" && review?.target && book ? <HistoricalExpenseBatch api={api} projectId={review.target.id}
         projectName={review.source || review.target.nombre} rows={reviewRows.slice(0, review.result?.saved ?? 0)} sourceIssues={book.sourceIssues}
@@ -176,15 +196,15 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
           <Button onClick={onClose}>Cerrar</Button>
         </footer>
       </> : <>
-        <p className="finance-form__intro">Selecciona el CSV de movimientos y asigna las obras que quieras importar. Podrás revisar los apuntes después.</p>
-        <Input label="Archivo de contabilidad" type="file" accept=".csv,text/csv" disabled={saving} onChange={event => void load(event.target.files?.[0])} />
+        <p className="finance-form__intro">Selecciona el CSV de movimientos. Vincula cada grupo a una obra existente o crea su ficha histórica para importar y revisar los apuntes.</p>
+        <Input label="Archivo de contabilidad" type="file" accept=".csv,text/csv" disabled={locked} onChange={event => void load(event.target.files?.[0])} />
         {busy && <p role="status">Leyendo CSV…</p>}
         {error && <p role="alert" className="finance-form__error">{error}</p>}
         {book && <>
           <p role="status"><strong>{name}</strong> · {book.rows.length} apuntes con importe{book.zeroRows ? ` · ${book.zeroRows} filas a cero omitidas` : ""}</p>
           <details className="finance-import-control">
             <summary>Comprobar totales con el CSV de control</summary>
-            <Input label="CSV de control por obra (opcional)" type="file" accept=".csv,text/csv" disabled={saving} onChange={event => void verifyControl(event.target.files?.[0])} />
+            <Input label="CSV de control por obra (opcional)" type="file" accept=".csv,text/csv" disabled={locked} onChange={event => void verifyControl(event.target.files?.[0])} />
             {control?.checking && <p role="status">Comprobando los totales…</p>}
             {control?.error && <p role="alert">{control.error}</p>}
             {control?.count && <p role="status">Los apuntes e importes cuadran en {control.count} obras.</p>}
@@ -198,27 +218,33 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
                 <small>Ingresos {money(group.income)} · Gastos netos {money(group.expense)}</small>
                 {group.invalid > 0 && <p role="alert">{group.invalid} apuntes con identificador de origen inválido. Corrige el CSV para importar esta obra.</p>}
                 {group.result?.error && <p role="alert">{group.result.error}</p>}
+                {creationError?.source === group.source && <p role="alert">{creationError.message}</p>}
               </div>
-              <Select label={`Obra en Hogaria para ${group.source || "apuntes sin obra"}`} value={group.target?.id ?? ""}
-                disabled={saving || projectsInApp.loading || Boolean(projectsInApp.error) || Boolean(group.result?.saved) || group.invalid > 0}
-                onChange={event => {
-                  setMapping(current => ({ ...current, [group.source]: Number(event.target.value) }));
-                  setResults(current => {
-                    if (current[group.source]?.saved) return current;
-                    const next = { ...current };
-                    delete next[group.source];
-                    return next;
-                  });
-                }}>
-                <option value="">Dejar pendiente de asignar</option>
-                {projectsInApp.data?.map(item => <option key={item.id} value={item.id}>{item.nombre} · {item.direccion}</option>)}
-              </Select>
+              <div>
+                <Select label={`Obra en Hogaria para ${group.source || "apuntes sin obra"}`} value={group.target?.id ?? ""}
+                  disabled={locked || projectsInApp.loading || Boolean(projectsInApp.error) || Boolean(group.result?.saved) || group.invalid > 0}
+                  onChange={event => {
+                    setMapping(current => ({ ...current, [group.source]: Number(event.target.value) }));
+                    setResults(current => {
+                      if (current[group.source]?.saved) return current;
+                      const next = { ...current };
+                      delete next[group.source];
+                      return next;
+                    });
+                  }}>
+                  <option value="">Dejar pendiente de asignar</option>
+                  {projectsInApp.data?.map(item => <option key={item.id} value={item.id}>{item.nombre}{item.historical ? " · Obra histórica" : item.direccion ? ` · ${item.direccion}` : ""}</option>)}
+                </Select>
+                {!group.target && group.canCreate && !group.invalid && !projectsInApp.loading && !projectsInApp.error &&
+                  <Button small variant="ghost" aria-label={`Crear obra histórica para ${group.source}`} disabled={locked}
+                    loading={creating === group.source} onClick={() => void createProject(group.source)}>Crear obra histórica</Button>}
+              </div>
             </li>)}
           </ul>
           <footer className="finance-form__actions finance-import-actions">
             <p id={hintId}>{importBlock ?? `${toImport} apuntes para revisión · ${book.rows.length - saved - toImport} pendientes de importar`}</p>
-            {saved > 0 && <Button variant="ghost" disabled={saving} onClick={() => setStep("result")}>Ver resultado</Button>}
-            <Button type="button" aria-describedby={hintId} loading={saving} disabled={Boolean(importBlock)} onClick={() => void importMapped()}>
+            {saved > 0 && <Button variant="ghost" disabled={locked} onClick={() => setStep("result")}>Ver resultado</Button>}
+            <Button type="button" aria-describedby={hintId} loading={saving} disabled={Boolean(importBlock) || creating !== null} onClick={() => void importMapped()}>
               {toImport === 1 ? "Importar 1 apunte" : toImport ? `Importar ${toImport} apuntes` : "Importar apuntes"}
             </Button>
           </footer>

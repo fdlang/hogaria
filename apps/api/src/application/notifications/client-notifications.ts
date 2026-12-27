@@ -78,7 +78,7 @@ export class ClientNotifications {
       clientId = estimate.clienteId;
     } else {
       const project = await this.projects.findById(Number(data.projectId));
-      if (!project) return;
+      if (!project || project.clienteId === null) return;
       clientId = project.clienteId;
       kind =
         event.type === "FileUploaded"

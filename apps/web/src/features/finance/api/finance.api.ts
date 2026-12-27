@@ -1,5 +1,6 @@
 import { ApiClient } from "@/shared/lib/api-client";
 import { ApiContractError, isRecord } from "@/shared/lib/contracts";
+import { parseProject } from "@/features/projects/api/projects.api";
 import { EXPENSE_CATEGORIES, type ExpenseReviewLine, type ExpenseSuggestion, type TreasuryTransfer, type TreasuryTransferInput,
   type TreasuryBalanceCheck, type TreasuryBalanceCheckInput, type HistoricalImportDetails, type HistoricalImportReview } from "@reformapro/domain";
 
@@ -436,6 +437,9 @@ export class FinanceApi {
     const result = await this.http.get(`/finance/historical-import?projectId=${projectId}`, signal);
     if (!Array.isArray(result)) throw new ApiContractError("los apuntes históricos");
     return result.map(item => this.historicalReview(item));
+  }
+  async createHistoricalImportProject(source: string) {
+    return parseProject(await this.http.post("/finance/historical-import/project", { source }));
   }
   async stageHistoricalImports(projectId: number, rows: { originId: string; row: number; details: HistoricalImportDetails }[]) {
     const result = await this.http.post("/finance/historical-import", { projectId, rows });

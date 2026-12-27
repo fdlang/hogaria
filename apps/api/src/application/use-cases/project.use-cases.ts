@@ -128,8 +128,8 @@ export class UpdateProjectUseCase {
     }
     const effectiveStart = allowedChanges.fechaInicio ?? project.fechaInicio;
     const effectiveEnd = allowedChanges.fechaFinPrevista ?? project.fechaFinPrevista;
-    if (effectiveEnd <= effectiveStart) throw new ValidationError("La fecha final debe ser posterior al inicio");
-    if ((allowedChanges.hitos ?? project.hitos).some(hito => hito.fecha < effectiveStart || hito.fecha > effectiveEnd))
+    if (effectiveStart && effectiveEnd && effectiveEnd <= effectiveStart) throw new ValidationError("La fecha final debe ser posterior al inicio");
+    if ((allowedChanges.hitos ?? project.hitos).some(hito => !effectiveStart || !effectiveEnd || hito.fecha < effectiveStart || hito.fecha > effectiveEnd))
       throw new ValidationError("Las fechas de los hitos deben estar dentro del periodo de la obra");
     // Capture old values before repositories that mutate in place run.
     const previousState = project.estado;
@@ -190,6 +190,7 @@ export class SynchronizeProjectMilestonesUseCase {
     if (!Number.isSafeInteger(cmd.revision) || cmd.revision !== (project.revision ?? 0))
       throw new ConflictError("La obra ha cambiado. Actualiza los datos antes de sincronizar.");
 
+    if (project.estimateId === null || !project.fechaFinPrevista) throw new ConflictError("La obra no tiene presupuesto contractual y fecha de entrega para sincronizar");
     const estimate = await this.estimates.findById(project.estimateId);
     if (!estimate) throw new NotFoundError("Presupuesto de origen");
     const estimateSource = project.fiscalSnapshots?.find(snapshot => snapshot.source.type === "estimate")?.source;
