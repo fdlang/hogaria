@@ -26,9 +26,11 @@ import { Profesion, professionalTradeLabel } from "@reformapro/domain";
 import { ChangeOrders } from "@/features/sales/components/ChangeOrders";
 import { ExclusiveAction } from "@/shared/lib/exclusive-action";
 import { useResource } from "@/shared/hooks/useResource";
+import type { FinanceApi } from "@/features/finance/api/finance.api";
+import { HistoricalProjectAccounting } from "@/features/finance/components/HistoricalProjectAccounting";
 
 interface Props {
-  apis: { projects: ProjectsApi; files: FilesApi; users: UsersApi };
+  apis: { projects: ProjectsApi; files: FilesApi; users: UsersApi; finance: FinanceApi };
   projectId: number;
   onBack: () => void;
 }
@@ -397,6 +399,7 @@ export function ProjectDetail({ apis, projectId, onBack }: Props) {
           )}
         </aside>
       </div>
+      {isAdmin && <HistoricalProjectAccounting api={apis.finance} projectId={projectId} />}
       {(isAdmin || isCliente) && !p.historical && <ChangeOrders api={apis.projects} projectId={projectId} milestones={p.hitos} admin={isAdmin} readOnly={Boolean(p.archivedAt)} finalized={p.estado === "finalizado"} onChanged={project.refresh} />}
       <Modal open={showArchive} onClose={() => { if (!archiving) { setShowArchive(false); setArchiveReason(""); } }} title={p.estado === "finalizado" ? "Archivar obra" : "Cancelar y archivar obra"} width={560}>
         <p>La obra desaparecerá de las áreas operativas del cliente y los profesionales. Se conservarán presupuesto, firma, documentos, órdenes y jornadas.</p>

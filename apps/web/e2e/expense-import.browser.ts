@@ -14,12 +14,14 @@ test("imports CSV only and saves a reviewed expense on mobile", async ({ page })
   const writes: string[] = [];
   const history = new Map<string, HistoricalImportReview>();
   let secondProjectFails = true;
+  let releaseSecondProject!: () => void;
+  const secondProjectReady = new Promise<void>(resolve => { releaseSecondProject = resolve; });
   const historicalProject = {
     id: 8, nombre: "Otra obra", descripcion: "", direccion: "", tipo: "Obra histórica", historical: true,
     estado: "planificacion", progreso: 0, fechaInicio: "", fechaFinPrevista: "", hitos: [],
   };
   await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
-  await page.route("**/api/**", route => {
+  await page.route("**/api/**", async route => {
     const request = route.request();
     const url = new URL(request.url());
     const path = url.pathname;
@@ -33,11 +35,14 @@ test("imports CSV only and saves a reviewed expense on mobile", async ({ page })
       expect(request.postDataJSON()).toEqual({ source: "Otra obra" });
       return route.fulfill({ json: historicalProject });
     }
+    if (path === "/api/projects/8") return route.fulfill({ json: historicalProject });
+    if (["/api/projects/8/files", "/api/users", "/api/professional-profiles"].includes(path)) return route.fulfill({ json: [] });
     if (path === "/api/finance/historical-import") {
       if (request.method() === "GET") return route.fulfill({ json: [...history.values()].filter(item => item.projectId === Number(url.searchParams.get("projectId"))) });
       const { projectId, rows } = request.postDataJSON();
       if (projectId === 8 && secondProjectFails) {
         secondProjectFails = false;
+        await secondProjectReady;
         return route.fulfill({ status: 500, json: { message: "Fallo temporal en la segunda obra" } });
       }
       const saved = rows.map((row: HistoricalImportReview) => {
@@ -112,6 +117,11 @@ test("imports CSV only and saves a reviewed expense on mobile", async ({ page })
   await modal.getByRole("button", { name: "Crear obra histórica para Otra obra" }).click();
   await expect(modal.getByLabel("Obra en Hogaria para Otra obra")).toHaveValue("8");
   await modal.getByRole("button", { name: "Importar 4 apuntes" }).click();
+  try {
+    await expect(modal.getByText("Importando… 3 de 4 apuntes guardados.")).toBeVisible();
+  } finally {
+    releaseSecondProject();
+  }
   await expect(modal.getByText(/3 de 4 apuntes guardados/)).toBeVisible();
   await expect(modal.getByRole("alert")).toHaveText("Fallo temporal en la segunda obra");
   await modal.getByRole("button", { name: "Volver a asignar obras" }).click();
@@ -135,5 +145,9 @@ test("imports CSV only and saves a reviewed expense on mobile", async ({ page })
   await modal.getByLabel("Estado de los apuntes").selectOption("created");
   await expect(modal.getByRole("button", { name: "Revisar apunte 12" })).toContainText("Guardado en Documentos");
   expect(history.size).toBe(4);
+  await page.goto("/admin/projects/8");
+  await page.getByText("Contabilidad importada", { exact: true }).click();
+  await expect(page.getByText("1 apunte guardado · 1 por revisar")).toBeVisible();
+  await expect(page.getByText("Devolución", { exact: true })).toBeVisible();
   expect(writes).toEqual(["/api/finance/historical-import/project", ...Array(3).fill("/api/finance/historical-import"), "/api/finance/historical-import/review"]);
 });

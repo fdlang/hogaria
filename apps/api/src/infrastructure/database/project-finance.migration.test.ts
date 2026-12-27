@@ -126,13 +126,25 @@ describe("project finance migration", () => {
     await database.exec(`UPDATE ${schema}.control_obras SET proyecto_id=1,vinculado_por=1,vinculado_en=now() WHERE lote_id=1`);
     expect((await ready()).rows).toEqual([{ id_origen: "test:movimientos:2", proyecto_id: 1 }]);
     expect((await database.query(`SELECT count(*)::int AS total FROM cash_movements`)).rows).toEqual([{ total: 0 }]);
-    const historyStore = new PostgresProjectFinanceStore(adapter as unknown as Pool);
+    const historyQueries: string[] = [];
+    const historyAdapter = {
+      ...adapter,
+      connect: async () => historyAdapter,
+      query: (sql: string, params?: unknown[]) => {
+        historyQueries.push(sql);
+        return adapter.query(sql, params);
+      },
+    };
+    const historyStore = new PostgresProjectFinanceStore(historyAdapter as unknown as Pool);
     const origin: HistoricalImportReview = { originId: "test:movimientos:2", row: 2, projectId: 1, status: "pending", obligationId: null,
       details: { reference: "", date: null, project: "Obra", party: "Client", category: "", description: "",
         income: 12100, expense: 0, tax: null, salesTax: null, reportedNet: null, notes: "", contract: "", code: "", issuer: "", issue: "" } };
-    await historyStore.transaction(repository => repository.stageHistoricalImport(origin, 1));
-    await historyStore.transaction(repository => repository.stageHistoricalImport(origin, 1));
-    expect(await historyStore.historicalImportRows(1)).toMatchObject([{ ...origin, status: "pending" }]);
+    const nextOrigin = { ...origin, originId: "test:movimientos:3", row: 3 };
+    await historyStore.transaction(repository => repository.stageHistoricalImports([origin], 1));
+    historyQueries.length = 0;
+    await historyStore.transaction(repository => repository.stageHistoricalImports([nextOrigin, origin], 1));
+    expect(historyQueries.filter(sql => sql.includes("financial_historical_import_rows"))).toHaveLength(2);
+    expect(await historyStore.historicalImportRows(1)).toMatchObject([origin, nextOrigin]);
 
     await database.query(`
       UPDATE financial_obligations

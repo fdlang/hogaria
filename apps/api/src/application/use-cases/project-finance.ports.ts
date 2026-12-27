@@ -45,7 +45,7 @@ export interface ProjectFinanceRepository {
   lockHistoricalImportParty(id: string): Promise<FinancialParty | null>;
   hasHistoricalImportDocument(id: string): Promise<boolean>;
   linkHistoricalMovement(id: string, movementId: string, actorId: number, note: string): Promise<HistoricalImportReview>;
-  stageHistoricalImport(row: HistoricalImportReview, actorId: number): Promise<HistoricalImportReview>;
+  stageHistoricalImports(rows: readonly HistoricalImportReview[], actorId: number): Promise<HistoricalImportReview[]>;
   finishHistoricalImport(id: string, status: "created" | "linked", obligationId: string, actorId: number, note: string | null, category?: string): Promise<HistoricalImportReview>;
   recordDueDate(input: { id: string; projectId: number; revision: number; dueOn: string | null; actorId: number }): Promise<void>;
   approvedCostPlanCategories(): Promise<string[]>;

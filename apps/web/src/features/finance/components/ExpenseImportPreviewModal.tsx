@@ -23,6 +23,7 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
   const [step, setStep] = useState<"mapping" | "result" | "review">("mapping");
   const [reviewProject, setReviewProject] = useState("");
   const [saving, setSaving] = useState(false);
+  const [importTotal, setImportTotal] = useState<number | null>(null);
   const [creating, setCreating] = useState<string | null>(null);
   const [creationError, setCreationError] = useState<{ source: string; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -138,6 +139,7 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
   const importMapped = async () => {
     if (!book || importBlock || importing.current || locked) return;
     importing.current = true;
+    setImportTotal(saved + toImport);
     setSaving(true);
     try {
       for (const { source, rows, target, result } of selectedGroups) {
@@ -150,8 +152,8 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
             if (!originId) throw new Error("Corrige los identificadores de origen del CSV.");
             return { row, originId, details: { ...details, issue: book.sourceIssues.get(row) ?? "" } };
           });
-          for (let index = confirmed; index < inputs.length; index += 20) {
-            const chunk = inputs.slice(index, index + 20);
+          for (let index = confirmed; index < inputs.length; index += 40) {
+            const chunk = inputs.slice(index, index + 40);
             const response = await api.stageHistoricalImports(target.id, chunk);
             const received = new Set(response.filter(item => item.projectId === target.id).map(item => item.originId));
             if (!chunk.every(item => received.has(item.originId))) throw new Error("Hogaria no confirmó todos los apuntes. Puedes reintentar.");
@@ -168,6 +170,7 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
       setStep("result");
     } finally {
       importing.current = false;
+      setImportTotal(null);
       setSaving(false);
     }
   };
@@ -242,7 +245,10 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
             </li>)}
           </ul>
           <footer className="finance-form__actions finance-import-actions">
-            <p id={hintId}>{importBlock ?? `${toImport} apuntes para revisión · ${book.rows.length - saved - toImport} pendientes de importar`}</p>
+            <p id={hintId} role={importTotal !== null ? "status" : undefined}>
+              {importTotal !== null ? `Importando… ${saved} de ${importTotal} apuntes guardados.` :
+                importBlock ?? `${toImport} apuntes para revisión · ${book.rows.length - saved - toImport} pendientes de importar`}
+            </p>
             {saved > 0 && <Button variant="ghost" disabled={locked} onClick={() => setStep("result")}>Ver resultado</Button>}
             <Button type="button" aria-describedby={hintId} loading={saving} disabled={Boolean(importBlock) || creating !== null} onClick={() => void importMapped()}>
               {toImport === 1 ? "Importar 1 apunte" : toImport ? `Importar ${toImport} apuntes` : "Importar apuntes"}

@@ -874,7 +874,7 @@ export class ProjectFinanceUseCases {
 
   async listHistoricalImports(actorId: number, projectId: number) {
     await this.admin(actorId);
-    await this.activeProject(projectId);
+    if (!await this.projects.findById(positiveId(projectId, "projectId"))) throw new NotFoundError("Obra");
     return this.store.historicalImportRows(projectId);
   }
 
@@ -911,15 +911,15 @@ export class ProjectFinanceUseCases {
     }).sort((a, b) => a.originId.localeCompare(b.originId));
     if (new Set(batch.map(row => row.originId)).size !== batch.length) throw new ValidationError("Hay filas de origen repetidas", "rows");
     return this.store.transaction(async repository => {
-      const saved = [];
-      for (const row of batch) {
-        const current = await repository.stageHistoricalImport(row, actor.id);
+      const saved = new Map((await repository.stageHistoricalImports(batch, actor.id)).map(row => [row.originId, row]));
+      return batch.map(row => {
+        const current = saved.get(row.originId);
+        if (!current) throw new ConflictError("No se pudo preparar la fila histórica");
         if (current.projectId !== projectId || Object.entries(row.details).some(([key, data]) => current.details[key as keyof HistoricalImportDetails] !== data)) {
           throw new ConflictError(`La fila ${row.row} ya está registrada con otra obra o con datos distintos`);
         }
-        saved.push(current);
-      }
-      return saved;
+        return current;
+      });
     });
   }
 

@@ -90,12 +90,18 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
     const row = await this.one("SELECT * FROM financial_parties WHERE id=$1 FOR UPDATE", [id]);
     return row && this.mapParty(row);
   }
-  async stageHistoricalImport(row: HistoricalImportReview, actorId: number) {
+  async stageHistoricalImports(rows: readonly HistoricalImportReview[], actorId: number) {
     await this.db.query(`INSERT INTO financial_historical_import_rows(origin_id,project_id,source_row,details,created_by)
-      VALUES($1,$2,$3,$4,$5) ON CONFLICT(origin_id) DO NOTHING`, [row.originId, row.projectId, row.row, JSON.stringify(row.details), actorId]);
-    const saved = await this.lockHistoricalImport(row.originId);
-    if (!saved) throw new ConflictError("No se pudo preparar la fila histórica");
-    return saved;
+      SELECT origin_id, project_id, source_row, details, $2
+      FROM jsonb_to_recordset($1::jsonb) AS input(origin_id text, project_id bigint, source_row integer, details jsonb)
+      ORDER BY origin_id COLLATE "C"
+      ON CONFLICT(origin_id) DO NOTHING`, [JSON.stringify(rows.map(row => ({
+        origin_id: row.originId, project_id: row.projectId, source_row: row.row, details: row.details,
+      }))), actorId]);
+    // A separate statement can see a conflicting insertion committed while the INSERT was waiting.
+    const saved = await this.db.query(`SELECT * FROM financial_historical_import_rows
+      WHERE origin_id = ANY($1::text[]) ORDER BY origin_id COLLATE "C" FOR UPDATE`, [rows.map(row => row.originId)]);
+    return saved.rows.map(row => this.mapHistoricalImport(row));
   }
   async hasHistoricalImportDocument(id: string) {
     return Boolean(await this.one("SELECT 1 FROM financial_historical_import_rows WHERE obligation_id=$1", [id]));
@@ -765,11 +771,13 @@ export class MemoryProjectFinanceStore implements ProjectFinanceStore {
     return saved;
   }
   async lockHistoricalImportParty(id: string) { return this.party(id); }
-  async stageHistoricalImport(row: HistoricalImportReview, _actorId: number) {
-    const existing = this.historicalImports.get(row.originId);
-    if (existing) return existing;
-    this.historicalImports.set(row.originId, row);
-    return row;
+  async stageHistoricalImports(rows: readonly HistoricalImportReview[], _actorId: number) {
+    return rows.map(row => {
+      const existing = this.historicalImports.get(row.originId);
+      if (existing) return existing;
+      this.historicalImports.set(row.originId, row);
+      return row;
+    });
   }
   async hasHistoricalImportDocument(id: string) {
     return [...this.historicalImports.values()].some(row => row.obligationId === id);
