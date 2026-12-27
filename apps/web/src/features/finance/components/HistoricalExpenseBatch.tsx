@@ -46,6 +46,7 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, projectCli
   const [paymentMethod, setPaymentMethod] = useState("");
   const [paymentNote, setPaymentNote] = useState("");
   const [paymentEvidence, setPaymentEvidence] = useState(false);
+  const [paymentDates, setPaymentDates] = useState<Record<string, string>>({});
   const [paymentFailures, setPaymentFailures] = useState<Array<{ row: number; message: string }>>([]);
   const panelId = useId();
   const review = useResource(async signal => {
@@ -136,13 +137,24 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, projectCli
   const totals = matching.reduce((sum, { row }) => ({
     income: sum.income + row.income, expense: sum.expense + row.expense,
   }), { income: 0, expense: 0 });
-  const eligiblePayments = matching.filter(({ row, party, issues, historical }) =>
-    row.income === 0 && row.expense > 0 && row.originId &&
+  const batchPayments = matching.filter(({ row, historical }) =>
+    row.income === 0 && row.expense > 0 &&
     (paymentBatch === "confirm" ? historical?.movementStatus === "draft" :
-      historical?.status === "pending" && !issues.length && row.date && isCashDateRealized(row.date, new Date()) &&
-      party && isHistoricalCashPartyEligible("outflow", party, projectId, projectClientId)));
-  const selectedPayments = eligiblePayments.filter(({ row }) => paymentSelection.has(entryKey(row)));
-  const eligiblePaymentKeys = new Set(eligiblePayments.map(({ row }) => entryKey(row)));
+      (historical?.status ?? "pending") === "pending"));
+  const today = new Date();
+  const paymentEntries = new Map(batchPayments.map(entry => {
+    const { row, party, historical } = entry;
+    const key = entryKey(row);
+    const date = paymentDates[key] ?? row.date;
+    const reason = !row.originId || !historical ? "Apunte sin guardar o con datos distintos del original" :
+      paymentBatch === "confirm" ? null :
+        blocked.has(row.row) ? "Posible duplicado en el CSV. Revisa esta fila por separado." :
+          !date || !isCashDateRealized(date, today) ? "Falta una fecha de pago válida" :
+            !party || !isHistoricalCashPartyEligible("outflow", party, projectId, projectClientId) ? "Falta una contraparte financiera" : null;
+    return [key, { ...entry, date, reason }] as const;
+  }));
+  const selectedPayments = [...paymentEntries.values()].filter(({ row }) => paymentSelection.has(entryKey(row)));
+  const readyPayments = selectedPayments.filter(item => !item.reason);
   const paymentTotal = selectedPayments.reduce((sum, { row }) => sum + row.expense, 0);
   const resetPaymentSelection = () => { setPaymentSelection(new Set()); setPaymentEvidence(false); };
   const openPaymentBatch = (mode: "prepare" | "confirm") => {
@@ -150,24 +162,24 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, projectCli
     setPage(1); setExpanded(null); resetPaymentSelection(); setPaymentFailures([]);
   };
   const submitPayments = async () => {
-    if (!paymentBatch || !paymentEvidence || !selectedPayments.length || saving || review.loading || review.error ||
+    if (!paymentBatch || !paymentEvidence || !readyPayments.length || saving || review.loading || review.error ||
       (paymentBatch === "prepare" && (!paymentMethod || paymentNote.trim().length < 3))) return;
     setSaving(true); setLocked(true); setPaymentFailures([]); setCashNotice("");
     const updated: NonNullable<typeof review.data>["history"] = [];
     const failures: typeof paymentFailures = [];
     try {
-      for (const { row, party } of selectedPayments) {
+      for (const { row, party, date } of readyPayments) {
         try {
           const common = { projectId, originId: row.originId!, confirmEvidence: true as const };
           const result = paymentBatch === "confirm"
             ? await api.reviewHistoricalImport({ ...common, action: "confirm_imported_movement" })
             : await api.reviewHistoricalImport({ ...common, action: "prepare_movement", partyId: party!.id,
-              occurredOn: row.date!, method: paymentMethod, reviewNote: paymentNote.trim() });
+              occurredOn: date!, method: paymentMethod, reviewNote: paymentNote.trim() });
           if (result.movementStatus !== (paymentBatch === "confirm" ? "confirmed" : "draft")) {
             throw new Error("El apunte cambió. Actualiza la revisión.");
           }
-          updated.push(paymentBatch === "prepare" && party && row.date ? {
-            ...result, draftMovement: { partyName: party.name, occurredOn: row.date, method: paymentMethod },
+          updated.push(paymentBatch === "prepare" && party && date ? {
+            ...result, draftMovement: { partyName: party.name, occurredOn: date, method: paymentMethod },
           } : result);
         } catch (error) {
           failures.push({ row: row.row, message: error instanceof Error ? error.message : "No se pudo completar el apunte." });
@@ -180,8 +192,9 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, projectCli
       if (updated.length && paymentBatch === "confirm") onCashRegistered?.();
       if (updated.length) setCashNotice(paymentBatch === "confirm" ? `Pagos confirmados en Caja real: ${updated.length}.` : `Borradores de pago guardados: ${updated.length}.`);
       setPaymentFailures(failures);
-      resetPaymentSelection();
-      if (paymentBatch === "prepare" && updated.length && !failures.length) {
+      setPaymentSelection(current => new Set([...current].filter(key => !updated.some(item => item.originId === key))));
+      setPaymentEvidence(false);
+      if (paymentBatch === "prepare" && updated.length && !failures.length && readyPayments.length === selectedPayments.length) {
         setPaymentBatch("confirm"); setFilter("linked"); setQuery(""); setPage(1);
       }
     } finally { setSaving(false); setLocked(false); }
@@ -304,13 +317,14 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, projectCli
         <p>{paymentBatch === "prepare" ? "Selecciona gastos ya pagados con el mismo medio. Se guardarán como borradores." :
           "Comprueba los borradores. Al confirmar, los pagos se incorporarán a Caja real."}</p>
         <div className="finance-row-actions">
-          <Button small variant="ghost" disabled={saving || !eligiblePayments.length}
-            onClick={() => { setPaymentSelection(new Set(eligiblePayments.map(({ row }) => entryKey(row)))); setPaymentEvidence(false); }}>
-            Seleccionar los {eligiblePayments.length} aptos de este filtro
+          <Button small variant="ghost" disabled={saving || !batchPayments.length}
+            onClick={() => { setPaymentSelection(new Set(paymentEntries.keys())); setPaymentEvidence(false); }}>
+            Seleccionar todos los pagos del filtro ({batchPayments.length})
           </Button>
           <Button small variant="ghost" disabled={saving || !paymentSelection.size} onClick={resetPaymentSelection}>Quitar selección</Button>
         </div>
-        <p role="status">{selectedPayments.length} seleccionados · {formatMoney(paymentTotal / 100)} · {matching.length - eligiblePayments.length} fuera del lote</p>
+        <p role="status">{selectedPayments.length} seleccionados · {formatMoney(paymentTotal / 100)} · {readyPayments.length} listos · {selectedPayments.length - readyPayments.length} por completar</p>
+        {paymentBatch === "prepare" && <p>Los avisos de IVA y de documentos se revisan aparte. El lote registra el pago, con su fecha, contraparte y medio comprobados.</p>}
         {paymentBatch === "confirm" && selectedPayments.length > 0 && <details>
           <summary>Ver los pagos seleccionados</summary>
           <ul>{selectedPayments.map(({ row, historical }) => <li key={entryKey(row)}>
@@ -326,7 +340,7 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, projectCli
           <Input label="Soporte cotejado del lote" value={paymentNote} maxLength={1000} disabled={saving}
             onChange={event => { setPaymentNote(event.target.value); setPaymentEvidence(false); }} />
         </>}
-        <label><input type="checkbox" checked={paymentEvidence} disabled={saving || !selectedPayments.length}
+        <label><input type="checkbox" checked={paymentEvidence} disabled={saving || !readyPayments.length}
           onChange={event => setPaymentEvidence(event.target.checked)} /> He comprobado los pagos seleccionados y su soporte.</label>
       </div>}
       {paymentFailures.length > 0 && <div role="alert">
@@ -361,9 +375,9 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, projectCli
                 issues.length ? `${issues.length} ${issues.length === 1 ? "aviso" : "avisos"}` : "Pendiente";
           const rowPanel = `${panelId}-${entryKey(row)}`;
           const isExpanded = expanded === entryKey(row);
-          const batchEligible = paymentBatch !== null && eligiblePaymentKeys.has(entryKey(row));
+          const batchEntry = paymentBatch ? paymentEntries.get(entryKey(row)) : undefined;
           return <li key={entryKey(row)} className="finance-import-row">
-            {batchEligible && <label className="finance-import-payment-check"><input type="checkbox"
+            {batchEntry && <label className="finance-import-payment-check"><input type="checkbox"
               checked={paymentSelection.has(entryKey(row))} disabled={saving}
               onChange={event => {
                 const checked = event.target.checked;
@@ -374,6 +388,25 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, projectCli
                 });
                 setPaymentEvidence(false);
               }} /> Seleccionar pago de la fila {row.row}</label>}
+            {batchEntry?.reason && paymentSelection.has(entryKey(row)) && <div className="finance-import-row__detail">
+              <p>{batchEntry.reason}</p>
+              {paymentBatch === "prepare" && batchEntry.historical && !blocked.has(row.row) && <>
+                <Input label={`Fecha de pago de la fila ${row.row}`} type="date" disabled={saving} value={batchEntry.date ?? ""}
+                  onChange={event => {
+                    setPaymentDates(current => ({ ...current, [entryKey(row)]: event.target.value }));
+                    setPaymentEvidence(false);
+                  }} />
+                <Select label={`Contraparte del pago de la fila ${row.row}`} value={party?.id ?? ""} disabled={saving}
+                  onChange={event => {
+                    setPartyOverrides(current => ({ ...current, [entryKey(row)]: event.target.value }));
+                    setPaymentEvidence(false);
+                  }}>
+                  <option value="">Selecciona la contraparte</option>
+                  {review.data?.parties.filter(item => isHistoricalCashPartyEligible("outflow", item, projectId, projectClientId))
+                    .map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                </Select>
+              </>}
+            </div>}
             <button type="button" className="finance-import-row__summary" aria-label={`Revisar apunte ${row.row}`}
               aria-expanded={isExpanded} aria-controls={rowPanel} disabled={saving}
               onClick={() => setExpanded(current => current === entryKey(row) ? null : entryKey(row))}>
@@ -553,7 +586,7 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, projectCli
       <Button variant="ghost" disabled={saving} onClick={onBack}>{backLabel}</Button>
       <Button variant="ghost" disabled={saving || !review.data} onClick={exportReview}>Descargar revisión del lote</Button>
       {paymentBatch && <Button loading={saving}
-        disabled={!paymentEvidence || !selectedPayments.length || review.loading || Boolean(review.error) ||
+        disabled={!paymentEvidence || !readyPayments.length || review.loading || Boolean(review.error) ||
           (paymentBatch === "prepare" && (!paymentMethod || paymentNote.trim().length < 3))}
         onClick={() => void submitPayments()}>{paymentBatch === "prepare" ? "Guardar borradores de pago" : "Confirmar pagos seleccionados"}</Button>}
       {candidates.length > 0 && <Button loading={saving} disabled={!unique || review.loading || Boolean(review.error)}

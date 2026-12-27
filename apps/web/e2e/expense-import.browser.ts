@@ -81,12 +81,12 @@ test("imports CSV only and saves a reviewed expense on mobile", async ({ page })
     if (path === "/api/finance/historical-import/review") {
       const { originId, reference, category, action, confirmEvidence, occurredOn, method, partyId } = request.postDataJSON();
       if (action === "prepare_movement" || action === "confirm_imported_movement") {
-        expect(originId).toBe("sample:movimientos:12");
+        expect(["sample:movimientos:11", "sample:movimientos:12"]).toContain(originId);
         expect(confirmEvidence).toBe(true);
         if (action === "prepare_movement") expect({ occurredOn, method, partyId }).toEqual({
-          occurredOn: "2026-12-01", method: "card", partyId: "party-1",
+          occurredOn: "2026-12-01", method: "card", partyId: originId.endsWith(":12") ? "party-1" : "party-2",
         });
-        const entry: HistoricalImportReview = { ...history.get(originId)!, status: "linked", movementId: "cash-12",
+        const entry: HistoricalImportReview = { ...history.get(originId)!, status: "linked", movementId: `cash-${originId.split(":").at(-1)}`,
           movementStatus: action === "prepare_movement" ? "draft" : "confirmed" };
         history.set(originId, entry);
         return route.fulfill({ json: entry });
@@ -179,19 +179,21 @@ test("imports CSV only and saves a reviewed expense on mobile", async ({ page })
   await modal.getByRole("button", { name: "Revisar Alcorcón" }).click();
   await expect(modal.getByText("Abre un apunte para registrar", { exact: false })).toBeVisible();
   await modal.getByRole("button", { name: "Preparar pagos por lote" }).click();
-  await modal.getByRole("button", { name: "Seleccionar los 1 aptos de este filtro" }).click();
-  await expect(modal.getByText(/1 seleccionados · 60,50/)).toBeVisible();
+  await modal.getByRole("button", { name: "Seleccionar todos los pagos del filtro (2)" }).click();
+  await expect(modal.getByText(/2 seleccionados · 95,75.*2 listos/)).toBeVisible();
   await modal.getByLabel("Medio de pago del lote").selectOption("card");
   await modal.getByLabel("Soporte cotejado del lote").fill("Extracto cotejado");
   await modal.getByRole("checkbox", { name: "He comprobado los pagos seleccionados y su soporte." }).check();
   await modal.getByRole("button", { name: "Guardar borradores de pago" }).click();
-  await expect(modal.getByText("Borradores de pago guardados: 1.")).toBeVisible();
-  await modal.getByRole("button", { name: "Seleccionar los 1 aptos de este filtro" }).click();
+  await expect(modal.getByText("Borradores de pago guardados: 2.")).toBeVisible();
+  await modal.getByRole("button", { name: "Seleccionar todos los pagos del filtro (2)" }).click();
   await modal.getByRole("checkbox", { name: "He comprobado los pagos seleccionados y su soporte." }).check();
   await modal.getByRole("button", { name: "Confirmar pagos seleccionados" }).click();
-  await expect(modal.getByText("Pagos confirmados en Caja real: 1.")).toBeVisible();
-  const testedRow = history.get("sample:movimientos:12")!;
-  history.set(testedRow.originId, { ...testedRow, status: "pending", movementId: null, movementStatus: null });
+  await expect(modal.getByText("Pagos confirmados en Caja real: 2.")).toBeVisible();
+  for (const id of ["sample:movimientos:11", "sample:movimientos:12"]) {
+    const testedRow = history.get(id)!;
+    history.set(id, { ...testedRow, status: "pending", movementId: null, movementStatus: null });
+  }
   await modal.getByRole("button", { name: "Volver al resultado", exact: true }).click();
   await modal.getByRole("button", { name: "Revisar Alcorcón" }).click();
   await expect(modal.getByLabel("Referencia original de fila 12")).toHaveCount(0);
@@ -253,6 +255,6 @@ test("imports CSV only and saves a reviewed expense on mobile", async ({ page })
   await page.getByLabel("Estado de los apuntes").selectOption("linked");
   await expect(page.getByRole("dialog").getByRole("button", { name: "Revisar apunte 14" })).toBeVisible();
   expect(writes).toEqual(["/api/finance/historical-import/project", ...Array(3).fill("/api/finance/historical-import"),
-    ...Array(2).fill("/api/finance/historical-import/review"),
+    ...Array(4).fill("/api/finance/historical-import/review"),
     "/api/finance/historical-import/review", "/api/finance/historical-import/client", "/api/finance/historical-import/review", "/api/finance/historical-import/project/sheet"]);
 });
