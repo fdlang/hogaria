@@ -9,9 +9,11 @@ const csv = Buffer.from([
   "sample:movimientos:14;14;R-14;;Otra obra;Material;Proveedor;Devolución;;-9.30;;;;;;;;",
 ].join("\r\n"));
 
-test("imports CSV only and saves a reviewed expense", async ({ page }) => {
+test("imports CSV only and saves a reviewed expense on mobile", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   const writes: string[] = [];
   const history = new Map<string, HistoricalImportReview>();
+  let secondProjectFails = true;
   await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
   await page.route("**/api/**", route => {
     const request = route.request();
@@ -24,8 +26,12 @@ test("imports CSV only and saves a reviewed expense", async ({ page }) => {
     if (request.method() !== "GET") writes.push(path);
     if (path === "/api/auth/me") return route.fulfill({ json: { id: 1, nombre: "Admin", email: "admin@test.invalid", rol: "admin", activo: true } });
     if (path === "/api/finance/historical-import") {
-      if (request.method() === "GET") return route.fulfill({ json: [...history.values()] });
+      if (request.method() === "GET") return route.fulfill({ json: [...history.values()].filter(item => item.projectId === Number(url.searchParams.get("projectId"))) });
       const { projectId, rows } = request.postDataJSON();
+      if (projectId === 8 && secondProjectFails) {
+        secondProjectFails = false;
+        return route.fulfill({ status: 500, json: { message: "Fallo temporal en la segunda obra" } });
+      }
       const saved = rows.map((row: HistoricalImportReview) => {
         const entry = history.get(row.originId) ?? { ...row, projectId, status: "pending" as const, obligationId: null };
         history.set(row.originId, entry);
@@ -62,7 +68,11 @@ test("imports CSV only and saves a reviewed expense", async ({ page }) => {
       id: 7, revision: 1, estimateId: 1, clienteId: 2, nombre: "Reforma de baño", descripcion: "", direccion: "Alcorcón",
       tipo: "Reforma integral", estado: "planificacion", progreso: 0, presupuesto: 1000, fechaInicio: "2026-12-01",
       fechaFinPrevista: "2026-12-31", profesionalesAsignados: [], hitos: [], archivedAt: null, archiveReason: null,
-    }], total: 1, page: 1, limit: 100, pages: 1 } });
+    }, {
+      id: 8, revision: 1, estimateId: 2, clienteId: 2, nombre: "Otra obra activa", descripcion: "", direccion: "Madrid",
+      tipo: "Reforma integral", estado: "planificacion", progreso: 0, presupuesto: 1000, fechaInicio: "2026-12-01",
+      fechaFinPrevista: "2026-12-31", profesionalesAsignados: [], hitos: [], archivedAt: null, archiveReason: null,
+    }], total: 2, page: 1, limit: 100, pages: 1 } });
     if (path === "/api/finance/expense-captures") {
       expect(new URL(request.url()).searchParams.get("projectId")).toBe("7");
       return route.fulfill({ json: { items: [{
@@ -89,24 +99,36 @@ test("imports CSV only and saves a reviewed expense", async ({ page }) => {
 
   await input.setInputFiles({ name: "01_movimientos.csv", mimeType: "text/csv", buffer: csv });
   await expect(modal.getByText(/4 apuntes con importe/)).toBeVisible();
-  await expect(modal.getByText("Cotejar documento existente", { exact: true })).toBeVisible();
+  await modal.getByText("Comprobar totales con el CSV de control", { exact: true }).click();
   await modal.getByLabel("CSV de control por obra (opcional)").setInputFiles({ name: "control.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: Buffer.from("obra") });
   await expect(modal.getByRole("alert")).toHaveText("Selecciona un archivo de control .csv.");
   await modal.getByLabel("CSV de control por obra (opcional)").setInputFiles([]);
-  await expect(modal.getByRole("button", { name: /Importar \d+ apuntes/ })).toBeDisabled();
-  await modal.getByLabel("Obra en el archivo").selectOption("Alcorcón");
-  await expect(modal.getByRole("button", { name: "Importar 3 apuntes" })).toBeDisabled();
-  await modal.getByLabel("Obra de Hogaria para cotejar justificantes").selectOption("7");
-  await modal.getByRole("button", { name: "Importar 3 apuntes" }).click();
+  await expect(modal.getByRole("button", { name: "Importar apuntes", exact: true })).toBeDisabled();
+  await modal.getByLabel("Obra en Hogaria para Alcorcón").selectOption("7");
+  await modal.getByLabel("Obra en Hogaria para Otra obra").selectOption("8");
+  await modal.getByRole("button", { name: "Importar 4 apuntes" }).click();
+  await expect(modal.getByText(/3 de 4 apuntes guardados/)).toBeVisible();
+  await expect(modal.getByRole("alert")).toHaveText("Fallo temporal en la segunda obra");
+  await modal.getByRole("button", { name: "Volver a asignar obras" }).click();
+  await expect(modal.getByLabel("Obra en Hogaria para Alcorcón")).toBeDisabled();
+  await modal.getByRole("button", { name: "Importar 1 apunte" }).click();
+  await expect(modal.getByText(/4 de 4 apuntes guardados/)).toBeVisible();
+  await modal.getByRole("button", { name: "Revisar Alcorcón" }).click();
   await expect(modal.getByText("Lote guardado.", { exact: false })).toBeVisible();
+  await expect(modal.getByLabel("Referencia original de fila 12")).toHaveCount(0);
+  await modal.getByLabel("Buscar apuntes").fill("Compra revisable");
+  await expect(modal.getByRole("button", { name: "Revisar apunte 11" })).toHaveCount(0);
+  await modal.getByRole("button", { name: "Revisar apunte 12" }).click();
+  expect(await modal.evaluate(element => element.scrollWidth)).toBe(await modal.evaluate(element => element.clientWidth));
   await modal.getByLabel("Referencia original de fila 12").fill("R-12-ORIGINAL");
   await modal.getByRole("checkbox", { name: "He cotejado el soporte de la fila 12" }).check();
   await expect(modal.getByRole("checkbox", { name: "He cotejado el soporte de la fila 11" })).toHaveCount(0);
   await modal.getByRole("button", { name: "Guardar 1 borrador", exact: true }).click();
-  await expect(modal.getByText("Guardado en Documentos", { exact: true })).toBeVisible();
-  await modal.getByRole("button", { name: "Volver", exact: true }).click();
-  await modal.getByRole("button", { name: "Importar 3 apuntes" }).click();
-  await expect(modal.getByText("Guardado en Documentos", { exact: true })).toBeVisible();
-  expect(history.size).toBe(3);
-  expect(writes).toEqual(["/api/finance/historical-import", "/api/finance/historical-import/review", "/api/finance/historical-import"]);
+  await expect(modal.getByRole("button", { name: "Revisar apunte 12" })).toContainText("Guardado en Documentos");
+  await modal.getByRole("button", { name: "Volver al resultado", exact: true }).click();
+  await modal.getByRole("button", { name: "Revisar Alcorcón" }).click();
+  await modal.getByLabel("Estado de los apuntes").selectOption("created");
+  await expect(modal.getByRole("button", { name: "Revisar apunte 12" })).toContainText("Guardado en Documentos");
+  expect(history.size).toBe(4);
+  expect(writes).toEqual([...Array(3).fill("/api/finance/historical-import"), "/api/finance/historical-import/review"]);
 });
