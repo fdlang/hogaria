@@ -76,19 +76,50 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
       details: row.details as HistoricalImportReview["details"], status: row.status as HistoricalImportReview["status"],
       obligationId: row.obligation_id == null ? null : String(row.obligation_id),
       movementId: row.movement_id == null ? null : String(row.movement_id),
+      ...(row.movement_status == null ? {} : { movementStatus: row.movement_status as CashMovement["status"] }),
+      ...(row.movement_needs_review === true ? { movementNeedsReview: true } : {}),
       reviewNote: row.review_note == null ? null : String(row.review_note), reviewedCategory: row.reviewed_category == null ? null : String(row.reviewed_category) };
   }
   async historicalImportRows(projectId: number) {
-    const result = await this.db.query("SELECT * FROM financial_historical_import_rows WHERE project_id=$1 ORDER BY source_row,origin_id", [projectId]);
+    const result = await this.db.query(`SELECT entry.*, movement.status AS movement_status,
+      (movement.status='confirmed' AND movement.idempotency_key <> ('historical-csv:' || entry.origin_id) AND (
+        SELECT COALESCE(SUM(CASE WHEN allocation.reversal_of IS NULL THEN allocation.amount_cents ELSE -allocation.amount_cents END),0)
+        FROM cash_allocations allocation JOIN financial_obligations obligation ON obligation.id=allocation.obligation_id
+        WHERE allocation.cash_movement_id=movement.id AND obligation.project_id=entry.project_id
+      ) <> movement.amount_cents) AS movement_needs_review
+      FROM financial_historical_import_rows entry LEFT JOIN cash_movements movement ON movement.id=entry.movement_id
+      WHERE entry.project_id=$1 ORDER BY entry.source_row,entry.origin_id`, [projectId]);
     return result.rows.map(row => this.mapHistoricalImport(row));
   }
   async lockHistoricalImport(id: string) {
     const row = await this.one("SELECT * FROM financial_historical_import_rows WHERE origin_id=$1 FOR UPDATE", [id]);
     return row && this.mapHistoricalImport(row);
   }
+  async lockHistoricalImportProject(projectId: number) {
+    const project = await this.one("SELECT payload->>'archivedAt' AS archived FROM projects WHERE id=$1 FOR SHARE", [projectId]);
+    if (!project || project.archived) throw new ConflictError("La obra ya no está disponible para importar");
+  }
+  async hasHistoricalExpenseCandidate(projectId: number, partyId: string, originId: string, grossCents: number, details: HistoricalImportReview["details"]) {
+    return Boolean(await this.one(`SELECT 1 WHERE EXISTS (
+      SELECT 1 FROM financial_obligations WHERE project_id=$1 AND party_id=$2 AND direction='payable' AND status<>'voided' AND gross_cents=$4
+    ) OR EXISTS (
+      SELECT 1 FROM financial_historical_import_rows WHERE project_id=$1 AND origin_id<>$3
+        AND details->'expense'=to_jsonb($4::bigint) AND details->>'date'=$5
+        AND lower(btrim(details->>'party'))=lower(btrim($6))
+        AND lower(btrim(details->>'description'))=lower(btrim($7))
+    ) OR EXISTS (
+      SELECT 1 FROM expense_captures WHERE project_id=$1 AND status<>'rejected' AND gross_cents=$4
+        AND ($5::text IS NULL OR issued_on=($5::text)::date OR issued_on IS NULL)
+        AND (supplier_name IS NULL OR lower(btrim(supplier_name))=lower(btrim($6)))
+    )`, [projectId, partyId, originId, grossCents, details.date, details.party, details.description]));
+  }
   async lockHistoricalImportParty(id: string) {
     const row = await this.one("SELECT * FROM financial_parties WHERE id=$1 FOR UPDATE", [id]);
     return row && this.mapParty(row);
+  }
+  async hasHistoricalCashCandidate(partyId: string, direction: CashMovement["direction"], occurredOn: string, amountCents: number) {
+    return Boolean(await this.one(`SELECT 1 FROM cash_movements WHERE party_id=$1 AND direction=$2
+      AND occurred_on=$3 AND amount_cents=$4 AND status<>'reversed' LIMIT 1`, [partyId, direction, occurredOn, amountCents]));
   }
   async stageHistoricalImports(rows: readonly HistoricalImportReview[], actorId: number) {
     await this.db.query(`INSERT INTO financial_historical_import_rows(origin_id,project_id,source_row,details,created_by)
@@ -660,6 +691,8 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
     return this.mapMovement(row);
   }
   async deleteDraftMovement(id: string, revision: number) {
+    if (await this.one("SELECT 1 FROM financial_historical_import_rows WHERE movement_id=$1", [id]))
+      throw new ConflictError("El movimiento está vinculado a la contabilidad importada");
     const row = await this.writeOne("DELETE FROM cash_movements WHERE id=$1 AND revision=$2 AND status='draft' RETURNING id", [id, revision], "El movimiento no puede eliminarse en su estado actual");
     if (!row) throw new ConflictError("El movimiento ha cambiado; actualiza los datos");
   }
@@ -758,9 +791,31 @@ export class MemoryProjectFinanceStore implements ProjectFinanceStore {
   private historicalImports = new Map<string, HistoricalImportReview>();
 
   async historicalImportRows(projectId: number) {
-    return [...this.historicalImports.values()].filter(row => row.projectId === projectId);
+    return [...this.historicalImports.values()].filter(row => row.projectId === projectId).map(row => {
+      const movement = row.movementId ? this.movements.get(row.movementId) : undefined;
+      if (!movement) return row;
+      const allocated = [...this.allocations.values()].reduce((sum, item) => item.cashMovementId === movement.id &&
+        this.obligations.get(item.obligationId)?.projectId === projectId
+        ? sum + (item.reversalOf ? -item.amountCents : item.amountCents) : sum, 0);
+      return { ...row, movementStatus: movement.status,
+        ...(movement.status === "confirmed" && movement.idempotencyKey !== `historical-csv:${row.originId}` &&
+          allocated !== movement.amountCents ? { movementNeedsReview: true } : {}) };
+    });
   }
   async lockHistoricalImport(id: string) { return this.historicalImports.get(id) ?? null; }
+  async lockHistoricalImportProject(_projectId: number) {}
+  async hasHistoricalCashCandidate(partyId: string, direction: CashMovement["direction"], occurredOn: string, amountCents: number) {
+    return [...this.movements.values()].some(item => item.partyId === partyId && item.direction === direction &&
+      item.occurredOn === occurredOn && item.amountCents === amountCents && item.status !== "reversed");
+  }
+  async hasHistoricalExpenseCandidate(projectId: number, partyId: string, originId: string, grossCents: number, details: HistoricalImportReview["details"]) {
+    const normalized = (value: string) => value.trim().toLowerCase();
+    return [...this.obligations.values()].some(item => item.projectId === projectId && item.partyId === partyId &&
+      item.direction === "payable" && item.status !== "voided" && item.grossCents === grossCents) ||
+      [...this.historicalImports.values()].some(item => item.projectId === projectId && item.originId !== originId &&
+        item.details.expense === grossCents && details.date !== null && item.details.date === details.date &&
+        normalized(item.details.party) === normalized(details.party) && normalized(item.details.description) === normalized(details.description));
+  }
   async linkHistoricalMovement(id: string, movementId: string, _actorId: number, note: string) {
     const row = this.historicalImports.get(id);
     if (!row || row.status !== "pending" || [...this.historicalImports.values()].some(item => item.movementId === movementId)) {
@@ -1161,6 +1216,8 @@ export class MemoryProjectFinanceStore implements ProjectFinanceStore {
   }
   async deleteDraftMovement(id: string, revision: number) {
     const current = this.movements.get(id);
+    if ([...this.historicalImports.values()].some(row => row.movementId === id))
+      throw new ConflictError("El movimiento está vinculado a la contabilidad importada");
     if (!current || current.revision !== revision || current.status !== "draft") throw new ConflictError("El movimiento ha cambiado o ya no es un borrador");
     this.movements.delete(id);
   }

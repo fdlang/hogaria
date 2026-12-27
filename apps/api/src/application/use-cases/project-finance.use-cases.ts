@@ -38,6 +38,7 @@ import {
   expenseImportIssues,
   historicalExpenseDraftAmounts,
   historicalCashMatchAmount,
+  historicalCashDraft,
   type HistoricalImportDetails,
   type CashDirection,
   type CashMethod,
@@ -911,6 +912,7 @@ export class ProjectFinanceUseCases {
     }).sort((a, b) => a.originId.localeCompare(b.originId));
     if (new Set(batch.map(row => row.originId)).size !== batch.length) throw new ValidationError("Hay filas de origen repetidas", "rows");
     return this.store.transaction(async repository => {
+      await repository.lockHistoricalImportProject(projectId);
       const saved = new Map((await repository.stageHistoricalImports(batch, actor.id)).map(row => [row.originId, row]));
       return batch.map(row => {
         const current = saved.get(row.originId);
@@ -927,26 +929,52 @@ export class ProjectFinanceUseCases {
     const actor = await this.admin(actorId);
     const value = record(input);
     const projectId = positiveId(value.projectId, "projectId");
-    await this.activeProject(projectId);
+    const project = await this.activeProject(projectId);
     const originId = text(value.originId, "originId", 120);
-    const action = enumValue(value.action, ["create", "link", "link_movement"] as const, "action");
+    const action = enumValue(value.action, ["create", "link", "link_movement", "prepare_movement"] as const, "action");
     return this.store.transaction(async repository => {
+      await repository.lockHistoricalImportProject(projectId);
       const row = await repository.lockHistoricalImport(originId);
       if (!row || row.projectId !== projectId) throw new NotFoundError("Fila histórica");
       if (row.status !== "pending") return row;
       const expense = { row: row.row, ...row.details };
+      if (action === "prepare_movement") {
+        const draft = historicalCashDraft(expense);
+        if (!draft || value.confirmEvidence !== true) throw new ValidationError("Coteja el cobro o pago y confirma su soporte");
+        const note = text(value.reviewNote, "reviewNote", 1000, 3);
+        const occurredOn = localDate(value.occurredOn);
+        if (!isCashDateRealized(occurredOn, this.clock())) throw new ValidationError("Indica la fecha real del movimiento");
+        const method = enumValue(value.method, CASH_METHODS, "method");
+        const partyId = uuid(value.partyId, "partyId");
+        const party = await repository.lockHistoricalImportParty(partyId);
+        if (!party || party.archivedAt) throw new NotFoundError("Contraparte financiera");
+        if ((draft.direction === "inflow" && (party.kind !== "client" || (project.clienteId !== null && party.userId !== project.clienteId))) ||
+          (draft.direction === "outflow" && party.kind === "client"))
+          throw new ValidationError("La contraparte no corresponde a este cobro o pago");
+        if (await repository.hasHistoricalCashCandidate(partyId, draft.direction, occurredOn, draft.amountCents))
+          throw new ConflictError("Ya existe un movimiento de la misma contraparte, fecha e importe. Coteja Caja real antes de continuar.");
+        const movement = await repository.addMovement({
+          ...draft, id: uuid(this.newId()), partyId, occurredOn, currency: "EUR", method,
+          reference: optionalText(expense.reference, "reference", 200), status: "draft",
+          idempotencyKey: `historical-csv:${originId}`, createdBy: actor.id,
+        });
+        return { ...await repository.linkHistoricalMovement(originId, movement.id, actor.id, note), movementStatus: movement.status };
+      }
       if (action === "link_movement") {
         const note = text(value.reviewNote, "reviewNote", 1000, 3);
         const movementId = uuid(value.movementId, "movementId");
+        await repository.lockCashBoxMovement(movementId);
         const movement = await repository.movement(movementId);
-        if (!movement || movement.partyId !== uuid(value.partyId, "partyId") || movement.direction !== "inflow" ||
-          movement.status !== "confirmed" || movement.amountCents !== historicalCashMatchAmount(expense) ||
-          (expense.date && expense.date !== movement.occurredOn)) throw new ConflictError("El cobro confirmado no coincide con el apunte");
+        const draft = historicalCashDraft(expense);
+        const amount = draft?.amountCents ?? historicalCashMatchAmount(expense);
+        if (!movement || movement.partyId !== uuid(value.partyId, "partyId") || movement.direction !== (draft?.direction ?? "inflow") ||
+          movement.status !== "confirmed" || movement.amountCents !== amount ||
+          (expense.date && expense.date !== movement.occurredOn)) throw new ConflictError("El movimiento confirmado no coincide con el apunte");
         const allocations = await repository.listAllocations(movementId, 1, 100);
         const active = allocations.items.filter(item => !item.reversed);
         if (allocations.pages > 1 || !active.length || active.some(item => item.projectId !== projectId) ||
           active.reduce((sum, item) => sum + item.amountCents, 0) !== movement.amountCents) {
-          throw new ConflictError("Coteja primero la conciliación completa del cobro en esta obra");
+          throw new ConflictError("Coteja primero la conciliación completa del movimiento en esta obra");
         }
         return repository.linkHistoricalMovement(originId, movementId, actor.id, note);
       }
@@ -965,7 +993,8 @@ export class ProjectFinanceUseCases {
       const reviewedTax = value.taxCents === undefined ? expense.tax : cents(value.taxCents, "taxCents");
       const amounts = historicalExpenseDraftAmounts(expense, reviewedTax);
       const requiresNote = expenseImportIssues(expense).length > 0 || expense.issue || reviewedTax !== expense.tax ||
-        (expense.reportedNet !== null && expense.reportedNet !== amounts?.baseCents);
+        (expense.reportedNet !== null && expense.reportedNet !== amounts?.baseCents) ||
+        ((note?.length ?? 0) < 3 && await repository.hasHistoricalExpenseCandidate(projectId, partyId, originId, expense.expense, row.details));
       if (!amounts || (requiresNote && (!note || note.length < 3))) {
         throw new ConflictError("Coteja la incidencia y el soporte antes de crear un borrador");
       }
@@ -1185,6 +1214,7 @@ export class ProjectFinanceUseCases {
     return this.store.transaction(async (repository: ProjectFinanceRepository) => {
       const allocation = await repository.allocation(allocationId);
       if (!allocation || allocation.reversalOf) throw new NotFoundError("Conciliación financiera");
+      await repository.lockAllocationBalances(allocation.cashMovementId, allocation.obligationId);
       const existing = await repository.reversalFor(allocation.id);
       if (existing) {
         if (existing.reason === reason && existing.createdBy === actor.id) return existing;

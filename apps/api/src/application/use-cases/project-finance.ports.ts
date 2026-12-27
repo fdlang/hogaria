@@ -42,6 +42,9 @@ export type FinancialAttachmentListItem = FinancialAttachment & { fileName: stri
 export interface ProjectFinanceRepository {
   historicalImportRows(projectId: number): Promise<HistoricalImportReview[]>;
   lockHistoricalImport(id: string): Promise<HistoricalImportReview | null>;
+  lockHistoricalImportProject(projectId: number): Promise<void>;
+  hasHistoricalExpenseCandidate(projectId: number, partyId: string, originId: string, grossCents: number, details: HistoricalImportReview["details"]): Promise<boolean>;
+  hasHistoricalCashCandidate(partyId: string, direction: CashMovement["direction"], occurredOn: string, amountCents: number): Promise<boolean>;
   lockHistoricalImportParty(id: string): Promise<FinancialParty | null>;
   hasHistoricalImportDocument(id: string): Promise<boolean>;
   linkHistoricalMovement(id: string, movementId: string, actorId: number, note: string): Promise<HistoricalImportReview>;

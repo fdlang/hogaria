@@ -83,7 +83,9 @@ test("imports CSV only and saves a reviewed expense on mobile", async ({ page })
       fechaFinPrevista: "2026-12-31", profesionalesAsignados: [], hitos: [], archivedAt: null, archiveReason: null,
     }], total: 1, page: 1, limit: 100, pages: 1 } });
     if (path === "/api/finance/expense-captures") {
-      expect(new URL(request.url()).searchParams.get("projectId")).toBe("7");
+      if (url.searchParams.get("projectId") === "8")
+        return route.fulfill({ json: { items: [], total: 0, page: 1, limit: 20, pages: 1 } });
+      expect(url.searchParams.get("projectId")).toBe("7");
       return route.fulfill({ json: { items: [{
         id: "capture-1", projectId: 7, fileId: 2, fileName: "ticket.jpg", mimeType: "image/jpeg", status: "approved",
         category: null, documentKind: "expense_receipt", supplierName: "Proveedor", documentNumber: null, issuedOn: "2026-12-01",
@@ -93,7 +95,7 @@ test("imports CSV only and saves a reviewed expense on mobile", async ({ page })
     }
     return route.fulfill({ json: { items: [], total: 0, page: 1, limit: 20, pages: 0, count: 0 } });
   });
-  await page.goto("/admin/finance?tab=movements");
+  await page.goto("/admin/finance?tab=movements", { waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: "Importar contabilidad" }).click();
   const modal = page.getByRole("dialog");
   const input = modal.getByLabel("Archivo de contabilidad");
@@ -145,9 +147,11 @@ test("imports CSV only and saves a reviewed expense on mobile", async ({ page })
   await modal.getByLabel("Estado de los apuntes").selectOption("created");
   await expect(modal.getByRole("button", { name: "Revisar apunte 12" })).toContainText("Guardado en Documentos");
   expect(history.size).toBe(4);
-  await page.goto("/admin/projects/8");
+  await page.goto("/admin/projects/8", { waitUntil: "domcontentloaded" });
   await page.getByText("Contabilidad importada", { exact: true }).click();
   await expect(page.getByText("1 apunte guardado · 1 por revisar")).toBeVisible();
   await expect(page.getByText("Devolución", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Revisar apuntes guardados" }).click();
+  await expect(page.getByRole("dialog").getByRole("button", { name: "Revisar apunte 14" })).toBeVisible();
   expect(writes).toEqual(["/api/finance/historical-import/project", ...Array(3).fill("/api/finance/historical-import"), "/api/finance/historical-import/review"]);
 });

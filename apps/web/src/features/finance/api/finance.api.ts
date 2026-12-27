@@ -449,6 +449,7 @@ export class FinanceApi {
   async reviewHistoricalImport(input: { projectId: number; originId: string; partyId: string } &
     ({ action: "link"; obligationId: string; reviewNote: string } |
       { action: "link_movement"; movementId: string; reviewNote: string } |
+      { action: "prepare_movement"; occurredOn: string; method: string; confirmEvidence: true; reviewNote: string } |
       { action: "create"; sourceType: string; reference: string; category: string; reviewNote?: string; taxCents?: number })) {
     return this.historicalReview(await this.http.post("/finance/historical-import/review", input));
   }

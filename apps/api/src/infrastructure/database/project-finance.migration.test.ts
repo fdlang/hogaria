@@ -145,6 +145,7 @@ describe("project finance migration", () => {
     await historyStore.transaction(repository => repository.stageHistoricalImports([nextOrigin, origin], 1));
     expect(historyQueries.filter(sql => sql.includes("financial_historical_import_rows"))).toHaveLength(2);
     expect(await historyStore.historicalImportRows(1)).toMatchObject([origin, nextOrigin]);
+    await expect(historyStore.hasHistoricalExpenseCandidate(1, "00000000-0000-4000-8000-000000000001", origin.originId, 1200, origin.details)).resolves.toBe(false);
 
     await database.query(`
       UPDATE financial_obligations

@@ -29,6 +29,8 @@ export interface HistoricalImportReview {
   status: "pending" | "created" | "linked";
   obligationId: string | null;
   movementId?: string | null;
+  movementStatus?: "draft" | "confirmed" | "reversed" | null;
+  movementNeedsReview?: boolean;
   reviewNote?: string | null;
   reviewedCategory?: string | null;
 }
@@ -36,12 +38,20 @@ export interface HistoricalImportReview {
 // Negocio. Identidad de exportación y coincidencias revisadas antes de escribir.
 // Vigente desde 2026-12-27. Revisar 2027-03-27 con administración.
 export function historicalImportOriginIsValid(id: string, row: number): boolean {
-  return /^[\w.-]{1,80}:movimientos:\d+$/.test(id) && Number(id.split(":").at(-1)) === row;
+  return /^[\w.-]{1,80}:movimientos:[1-9]\d*$/.test(id) && Number(id.split(":").at(-1)) === row;
 }
 // Negocio. Vigente desde 2026-12-27. Revisar 2027-03-27.
 export function historicalCashMatchAmount(row: Pick<ExpenseImportRow, "income" | "expense">): number | null {
   if (row.income > 0 && row.expense === 0) return row.income;
   if (row.expense < 0 && row.income === 0) return -row.expense;
+  return null;
+}
+
+/** Negocio. Solo se prepara un movimiento para un cobro o gasto positivo cotejado.
+ * Los ajustes negativos requieren clasificación. Vigente 2026-12-27. Revisar 2027-03-27. */
+export function historicalCashDraft(row: Pick<ExpenseImportRow, "income" | "expense">) {
+  if (row.income > 0 && row.expense === 0) return { direction: "inflow" as const, amountCents: row.income };
+  if (row.expense > 0 && row.income === 0) return { direction: "outflow" as const, amountCents: row.expense };
   return null;
 }
 
