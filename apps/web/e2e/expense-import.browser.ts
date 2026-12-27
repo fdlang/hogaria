@@ -47,6 +47,12 @@ test("imports CSV only and saves a reviewed expense on mobile", async ({ page })
       } } });
     }
     if (path === "/api/projects/8") return route.fulfill({ json: historicalProject });
+    if (path === "/api/finance/projects/8/contract-coverage") throw new Error("Historical project has no contract to verify");
+    if (path === "/api/finance/projects/8/summary") return route.fulfill({ json: {
+      contractedRevenueCents: 0, receivableCents: 0, customerCreditCents: 0, costBudgetCents: null,
+      committedCostCents: 0, incurredCostCents: 0, payableCents: 0, supplierPrepaymentCents: 0,
+      projectedMarginCents: null, currentCashPositionCents: 0,
+    } });
     if (path === "/api/finance/historical-import/client") {
       expect(request.postDataJSON()).toEqual({ projectId: 8, originId: "sample:movimientos:14", name: "Cliente de otra obra" });
       return route.fulfill({ json: { id: "party-historical", kind: "client", userId: null, historicalProjectId: 8,
@@ -188,6 +194,12 @@ test("imports CSV only and saves a reviewed expense on mobile", async ({ page })
   await page.getByLabel("Hoja CSV").setInputFiles({ name: "04_Obras.csv", mimeType: "text/csv", buffer: scopeCsv });
   await page.getByRole("button", { name: "Guardar datos históricos" }).click();
   await expect(page.getByText("Reforma de cocina", { exact: true })).toBeVisible();
+  await page.goto("/admin/finance?project=8&tab=summary", { waitUntil: "domcontentloaded" });
+  await expect(page.getByRole("heading", { name: "Registros de Hogaria" })).toBeVisible();
+  await expect(page.getByText("Ingresos del CSV", { exact: true })).toBeVisible();
+  await expect(page.getByText("Revisión manual necesaria", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Revisar apuntes guardados" }).click();
+  await expect(page.getByRole("dialog").getByRole("button", { name: "Revisar apunte 14" })).toBeVisible();
   expect(writes).toEqual(["/api/finance/historical-import/project", ...Array(3).fill("/api/finance/historical-import"),
     "/api/finance/historical-import/review", "/api/finance/historical-import/client", "/api/finance/historical-import/project/sheet"]);
 });

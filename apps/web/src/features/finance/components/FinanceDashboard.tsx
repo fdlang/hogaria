@@ -30,6 +30,7 @@ import { TreasuryTransfersPanel } from "./TreasuryTransfersPanel";
 import { TreasuryBalanceChecksPanel } from "./TreasuryBalanceChecksPanel";
 import { CashCharts } from "./CashCharts";
 import { ExpenseImportPreviewModal } from "./ExpenseImportPreviewModal";
+import { HistoricalProjectAccounting } from "./HistoricalProjectAccounting";
 
 const projectTabs: ReadonlyArray<readonly [FinanceTab, string]> = [["summary", "Resumen"], ["forecast", "Previsión de caja"], ["cost-plan", "Plan de costes"], ["obligations", "Documentos"]];
 const globalTabs: ReadonlyArray<readonly [FinanceTab, string]> = [["movements", "Caja real"], ["parties", "Contrapartes"]];
@@ -100,14 +101,17 @@ export function FinanceDashboard({ api, projectsApi, usersApi, salesApi, filesAp
         <Input label="Buscar obra" placeholder="Nombre o dirección" value={projectSearch} onChange={event => { setProjectSearch(event.target.value); setProjectPage(1); }} />
         <Select label="Obra seleccionada" value={projectId ?? ""} onChange={event => setProjectId(event.target.value ? Number(event.target.value) : null)} disabled={projects.loading || projectOptions.length === 0}>
           <option value="">{projectOptions.length === 0 ? "Sin obras disponibles" : "Selecciona una obra"}</option>
-          {projectOptions.map(item => <option key={item.id} value={item.id}>{item.nombre} · {item.direccion}</option>)}
+          {projectOptions.map(item => <option key={item.id} value={item.id}>{[item.nombre, item.direccion].filter(Boolean).join(" · ")}</option>)}
         </Select>
         {projects.data && projects.data.pages > 1 && <nav className="private-pagination finance-pagination" aria-label="Páginas de obras">
           <Button small variant="ghost" disabled={projectPage <= 1 || projects.loading} onClick={() => setProjectPage(value => value - 1)}>Anterior</Button>
           <span>Página {projects.data.page} de {projects.data.pages}</span>
           <Button small variant="ghost" disabled={projectPage >= projects.data.pages || projects.loading} onClick={() => setProjectPage(value => value + 1)}>Siguiente</Button>
         </nav>}
-        {project && <div className="finance-project-picker__selection"><p><strong>{project.nombre}</strong><span>{project.estado.replace("_", " ")} · {project.archivedAt ? "Archivada" : "Activa"}</span></p><Button small variant="ghost" disabled={!project.estimateId} onClick={() => project.estimateId && setEstimatePreviewId(project.estimateId)}>{project.estimateId ? "Ver presupuesto contractual" : "Presupuesto no disponible"}</Button></div>}
+        {project && <div className="finance-project-picker__selection">
+          <p><strong>{project.nombre}</strong><span>{project.historical ? "Obra histórica" : project.estado.replace("_", " ")} · {project.archivedAt ? "Archivada" : "Activa"}</span></p>
+          {project.estimateId !== undefined && <Button small variant="ghost" onClick={() => project.estimateId !== undefined && setEstimatePreviewId(project.estimateId)}>Ver presupuesto contractual</Button>}
+        </div>}
       </div>
       {projects.error && <div role="alert" className="finance-error"><p>{projects.error}</p><Button small variant="ghost" onClick={() => void projects.refresh()}>Reintentar</Button></div>}
       {selectedProject.error && projectId !== null && !project && <div role="alert" className="finance-error"><p>No se pudo cargar la obra seleccionada: {selectedProject.error}</p><Button small variant="ghost" onClick={() => void selectedProject.refresh()}>Reintentar</Button></div>}
@@ -121,7 +125,11 @@ export function FinanceDashboard({ api, projectsApi, usersApi, salesApi, filesAp
       <p className="finance-scope-notice" role="status">{globalView ? "Vista general de la empresa" : project ? `Vista de obra: ${project.nombre}.` : "Selecciona una obra para consultar o registrar información vinculada a ella."}</p>
       {tab === "movements" && <Button small variant="ghost" onClick={() => setImportPreview(true)}>Importar contabilidad</Button>}
       <div className="finance-panel">
-        {tab === "summary" && (project ? <SummaryPanel api={api} project={project} refreshVersion={refreshVersion} onRegularized={() => setRefreshVersion(value => value + 1)} /> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} hint="El resumen económico se calcula a partir de sus documentos y movimientos confirmados." />)}
+        {tab === "summary" && (project ? <Fragment key={project.id}>
+          {(project.historical || project.historicalAccounting) && <HistoricalProjectAccounting
+            api={api} project={project} refreshVersion={refreshVersion} onUpdated={updated => selectedProject.setData(updated)} />}
+          <SummaryPanel api={api} project={project} refreshVersion={refreshVersion} onRegularized={() => setRefreshVersion(value => value + 1)} />
+        </Fragment> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} hint="El resumen económico se calcula a partir de sus documentos y movimientos confirmados." />)}
         {tab === "forecast" && (project ? <CashForecastPanel key={project.id} api={api} project={project} refreshVersion={refreshVersion} onRegularize={() => setTab("summary")} onCash={() => setTab("movements")} onPay={setPaymentDocument} /> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} hint="Elige una obra para consultar sus cobros y pagos previstos." />)}
         {tab === "cost-plan" && (project ? <Fragment key={project.id}>
           <CostPlanPanel api={api} filesApi={filesApi} project={project} refreshVersion={refreshVersion} onCreate={kind => setCostPlanForm({ projectId: project.id, kind })} onFiles={setAttachmentTarget} onCostsChanged={() => setRefreshVersion(value => value + 1)} />
@@ -166,7 +174,9 @@ function ProjectEstimateModal({ api, estimateId, onClose }: { api: SalesApi; est
 
 function SummaryPanel({ api, project, refreshVersion, onRegularized }: { api: FinanceApi; project: ProjectDTO; refreshVersion: number; onRegularized: () => void }) {
   const summary = useResource(signal => api.projectSummary(project.id, signal), [api, project.id, refreshVersion]);
-  const coverage = useResource(signal => api.contractCoverage(project.id, signal), [api, project.id, refreshVersion]);
+  const hasContract = Boolean(project.estimateId);
+  const coverage = useResource(signal => hasContract ? api.contractCoverage(project.id, signal) : Promise.resolve(null),
+    [api, project.id, hasContract, refreshVersion]);
   const [regularizing, setRegularizing] = useState(false);
   const confirm = useConfirm();
   const { push } = useNotifications();
@@ -175,9 +185,13 @@ function SummaryPanel({ api, project, refreshVersion, onRegularized }: { api: Fi
   if (!summary.data) return <EmptyState title="Sin resumen disponible" />;
   const value = summary.data;
   return <>
-    {coverage.loading && <p className="finance-disclaimer" role="status">Comprobando la cobertura del contrato…</p>}
-    {coverage.error && <div className="finance-contract-gap finance-contract-gap--blocked" role="alert"><div><strong>No se pudo verificar el contrato histórico</strong><p>El resumen contable sigue disponible. Reintenta la comprobación antes de incorporar documentos históricos.</p></div><Button small variant="ghost" onClick={() => void coverage.refresh()}>Reintentar comprobación</Button></div>}
-    {coverage.data?.status === "incomplete" && <div className="finance-contract-gap" role="alert">
+    {project.historical && <div className="finance-section-heading"><div>
+      <h2 className="finance-section-title">Registros de Hogaria</h2>
+      <p className="finance-section-description">Documentos contabilizados y movimientos conciliados con la obra.</p>
+    </div></div>}
+    {hasContract && coverage.loading && <p className="finance-disclaimer" role="status">Comprobando la cobertura del contrato…</p>}
+    {hasContract && coverage.error && <div className="finance-contract-gap finance-contract-gap--blocked" role="alert"><div><strong>No se pudo verificar el contrato histórico</strong><p>El resumen contable sigue disponible. Reintenta la comprobación antes de incorporar documentos históricos.</p></div><Button small variant="ghost" onClick={() => void coverage.refresh()}>Reintentar comprobación</Button></div>}
+    {hasContract && coverage.data?.status === "incomplete" && <div className="finance-contract-gap" role="alert">
       <div><strong>Contrato histórico pendiente de incorporar</strong><p>Faltan {coverage.data.missingCount} documento(s) aceptado(s). La caja seguirá intacta: solo se crearán los derechos de cobro o créditos contractuales verificados.</p></div>
       <Button small loading={regularizing} onClick={async () => {
         const accepted = await confirm({ title: "Incorporar contrato histórico", message: <>Se verificarán la firma y los importes de <strong>{coverage.data!.missingCount} documento(s)</strong>. No se registrará ningún cobro ni pago.</>, confirmLabel: "Incorporar contrato" });
@@ -188,7 +202,7 @@ function SummaryPanel({ api, project, refreshVersion, onRegularized }: { api: Fi
         finally { setRegularizing(false); }
       }}>Incorporar contrato</Button>
     </div>}
-    {coverage.data?.status === "blocked" && <div className="finance-contract-gap finance-contract-gap--blocked" role="alert"><div><strong>Revisión manual necesaria</strong><p>{coverage.data.blockingReason}</p></div></div>}
+    {hasContract && coverage.data?.status === "blocked" && <div className="finance-contract-gap finance-contract-gap--blocked" role="alert"><div><strong>Revisión manual necesaria</strong><p>{coverage.data.blockingReason}</p></div></div>}
     <div className="finance-stat-grid">
       <StatCard label="Ingresos contratados sin IVA" value={cents(value.contractedRevenueCents)} hint="Contrato y cambios aprobados" />
       <StatCard label="Pendiente de cobro con IVA" value={cents(value.receivableCents)} hint={value.customerCreditCents ? `Anticipo a favor: ${cents(value.customerCreditCents)}` : "Sin anticipos a favor"} accent="#a36a42" />

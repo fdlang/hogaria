@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { historicalProjectKey, readHistoricalProjectParts, readHistoricalProjectScope } from "@reformapro/domain";
+import { historicalCashDraft, historicalCashMatchAmount, historicalProjectKey, readHistoricalProjectParts, readHistoricalProjectScope } from "@reformapro/domain";
 import { useResource } from "@/shared/hooks/useResource";
 import { formatDate, formatMoney } from "@/shared/lib/formatters";
 import { Badge, Button, Input, Modal, Select } from "@/shared/ui";
@@ -12,19 +12,19 @@ import "./historical-project-accounting.css";
 const pageSize = 15;
 const amount = (cents: number) => formatMoney(cents / 100);
 
-interface Props { api: FinanceApi; project: ProjectDTO; onUpdated: (project: ProjectDTO) => void }
+interface Props { api: FinanceApi; project: ProjectDTO; onUpdated: (project: ProjectDTO) => void; refreshVersion?: number }
 
-export function HistoricalProjectAccounting({ api, project, onUpdated }: Props) {
+export function HistoricalProjectAccounting({ api, project, onUpdated, refreshVersion = 0 }: Props) {
   const [open, setOpen] = useState(Boolean(project.historical));
   return <details className="project-detail__section historical-accounting" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary><span>Contabilidad importada</span><span className="historical-accounting__summary-action" aria-hidden="true" /></summary>
-    {open && <HistoricalEntries key={project.id} api={api} project={project} onUpdated={onUpdated} />}
+    {open && <HistoricalEntries key={project.id} api={api} project={project} onUpdated={onUpdated} refreshVersion={refreshVersion} />}
   </details>;
 }
 
-function HistoricalEntries({ api, project, onUpdated }: Props) {
+function HistoricalEntries({ api, project, onUpdated, refreshVersion }: Props) {
   const { id: projectId, nombre: projectName, archivedAt: archived } = project;
-  const history = useResource(signal => api.historicalImports(projectId, signal), [api, projectId]);
+  const history = useResource(signal => api.historicalImports(projectId, signal), [api, projectId, refreshVersion]);
   const [page, setPage] = useState(1);
   const [review, setReview] = useState(false);
   const [locked, setLocked] = useState(false);
@@ -39,6 +39,13 @@ function HistoricalEntries({ api, project, onUpdated }: Props) {
   const income = entries.reduce((sum, item) => sum + item.details.income, 0);
   const expense = entries.reduce((sum, item) => sum + item.details.expense, 0);
   const pending = entries.filter(item => item.status === "pending").length;
+  const confirmed = entries.filter(item => item.movementStatus === "confirmed" && !item.movementNeedsReview);
+  const confirmedBalance = confirmed.reduce((sum, item) => {
+    const movement = historicalCashDraft(item.details);
+    return sum + (movement
+      ? movement.amountCents * (movement.direction === "inflow" ? 1 : -1)
+      : historicalCashMatchAmount(item.details) ?? 0);
+  }, 0);
   const pages = Math.max(1, Math.ceil(entries.length / pageSize));
   const currentPage = Math.min(page, pages);
   const statusLabel = { pending: "Pendiente de revisión", created: "Documento creado", linked: "Vinculado" };
@@ -55,6 +62,7 @@ function HistoricalEntries({ api, project, onUpdated }: Props) {
     <dl className="historical-accounting__totals">
       <div><dt>Ingresos del CSV</dt><dd>{amount(income)}</dd></div>
       <div><dt>Gastos netos del CSV</dt><dd>{amount(expense)}</dd></div>
+      {confirmed.length > 0 && <div><dt>Saldo de movimientos confirmados vinculados</dt><dd>{amount(confirmedBalance)}</dd></div>}
     </dl>
     {review && <Modal open onClose={locked ? undefined : closeReview} unclosable={locked} width={880} title="Revisar contabilidad importada" className="finance-import-modal">
       <HistoricalExpenseBatch api={api} projectId={projectId} projectName={projectName}
