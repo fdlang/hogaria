@@ -30,6 +30,7 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
   const [control, setControl] = useState<{ count?: number; error?: string; checking?: boolean } | null>(null);
   const version = useRef(0);
   const controlVersion = useRef(0);
+  const importing = useRef(false);
   const projectsInApp = useResource(async signal => {
     if (!book) return [];
     const first = await projectsApi.page({ page: 1, limit: 100, status: "all" }, signal);
@@ -110,6 +111,43 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
   const issues = scope.filter(row => review(row).length);
   const filtered = onlyIssues ? issues : scope;
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const invalidOrigins = scope.filter(row => !row.originId).length;
+  const importBlock = !project ? "Selecciona la obra del CSV." :
+    projectsInApp.loading ? "Cargando obras de Hogaria…" :
+    projectsInApp.error ? "Reintenta cargar las obras de Hogaria." :
+    !targetProject ? "Selecciona la obra equivalente en Hogaria." :
+    targetProject.archivedAt ? "Selecciona una obra activa de Hogaria." :
+    control?.checking ? "Comprobando el CSV de control…" :
+    control?.error ? "Corrige o retira el CSV de control." :
+    !scope.length ? "No hay apuntes para el contrato seleccionado." :
+    invalidOrigins ? `Hay ${invalidOrigins} apuntes con un identificador de origen inválido. Corrige el CSV y vuelve a cargarlo.` :
+    null;
+
+  const importScope = async () => {
+    if (!book || !targetProject || importBlock || importing.current || savingDraft) return;
+    importing.current = true;
+    setSavingDraft(true);
+    setError(null);
+    let imported = 0;
+    try {
+      const inputs = scope.map(({ row, originId, ...details }) => {
+        if (!originId) throw new Error("Corrige los identificadores de origen del CSV.");
+        return { row, originId, details: { ...details, issue: book.sourceIssues.get(row) ?? "" } };
+      });
+      for (let index = 0; index < inputs.length; index += 20) {
+        const group = inputs.slice(index, index + 20);
+        await api.stageHistoricalImports(targetProject.id, group);
+        imported += group.length;
+      }
+      setBatch(true);
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : "No se pudo importar el CSV.";
+      setError(imported ? `${imported} de ${scope.length} apuntes ya están guardados. Puedes reintentar el mismo lote. ${message}` : message);
+    } finally {
+      importing.current = false;
+      setSavingDraft(false);
+    }
+  };
   const columns: ColumnDef<ExpenseImportRow>[] = [
     { key: "origin", header: "Fila", render: row => <>{row.row}{row.reference && <small className="finance-cell-note">Ref. {row.reference}</small>}</> },
     { key: "date", header: "Fecha", render: row => row.date ?? "Sin fecha" },
@@ -141,7 +179,7 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
   ];
 
   return <Modal open onClose={savingDraft ? undefined : () => { version.current++; onClose(); }}
-    unclosable={savingDraft} title="Importar contabilidad" width={1120}>
+    unclosable={savingDraft} title="Importar contabilidad" width={1120} className="finance-import-modal">
     <div className="finance-form">
       {batch && targetProject && book ? <HistoricalExpenseBatch api={api} projectId={targetProject.id} rows={scope} sourceIssues={book.sourceIssues}
         blocked={new Set(scope.filter(row => savedRows.has(row.row) || matches(row).length || (counts.get(duplicateKey(row) || "") ?? 0) > 1).map(row => row.row))}
@@ -150,21 +188,21 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
           onDraftSaved();
         }} /> : <>
       <p className="finance-form__intro">Abre el CSV de movimientos (01_movimientos.csv) y selecciona la obra equivalente para cotejar justificantes y preparar borradores de gasto.</p>
-      <Input label="Archivo de contabilidad" type="file" accept=".csv,text/csv" onChange={event => void load(event.target.files?.[0])} />
+      <Input label="Archivo de contabilidad" type="file" accept=".csv,text/csv" disabled={savingDraft} onChange={event => void load(event.target.files?.[0])} />
       {busy && <p role="status">Leyendo archivo…</p>}
       {error && <p role="alert" className="finance-form__error">{error}</p>}
       {book && <>
         <p role="status"><strong>{name}</strong> · {rows.length} apuntes con importe{book.zeroRows ? ` · ${book.zeroRows} filas a cero omitidas` : ""}</p>
-        <Input label="CSV de control por obra (opcional)" type="file" accept=".csv" onChange={event => void verifyControl(event.target.files?.[0])} />
+        <Input label="CSV de control por obra (opcional)" type="file" accept=".csv" disabled={savingDraft} onChange={event => void verifyControl(event.target.files?.[0])} />
         {control?.checking && <p role="status">Comprobando los totales…</p>}
         {control?.error && <p role="alert">{control.error}</p>}
         {control?.count && <p role="status">Los apuntes e importes cuadran en {control.count} obras.</p>}
-        <Select label="Obra en el archivo" value={project} onChange={event => { setProject(event.target.value); setContract(""); setTarget(null); setPage(1); }}>
+        <Select label="Obra en el archivo" value={project} disabled={savingDraft} onChange={event => { setProject(event.target.value); setContract(""); setTarget(null); setPage(1); }}>
           <option value="">Todas las obras</option>
           {projects.map(value => <option key={value} value={value}>{value}</option>)}
         </Select>
         {project && <>
-          <Select label="Obra de Hogaria para cotejar justificantes" value={target ?? ""} disabled={projectsInApp.loading || Boolean(projectsInApp.error)}
+          <Select label="Obra de Hogaria para cotejar justificantes" value={target ?? ""} disabled={savingDraft || projectsInApp.loading || Boolean(projectsInApp.error)}
             onChange={event => { setTarget(Number(event.target.value) || null); setPage(1); }}>
             <option value="">Selecciona la obra equivalente</option>
             {projectsInApp.data?.map(item => <option key={item.id} value={item.id}>{item.nombre} · {item.direccion}</option>)}
@@ -173,10 +211,8 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
           {target !== null && (captures.loading ? <p role="status">Cotejando justificantes…</p> : captures.error ?
             <p role="alert">{captures.error} <Button small variant="ghost" onClick={() => void captures.refresh()}>Reintentar cotejo</Button></p> :
             <p role="status">{scope.filter(row => matches(row).length).length} apuntes con posibles coincidencias en justificantes. Revisa el original antes de decidir.</p>)}
-          {targetProject && !targetProject.archivedAt && captures.data?.target === target && !captures.loading && !captures.error &&
-            <div><Button small variant="ghost" disabled={Boolean(control?.checking || control?.error)} onClick={() => setBatch(true)}>Revisar lote de la obra</Button></div>}
         </>}
-        {contracts.length > 0 && <Select label="Contrato en el archivo" value={contract} onChange={event => { setContract(event.target.value); setPage(1); }}>
+        {contracts.length > 0 && <Select label="Contrato en el archivo" value={contract} disabled={savingDraft} onChange={event => { setContract(event.target.value); setPage(1); }}>
           <option value="">Todos los contratos</option>
           {contracts.map(value => <option key={value} value={value}>{value}</option>)}
         </Select>}
@@ -188,6 +224,13 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
           <span>Página {page} de {pages}</span>
           <Button small variant="ghost" disabled={page === pages} onClick={() => setPage(page + 1)}>Siguiente</Button>
         </nav>}
+        <footer className="finance-form__actions finance-import-actions">
+          <p id="finance-import-instructions">{importBlock ?? "Los apuntes se guardan para revisión. Caja real no cambia."}</p>
+          <Button type="button" aria-describedby="finance-import-instructions" loading={savingDraft}
+            disabled={Boolean(importBlock)} onClick={() => void importScope()}>
+            {scope.length === 1 ? "Importar 1 apunte" : `Importar ${scope.length} apuntes`}
+          </Button>
+        </footer>
       </>}
       </>}
     </div>

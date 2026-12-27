@@ -85,18 +85,6 @@ export function HistoricalExpenseBatch({ api, projectId, rows, blocked, sourceIs
   const keyOf = (entry: typeof entries[number]) => JSON.stringify([entry.party?.id, normalize(entry.reference)]);
   const unique = new Set(candidates.map(keyOf)).size === candidates.length;
   const pending = entries.filter(entry => !entry.historical || entry.historical.status === "pending");
-  const unregistered = rows.filter(row => row.originId && !historyByOrigin.has(row.originId)).length;
-  const stage = async () => {
-    if (saving || review.loading || review.error) return;
-    setSaving(true); setLocked(true); setBatchError(null);
-    try {
-      const inputs = rows.flatMap(({ row, originId, ...details }) => originId && !historyByOrigin.has(originId)
-        ? [{ row, originId, details: { ...details, issue: sourceIssues.get(row) ?? "" } }] : []);
-      for (let index = 0; index < inputs.length; index += 20) await api.stageHistoricalImports(projectId, inputs.slice(index, index + 20));
-    } catch (error) {
-      setBatchError((error as Error).message);
-    } finally { await review.refresh(); setSaving(false); setLocked(false); }
-  };
   const saveLink = async (row: ExpenseImportRow, partyId: string, target: { obligationId: string } | { movementId: string }) => {
     if (saving || !row.originId) return;
     setSaving(true); setLocked(true); setBatchError(null);
@@ -145,7 +133,7 @@ export function HistoricalExpenseBatch({ api, projectId, rows, blocked, sourceIs
   };
   return <>
     <h3>Revisar lote de la obra</h3>
-    {unregistered > 0 && <p>Guarda primero los apuntes para dejar constancia del lote y habilitar su revisión.</p>}
+    <p role="status">Lote guardado. Revisa los apuntes y sus posibles coincidencias.</p>
     <p>Indica la referencia original y marca las filas cuyo soporte hayas cotejado. Los gastos seleccionados se guardan en Documentos como borradores.</p>
     {!review.loading && !review.error && review.data && <p role="status">{pending.length} filas pendientes de revisión</p>}
     {review.data && !review.error && <div>
@@ -155,7 +143,6 @@ export function HistoricalExpenseBatch({ api, projectId, rows, blocked, sourceIs
         const money = (field: "income" | "expense") => formatMoney(group.reduce((sum, { row }) => sum + row[field], 0) / 100);
         return <p key={status}>{label} · {group.length} · Ingresos {money("income")} · Gastos netos {money("expense")}</p>;
       })}
-      {unregistered > 0 && <Button loading={saving} disabled={review.loading} onClick={() => void stage()}>Guardar {unregistered} apuntes para revisión</Button>}
     </div>}
     {batchError && <p role="alert">{batchError}</p>}
     {review.loading && <p role="status">Cotejando contrapartes y documentos…</p>}
