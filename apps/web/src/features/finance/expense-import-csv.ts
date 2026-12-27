@@ -1,4 +1,4 @@
-import { historicalImportOriginIsValid, type ExpenseImportRow } from "@reformapro/domain";
+import { historicalImportOriginIsValid, readAccountingCsvRecords, type ExpenseImportRow } from "@reformapro/domain";
 
 const headers = [
   "id_origen", "fila", "referencia", "fecha", "obra", "categoria", "contraparte", "concepto",
@@ -6,40 +6,8 @@ const headers = [
   "observaciones", "contrato", "codigo", "emisor", "incidencias",
 ] as const;
 
-function records(content: string): string[][] {
-  const rows: string[][] = [];
-  const source = content.replace(/^\ufeff/, "").replace(/\r\n?/g, "\n");
-  let fields: string[] = [];
-  let field = "";
-  let quoted = false;
-  let closed = false;
-  for (let i = 0; i <= source.length; i++) {
-    const char = source[i];
-    if (quoted) {
-      if (char === undefined) throw new Error("El CSV contiene un campo entre comillas sin cerrar.");
-      if (char === '"' && source[i + 1] === '"') { field += '"'; i++; }
-      else if (char === '"') { quoted = false; closed = true; }
-      else field += char;
-    } else if (char === ";" || char === "\n" || char === undefined) {
-      fields.push(field.trim());
-      field = "";
-      closed = false;
-      if (char !== ";") {
-        if (fields.length !== 1 || fields[0]) rows.push(fields);
-        fields = [];
-      }
-    } else if (char === '"' && !field && !closed) {
-      quoted = true;
-    } else {
-      if (closed || char === '"') throw new Error("El CSV contiene comillas fuera de un campo.");
-      field += char;
-    }
-  }
-  return rows;
-}
-
 export function readExpenseCsv(content: string) {
-  const [head = [], ...lines] = records(content);
+  const [head = [], ...lines] = readAccountingCsvRecords(content);
   if (new Set(head).size !== head.length || !headers.every(key => head.includes(key))) {
     throw new Error("Selecciona el CSV de movimientos (01_movimientos.csv), separado por punto y coma.");
   }
@@ -93,7 +61,7 @@ export function readExpenseCsv(content: string) {
 }
 
 export function verifyExpenseControlCsv(content: string, movements: readonly ExpenseImportRow[]) {
-  const [header = [], ...lines] = records(content);
+  const [header = [], ...lines] = readAccountingCsvRecords(content);
   if (header.join(";") !== "obra;apuntes;ingresos_eur;gastos_netos_eur;diferencia_eur") {
     throw new Error("Selecciona el archivo 03_control_por_obra.csv.");
   }

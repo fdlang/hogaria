@@ -20,6 +20,11 @@ test("imports CSV only and saves a reviewed expense on mobile", async ({ page })
     id: 8, nombre: "Otra obra", descripcion: "", direccion: "", tipo: "Obra histórica", historical: true,
     estado: "planificacion", progreso: 0, fechaInicio: "", fechaFinPrevista: "", hitos: [],
   };
+  const scopeCsv = Buffer.from([
+    "fila_excel;A;B;C;D;E;F;G;H;I;J;K;L;M",
+    "3;Obra;Trabajo contratado;Presupuesto (€);;;;;;;;;Estado;Notas",
+    "4;Otra obra;Reforma de cocina;1000;;;;;;;;;En curso;",
+  ].join("\n"));
   await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
   await page.route("**/api/**", async route => {
     const request = route.request();
@@ -34,6 +39,12 @@ test("imports CSV only and saves a reviewed expense on mobile", async ({ page })
     if (path === "/api/finance/historical-import/project") {
       expect(request.postDataJSON()).toEqual({ source: "Otra obra" });
       return route.fulfill({ json: historicalProject });
+    }
+    if (path === "/api/finance/historical-import/project/sheet") {
+      expect(request.postDataJSON()).toEqual({ projectId: 8, source: "Otra obra", kind: "scope", csv: scopeCsv.toString(), confirm: true });
+      return route.fulfill({ json: { ...historicalProject, historicalAccounting: {
+        scope: { sourceRow: 4, scope: "Reforma de cocina", budgetCents: 100000, status: "En curso", notes: "" },
+      } } });
     }
     if (path === "/api/projects/8") return route.fulfill({ json: historicalProject });
     if (["/api/projects/8/files", "/api/users", "/api/professional-profiles"].includes(path)) return route.fulfill({ json: [] });
@@ -153,5 +164,11 @@ test("imports CSV only and saves a reviewed expense on mobile", async ({ page })
   await expect(page.getByText("Devolución", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Revisar apuntes guardados" }).click();
   await expect(page.getByRole("dialog").getByRole("button", { name: "Revisar apunte 14" })).toBeVisible();
-  expect(writes).toEqual(["/api/finance/historical-import/project", ...Array(3).fill("/api/finance/historical-import"), "/api/finance/historical-import/review"]);
+  await page.getByRole("button", { name: "Cerrar revisión" }).click();
+  await page.getByText("Importar alcance o partidas", { exact: true }).click();
+  await page.getByLabel("Hoja CSV").setInputFiles({ name: "04_Obras.csv", mimeType: "text/csv", buffer: scopeCsv });
+  await page.getByRole("button", { name: "Guardar datos históricos" }).click();
+  await expect(page.getByText("Reforma de cocina", { exact: true })).toBeVisible();
+  expect(writes).toEqual(["/api/finance/historical-import/project", ...Array(3).fill("/api/finance/historical-import"),
+    "/api/finance/historical-import/review", "/api/finance/historical-import/project/sheet"]);
 });

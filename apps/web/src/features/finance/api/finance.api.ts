@@ -441,6 +441,9 @@ export class FinanceApi {
   async createHistoricalImportProject(source: string) {
     return parseProject(await this.http.post("/finance/historical-import/project", { source }));
   }
+  async importHistoricalProjectSheet(projectId: number, source: string, kind: "scope" | "parts", csv: string) {
+    return parseProject(await this.http.post("/finance/historical-import/project/sheet", { projectId, source, kind, csv, confirm: true }));
+  }
   async stageHistoricalImports(projectId: number, rows: { originId: string; row: number; details: HistoricalImportDetails }[]) {
     const result = await this.http.post("/finance/historical-import", { projectId, rows });
     if (!Array.isArray(result)) throw new ApiContractError("el lote histórico");

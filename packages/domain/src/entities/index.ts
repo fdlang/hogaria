@@ -1,4 +1,5 @@
 import { Email, Money, Percentage } from "../value-objects/index.js";
+import type { HistoricalProjectAccountingData } from "../historical-project-accounting.js";
 import type { FiscalSnapshot } from "../financial.js";
 
 export type UserRole = "admin" | "cliente" | "profesional";
@@ -30,7 +31,7 @@ export interface ProjectMilestone {
   excludedAt?: Date;
   excludedByChangeOrderId?: number;
 }
-export interface Project { id: number; revision?: number; estimateId: number | null; historicalImportKey?: string; nombre: string; descripcion: string; clienteId: number | null; direccion: string; tipo: string; estado: ProjectStatus; progreso: Percentage; legacyProgressFloor?: number | null; presupuesto: Money; fiscalSnapshots?: FiscalSnapshot[]; fechaInicio: Date | null; fechaFinPrevista: Date | null; profesionalesAsignados: ProjectProfessional[]; fichasProfesionalesAsignadas?: ProjectProfessionalProfile[]; hitos: ProjectMilestone[]; archivedAt?: Date | null; archiveReason?: string | null; createdAt: Date; }
+export interface Project { id: number; revision?: number; estimateId: number | null; historicalImportKey?: string; historicalAccounting?: HistoricalProjectAccountingData; nombre: string; descripcion: string; clienteId: number | null; direccion: string; tipo: string; estado: ProjectStatus; progreso: Percentage; legacyProgressFloor?: number | null; presupuesto: Money; fiscalSnapshots?: FiscalSnapshot[]; fechaInicio: Date | null; fechaFinPrevista: Date | null; profesionalesAsignados: ProjectProfessional[]; fichasProfesionalesAsignadas?: ProjectProfessionalProfile[]; hitos: ProjectMilestone[]; archivedAt?: Date | null; archiveReason?: string | null; createdAt: Date; }
 
 export type OpportunityStatus = "nueva" | "contactada" | "visita_agendada" | "en_estudio" | "ganada" | "descartada";
 export interface Opportunity { id: number; clienteId: number | null; nombre: string; email: string | null; telefono: string | null; direccion: string; tipo: string; descripcion: string; estado: OpportunityStatus; fechaVisita: Date | null; notasInternas: string; createdAt: Date; updatedAt: Date; }

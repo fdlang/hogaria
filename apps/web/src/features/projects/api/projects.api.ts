@@ -5,11 +5,13 @@
 
 import { ApiClient } from "@/shared/lib/api-client";
 import { ApiContractError, isRecord } from "@/shared/lib/contracts";
+import type { HistoricalProjectAccountingData } from "@reformapro/domain";
 
 export interface ProjectDTO {
   revision?: number;
   id: number; estimateId?: number; clienteId?: number; nombre: string; descripcion: string;
   direccion: string; tipo: string; historical?: boolean;
+  historicalAccounting?: HistoricalProjectAccountingData;
   estado: "planificacion" | "en_curso" | "pausado" | "finalizado";
   progreso: number; presupuesto?: number;
   financialSummary?: {
@@ -26,6 +28,13 @@ export interface ProjectPage { items: ProjectDTO[]; total: number; page: number;
 
 const projectStates: ProjectDTO["estado"][] = ["planificacion", "en_curso", "pausado", "finalizado"];
 const finiteNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+const historicalAccounting = (value: unknown) => value === undefined || (isRecord(value) &&
+  (value.scope === undefined || (isRecord(value.scope) && Number.isSafeInteger(value.scope.sourceRow) &&
+    typeof value.scope.scope === "string" && typeof value.scope.status === "string" && typeof value.scope.notes === "string" &&
+    Number.isSafeInteger(value.scope.budgetCents))) &&
+  (value.parts === undefined || (Array.isArray(value.parts) && value.parts.every(part => isRecord(part) &&
+    Number.isSafeInteger(part.sourceRow) && typeof part.contract === "string" && typeof part.description === "string" &&
+    typeof part.category === "string" && [part.originalBaseCents, part.originalTaxCents, part.originalTotalCents, part.finalTotalCents].every(Number.isSafeInteger)))));
 const nullableString = (value: unknown) => value === undefined || value === null || typeof value === "string";
 
 const isFinancialSummary = (value: unknown) => value === undefined || value === null || (
@@ -39,6 +48,7 @@ const isProject = (value: unknown): value is ProjectDTO => isRecord(value) &&
   (value.estimateId === undefined || Number.isSafeInteger(value.estimateId)) &&
   (value.clienteId === undefined || Number.isSafeInteger(value.clienteId)) &&
   (value.historical === undefined || typeof value.historical === "boolean") &&
+  historicalAccounting(value.historicalAccounting) &&
   typeof value.nombre === "string" && typeof value.descripcion === "string" && typeof value.direccion === "string" &&
   typeof value.tipo === "string" && projectStates.includes(value.estado as ProjectDTO["estado"]) &&
   finiteNumber(value.progreso) && (value.presupuesto === undefined || finiteNumber(value.presupuesto)) &&

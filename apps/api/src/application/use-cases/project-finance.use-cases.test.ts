@@ -37,6 +37,28 @@ function setup(actor: User = admin, files?: { findById(id: number): Promise<unkn
 }
 
 describe("ProjectFinanceUseCases", () => {
+  it("adds a historical scope to the same project and preserves its financial records", async () => {
+    const projects = new InMemoryProjectRepository();
+    const store = new MemoryProjectFinanceStore();
+    const users = { findById: async (id: number) => id === admin.id ? admin : client } as IUserRepository;
+    const service = new ProjectFinanceUseCases(users, projects, store, () => crypto.randomUUID());
+    const project = await service.createHistoricalImportProject(admin.id, "Reforma Norte");
+    const csv = [
+      "fila_excel;A;B;C;D;E;F;G;H;I;J;K;L;M",
+      "3;Obra;Trabajo contratado;Presupuesto (€);;;;;;;;;Estado;Notas",
+      "4;Reforma Norte;Cocina;1000;;;;;;;;;En curso;",
+    ].join("\n");
+    const input = { projectId: project.id, source: "Reforma Norte", kind: "scope", csv, confirm: true };
+    await expect(service.importHistoricalProjectSheet(client.id, input)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(service.importHistoricalProjectSheet(admin.id, { ...input, source: "Otra obra" })).rejects.toBeInstanceOf(ConflictError);
+    const saved = await service.importHistoricalProjectSheet(admin.id, input);
+    expect(saved).toMatchObject({ id: project.id, estimateId: null, estado: project.estado,
+      historicalAccounting: { scope: { scope: "Cocina", budgetCents: 100000 } } });
+    await expect(service.importHistoricalProjectSheet(admin.id, input)).resolves.toEqual(saved);
+    await expect(service.importHistoricalProjectSheet(admin.id, { ...input, csv: csv.replace(";1000;", ";2000;") })).rejects.toBeInstanceOf(ConflictError);
+    await expect(store.companyCashTotalsInput()).resolves.toEqual({ confirmedReceiptsCents: 0, confirmedPaymentsCents: 0 });
+  });
+
   it("creates a single historical project for a named CSV group and keeps its transactions pending", async () => {
     const projects = new InMemoryProjectRepository();
     const store = new MemoryProjectFinanceStore();

@@ -39,7 +39,9 @@ export function toProjectDTO(p: Project, audience: "full" | "professional" | "cl
     ...(p.clienteId !== null ? { clienteId: p.clienteId } : {}),
     financialSummary: p.fiscalSnapshots?.length ? aggregateFiscalSnapshots(p.fiscalSnapshots) : null,
     ...(audience === "full" ? { archivedAt: p.archivedAt?.toISOString() ?? null, archiveReason: p.archiveReason ?? null,
-      fichasProfesionalesAsignadas: p.fichasProfesionalesAsignadas ?? [], ...(p.historicalImportKey ? { historical: true } : {}) } : {}),
+      fichasProfesionalesAsignadas: p.fichasProfesionalesAsignadas ?? [],
+      ...(p.historicalImportKey ? { historical: true } : {}),
+      ...(p.historicalAccounting ? { historicalAccounting: p.historicalAccounting } : {}) } : {}),
   };
   return commercial;
 }

@@ -35,6 +35,8 @@ import {
   historicalImportOriginIsValid,
   createHistoricalProject,
   historicalProjectKey,
+  readHistoricalProjectScope,
+  readHistoricalProjectParts,
   expenseImportIssues,
   historicalExpenseDraftAmounts,
   historicalCashMatchAmount,
@@ -290,6 +292,35 @@ export class ProjectFinanceUseCases {
     if (!project) throw new NotFoundError("Obra");
     if (project.archivedAt) throw new ConflictError("La obra está archivada");
     return project;
+  }
+
+  async importHistoricalProjectSheet(actorId: number, input: unknown) {
+    await this.admin(actorId);
+    const value = record(input);
+    if (value.confirm !== true) throw new ValidationError("Confirma la importación de la hoja histórica");
+    const project = await this.activeProject(positiveId(value.projectId, "projectId"));
+    const source = text(value.source, "source", 200);
+    const sourceKey = historicalProjectKey(source);
+    if (project.historicalImportKey !== sourceKey &&
+      !(await this.store.historicalImportRows(project.id)).some(row => historicalProjectKey(row.details.project) === sourceKey))
+      throw new ConflictError("La obra de origen debe coincidir con la ficha histórica o con sus apuntes importados");
+    const kind = enumValue(value.kind, ["scope", "parts"] as const, "kind");
+    const csv = text(value.csv, "csv", 350_000);
+    const current = project.historicalAccounting ?? {};
+    let updated: typeof current;
+    try {
+      updated = kind === "scope" ? { ...current, scope: readHistoricalProjectScope(csv, source) } :
+        { ...current, parts: readHistoricalProjectParts(csv, source) };
+    } catch (error) {
+      throw new ValidationError(error instanceof Error ? error.message : "La hoja histórica no es válida");
+    }
+    const sameSheet = kind === "scope"
+      ? current.scope && updated.scope && Object.entries(updated.scope).every(([key, item]) => current.scope?.[key as keyof typeof updated.scope] === item)
+      : current.parts?.length === updated.parts?.length && updated.parts?.every((part, index) =>
+        Object.entries(part).every(([key, item]) => current.parts?.[index]?.[key as keyof typeof part] === item));
+    if (sameSheet) return project;
+    if (current[kind]) throw new ConflictError("Ya hay una hoja histórica distinta guardada para esta obra");
+    return this.projects.update(project.id, { historicalAccounting: updated }, project.revision ?? 0);
   }
 
   private async contractCoverageWith(repository: ProjectFinanceRepository, actorId: number, projectId: number): Promise<ContractCoverage> {
