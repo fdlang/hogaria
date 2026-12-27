@@ -188,7 +188,7 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
       {step === "review" && review?.target && book ? <HistoricalExpenseBatch api={api} projectId={review.target.id}
         projectClientId={review.target.clienteId ?? null} historicalProject={Boolean(review.target.historical)}
         projectName={review.source || review.target.nombre} rows={reviewRows.slice(0, review.result?.saved ?? 0)} sourceIssues={book.sourceIssues}
-        blocked={blocked} onBack={() => setStep("result")} setLocked={setSaving} onSaved={onDraftSaved} onCashRegistered={onCashRegistered} /> :
+        blocked={blocked} onBack={() => setStep("result")} onLeaveForCash={onClose} setLocked={setSaving} onSaved={onDraftSaved} onCashRegistered={onCashRegistered} /> :
       step === "result" && book ? <>
         <h3>Resultado de la importación</h3>
         <p role="status">{saved} de {book.rows.length} apuntes guardados para revisión. Caja real no cambia.</p>

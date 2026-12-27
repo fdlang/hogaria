@@ -78,6 +78,7 @@ describe("project finance migration", () => {
     expect(applied.filter(name => name === "project-finance-accounting-staging.sql")).toHaveLength(1);
     expect(applied.filter(name => name === "project-finance-historical-projects.sql")).toHaveLength(1);
     expect(applied.filter(name => name === "project-finance-historical-counterparties.sql")).toHaveLength(1);
+    expect(applied).toContain("project-finance-service-receivables.sql");
     await expect(applyMigrations(adapter)).resolves.toEqual([]);
 
     await database.exec(`
@@ -105,6 +106,18 @@ describe("project finance migration", () => {
     await database.query("SELECT setval('projects_id_seq', 1)");
     const projects = new PostgresProjectRepository(adapter as unknown as Pool);
     const historical = await projects.saveHistorical(createHistoricalProject("Leganés", new Date()));
+    await database.query("BEGIN");
+    try {
+      const historicalFinance = new PostgresProjectFinanceStore(adapter as unknown as Pool);
+      const payer = await historicalFinance.addHistoricalClient({
+        id: "00000000-0000-4000-8000-000000000075", projectId: historical.id, name: "Cliente histórico", nameKey: "cliente historico",
+      });
+      await expect(historicalFinance.addObligation({
+        id: "00000000-0000-4000-8000-000000000076", projectId: historical.id, partyId: payer.id, direction: "receivable",
+        sourceType: "service_receivable", sourceId: "PERITAJE-TEST", currency: "EUR", baseCents: 90_000, taxCents: 0,
+        grossCents: 90_000, status: "draft", createdBy: 1,
+      })).resolves.toMatchObject({ status: "draft", grossCents: 90_000, sourceType: "service_receivable" });
+    } finally { await database.query("ROLLBACK"); }
     await expect(projects.saveHistorical(createHistoricalProject("LEGANES", new Date()))).resolves.toMatchObject({
       id: historical.id, nombre: "Leganés", clienteId: null, estimateId: null, fechaInicio: null, fechaFinPrevista: null,
     });

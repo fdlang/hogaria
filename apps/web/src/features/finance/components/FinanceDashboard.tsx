@@ -17,7 +17,7 @@ import { useNavigation } from "@/app/Router";
 import type { CashMovementDTO, CostPlanEntryDTO, CostPlanKind, CostPlanStatus, FinanceApi, FinancePage, FinancialAttachmentKind, FinancialObligationDTO, FinancialPartyDTO, ObligationStatus, MovementStatus, PartyKind } from "../api/finance.api";
 import "../finance.css";
 import { financeLocation, financeLocationState, financeProjectOptions, resolveFinanceProject, type FinanceTab } from "../finance-project-selection";
-import { AllocationFormModal, AllocationHistoryModal, CorrectionReasonModal, EditPartyModal, MovementFormModal, ObligationFormModal, PartyFormModal } from "./FinanceForms";
+import { AllocationFormModal, AllocationHistoryModal, CorrectionReasonModal, EditPartyModal, ExistingMovementPicker, MovementFormModal, ObligationFormModal, PartyFormModal } from "./FinanceForms";
 import { CostPlanEntryFormModal } from "./CostPlanForms";
 import { FinancialAttachmentModal, type AttachmentTarget } from "./FinancialAttachmentModal";
 import { ExpenseCapturePanel } from "./ExpenseCapturePanel";
@@ -45,7 +45,7 @@ const costPlanStatus: Record<CostPlanStatus, { label: string; color: string }> =
   draft: { label: "Borrador", color: "#71685e" }, approved: { label: "Aprobada", color: "#47715c" }, cancelled: { label: "Cancelada", color: "#a5463e" },
 };
 const partyKind: Record<PartyKind, string> = { client: "Cliente", supplier: "Proveedor", professional: "Profesional", other: "Otro" };
-const sourceLabel: Record<string, string> = { estimate: "Presupuesto", change_order: "Orden de cambio", supplier_invoice: "Factura de proveedor", expense_receipt: "Justificante de gasto", work_entry: "Parte de trabajo", opening_balance: "Saldo inicial" };
+const sourceLabel: Record<string, string> = { estimate: "Presupuesto", change_order: "Orden de cambio", supplier_invoice: "Factura de proveedor", expense_receipt: "Justificante de gasto", work_entry: "Parte de trabajo", opening_balance: "Saldo inicial", service_receivable: "Servicio por cobrar" };
 
 export function FinanceDashboard({ api, projectsApi, usersApi, salesApi, filesApi }: { api: FinanceApi; projectsApi: ProjectsApi; usersApi: UsersApi; salesApi: SalesApi; filesApi: FilesApi }) {
   const { currentPath, navigate } = useNavigation();
@@ -75,10 +75,28 @@ export function FinanceDashboard({ api, projectsApi, usersApi, salesApi, filesAp
   const [attachmentTarget, setAttachmentTarget] = useState<AttachmentTarget | null>(null);
   const [allocationMovement, setAllocationMovement] = useState<CashMovementDTO | null>(null); const [refreshVersion, setRefreshVersion] = useState(0);
   const [pendingAllocation, setPendingAllocation] = useState<CashMovementDTO | null>(null);
+  const [matchingDocument, setMatchingDocument] = useState<FinancialObligationDTO | null>(null);
+  const [allocationDocument, setAllocationDocument] = useState<FinancialObligationDTO>();
+  const pendingParty = useResource(signal => pendingAllocation ? api.party(pendingAllocation.partyId, signal) : Promise.resolve(null), [api, pendingAllocation]);
+  const [createForMovement, setCreateForMovement] = useState(false);
   const [historyMovement, setHistoryMovement] = useState<CashMovementDTO | null>(null);
   const [paymentDocument, setPaymentDocument] = useState<FinancialObligationDTO | null>(null);
   const [correction, setCorrection] = useState<{ kind: "obligation"; item: FinancialObligationDTO } | { kind: "movement"; item: CashMovementDTO } | null>(null);
   const project = resolveFinanceProject(projectId, selectedProject.data, projects.data?.items ?? []);
+  const linkExpensePayment = async (id: string) => {
+    if (!project || project.archivedAt) return;
+    try {
+      const { items } = await api.obligations({ projectId: project.id, obligationId: id, page: 1, limit: 1 });
+      const document = items.find(item => item.id === id && item.projectId === project.id);
+      if (!document || !canRecordDocumentPayment(document, document.allocatedCents)) {
+        push("El documento ya no tiene un pago pendiente.", "info");
+        return;
+      }
+      setMatchingDocument(document);
+    } catch (cause) {
+      push((cause as Error).message || "No se pudo consultar el documento del gasto.", "error");
+    }
+  };
   useEffect(() => {
     setObligationForm(current => current === projectId ? current : null);
     setCostPlanForm(current => current?.projectId === projectId ? current : null);
@@ -127,6 +145,11 @@ export function FinanceDashboard({ api, projectsApi, usersApi, salesApi, filesAp
       {tab === "obligations" && pendingAllocation && <div className="finance-row-actions">
         <p>{pendingAllocation.direction === "inflow" ? "Cobro de" : "Pago a"} {pendingAllocation.partyName} · {cents(pendingAllocation.amountCents - pendingAllocation.allocatedCents)} por conciliar</p>
         <Button small variant="ghost" onClick={() => { setTab("movements"); setAllocationMovement(pendingAllocation); setPendingAllocation(null); }}>Retomar conciliación</Button>
+        {project && !project.archivedAt && pendingParty.data?.id === pendingAllocation.partyId && !pendingParty.data.archivedAt &&
+          (pendingAllocation.direction === "inflow"
+            ? pendingParty.data.historicalProjectId === project.id || (project.clienteId !== undefined && pendingParty.data.userId === project.clienteId)
+            : pendingParty.data.kind !== "client") && <Button small onClick={() => setCreateForMovement(true)}>Crear documento para este movimiento</Button>}
+        {pendingParty.error && <Button small variant="ghost" onClick={() => void pendingParty.refresh()}>Reintentar carga de contraparte</Button>}
       </div>}
       {tab === "movements" && <div className="finance-row-actions">
         <Button small variant="ghost" onClick={() => setImportPreview(true)}>Importar contabilidad</Button>
@@ -140,13 +163,14 @@ export function FinanceDashboard({ api, projectsApi, usersApi, salesApi, filesAp
             api={api} project={project} refreshVersion={refreshVersion} onUpdated={updated => selectedProject.setData(updated)} />}
           <SummaryPanel api={api} project={project} refreshVersion={refreshVersion} onRegularized={() => setRefreshVersion(value => value + 1)} />
         </Fragment> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} hint="El resumen económico se calcula a partir de sus documentos y movimientos confirmados." />)}
-        {tab === "forecast" && (project ? <CashForecastPanel key={project.id} api={api} project={project} refreshVersion={refreshVersion} onRegularize={() => setTab("summary")} onCash={() => setTab("movements")} onPay={setPaymentDocument} /> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} hint="Elige una obra para consultar sus cobros y pagos previstos." />)}
+        {tab === "forecast" && (project ? <CashForecastPanel key={project.id} api={api} project={project} refreshVersion={refreshVersion} onRegularize={() => setTab("summary")} onCash={() => setTab("movements")} onPay={setPaymentDocument} onLink={setMatchingDocument} /> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} hint="Elige una obra para consultar sus cobros y pagos previstos." />)}
         {tab === "cost-plan" && (project ? <Fragment key={project.id}>
-          <CostPlanPanel api={api} filesApi={filesApi} project={project} refreshVersion={refreshVersion} onCreate={kind => setCostPlanForm({ projectId: project.id, kind })} onFiles={setAttachmentTarget} onCostsChanged={() => setRefreshVersion(value => value + 1)} />
+          <CostPlanPanel api={api} filesApi={filesApi} project={project} refreshVersion={refreshVersion} onCreate={kind => setCostPlanForm({ projectId: project.id, kind })} onFiles={setAttachmentTarget} onCostsChanged={() => setRefreshVersion(value => value + 1)} onLinkPayment={id => void linkExpensePayment(id)} />
           <CostComparisonPanel api={api} projectId={project.id} refreshVersion={refreshVersion} />
         </Fragment> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} />)}
-        {tab === "obligations" && (project ? <ObligationsPanel key={`${project.id}:${locationState.obligationId ?? ""}`} api={api} projectId={project.id} obligationId={locationState.obligationId} onShowAll={() => setTab("obligations")} refreshVersion={refreshVersion} onVoid={item => setCorrection({ kind: "obligation", item })} onFiles={setAttachmentTarget} onPay={project.archivedAt ? undefined : setPaymentDocument} /> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} />)}
-        {tab === "movements" && <MovementsPanel api={api} refreshVersion={refreshVersion} onReconcile={setAllocationMovement} onHistory={setHistoryMovement} onReverse={item => setCorrection({ kind: "movement", item })} />}
+        {tab === "obligations" && (project ? <ObligationsPanel key={`${project.id}:${locationState.obligationId ?? ""}`} api={api} projectId={project.id} obligationId={locationState.obligationId} onShowAll={() => setTab("obligations")} refreshVersion={refreshVersion} onVoid={item => setCorrection({ kind: "obligation", item })} onFiles={setAttachmentTarget} onPay={project.archivedAt ? undefined : setPaymentDocument} onLink={project.archivedAt ? undefined : setMatchingDocument} /> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} />)}
+        {tab === "movements" && <MovementsPanel key={locationState.movementId ?? "all"} api={api} movementId={locationState.movementId}
+          onShowAll={() => setTab("movements")} refreshVersion={refreshVersion} onReconcile={setAllocationMovement} onHistory={setHistoryMovement} onReverse={item => setCorrection({ kind: "movement", item })} />}
         {tab === "parties" && <PartiesPanel api={api} refreshVersion={refreshVersion} onEdit={setEditingParty} />}
       </div>
       {partyForm && <PartyFormModal api={api} usersApi={usersApi} onClose={() => setPartyForm(false)} onCreated={party => { setPartyForm(false); setRefreshVersion(value => value + 1); setTab("parties"); push(`Contraparte ${party.name} creada.`, "success"); }} />}
@@ -157,15 +181,35 @@ export function FinanceDashboard({ api, projectsApi, usersApi, salesApi, filesAp
       {editingParty && <EditPartyModal api={api} party={editingParty} kindLabel={partyKind[editingParty.kind]} onClose={() => setEditingParty(null)}
         onSaved={party => { setEditingParty(null); setRefreshVersion(value => value + 1); push(`Contraparte ${party.name} actualizada.`, "success"); }} />}
       {project && !project.archivedAt && obligationForm === project.id && <ObligationFormModal api={api} project={project} onClose={() => setObligationForm(null)} onCreated={() => { setObligationForm(null); setRefreshVersion(value => value + 1); setTab("obligations"); push("Documento guardado como borrador.", "success"); }} />}
+      {createForMovement && pendingAllocation && pendingParty.data?.id === pendingAllocation.partyId && project &&
+        <ObligationFormModal api={api} project={project} fixedParty={pendingParty.data} movementDirection={pendingAllocation.direction}
+          onClose={() => setCreateForMovement(false)} onCreated={id => {
+            setCreateForMovement(false);
+            setRefreshVersion(value => value + 1);
+            navigate(financeLocation(project.id, "obligations", id));
+            push("Borrador guardado.", "success");
+            void api.obligations({ projectId: project.id, obligationId: id, page: 1, limit: 1 }).then(({ items }) => {
+              const document = items.find(item => item.id === id && item.partyId === pendingAllocation.partyId);
+              if (!document || document.status === "voided" || document.grossCents <= document.allocatedCents) {
+                push("El documento no tiene saldo disponible para conciliar.", "error");
+                return;
+              }
+              setAllocationDocument(document);
+              setAllocationMovement(pendingAllocation);
+              setPendingAllocation(null);
+            }).catch(() => push("Usa Vincular movimiento existente en el documento para continuar.", "error"));
+          }} />}
       {movementForm && <MovementFormModal api={api} onClose={() => setMovementForm(false)} onCreated={() => { setMovementForm(false); setRefreshVersion(value => value + 1); setTab("movements"); push("Movimiento guardado como borrador.", "success"); }} />}
       {paymentDocument && project?.id === paymentDocument.projectId && <DocumentPaymentModal key={paymentDocument.id} api={api} item={paymentDocument} projectName={project.nombre}
         onClose={() => { setPaymentDocument(null); setRefreshVersion(value => value + 1); }}
         onSaved={() => { setPaymentDocument(null); setRefreshVersion(value => value + 1); push("Pago registrado y conciliado. Disponible en Caja real.", "success"); }} />}
       {project && !project.archivedAt && costPlanForm?.projectId === project.id && <CostPlanEntryFormModal api={api} project={project} initialKind={costPlanForm.kind} onClose={() => setCostPlanForm(null)} onCreated={() => { setCostPlanForm(null); setRefreshVersion(value => value + 1); setTab("cost-plan"); push("Previsión de costes guardada como borrador.", "success"); }} />}
       {attachmentTarget && project && <FinancialAttachmentModal api={api} filesApi={filesApi} project={project} target={attachmentTarget} onClose={() => setAttachmentTarget(null)} />}
-      {allocationMovement && <AllocationFormModal api={api} movement={allocationMovement} projectName={id => (project?.id === id ? project.nombre : projects.data?.items.find(item => item.id === id)?.nombre) ?? `Obra #${id}`}
-        onOpenDocuments={() => { setPendingAllocation(allocationMovement); setAllocationMovement(null); setTab("obligations"); }}
-        onClose={() => setAllocationMovement(null)} onCreated={() => { setAllocationMovement(null); setRefreshVersion(value => value + 1); setTab("movements"); push("Movimiento conciliado con el documento.", "success"); }} />}
+      {matchingDocument && <ExistingMovementPicker api={api} document={matchingDocument} onClose={() => setMatchingDocument(null)}
+        onSelect={movement => { setAllocationDocument(matchingDocument); setMatchingDocument(null); setAllocationMovement(movement); }} />}
+      {allocationMovement && <AllocationFormModal api={api} movement={allocationMovement} initialDocument={allocationDocument} projectName={id => (project?.id === id ? project.nombre : projects.data?.items.find(item => item.id === id)?.nombre) ?? `Obra #${id}`}
+        onOpenDocuments={() => { setPendingAllocation(allocationMovement); setAllocationMovement(null); setAllocationDocument(undefined); setTab("obligations"); }}
+        onClose={() => { setAllocationMovement(null); setAllocationDocument(undefined); }} onCreated={() => { setAllocationMovement(null); setAllocationDocument(undefined); setRefreshVersion(value => value + 1); push("Movimiento conciliado con el documento.", "success"); }} />}
       {historyMovement && <AllocationHistoryModal api={api} movement={historyMovement} projectName={id => (project?.id === id ? project.nombre : projects.data?.items.find(item => item.id === id)?.nombre) ?? `Obra #${id}`}
         onOpenDocument={item => { setHistoryMovement(null); navigate(financeLocation(item.projectId, "obligations", item.obligationId)); }}
         onClose={() => setHistoryMovement(null)} onUpdated={() => { setHistoryMovement(null); setRefreshVersion(value => value + 1); push("Conciliación revertida; el importe vuelve a estar pendiente.", "success"); }} />}
@@ -225,15 +269,15 @@ function SummaryPanel({ api, project, refreshVersion, onRegularized }: { api: Fi
       <StatCard label="Coste registrado sin IVA" value={cents(value.incurredCostCents)} hint="Documentos de coste contabilizados" accent="#75685a" />
       <StatCard label="Margen proyectado sin IVA" value={value.projectedMarginCents === null ? "No disponible" : cents(value.projectedMarginCents)} hint={value.projectedMarginCents === null ? "Aprueba un presupuesto de costes" : "Antes de estructura e impuestos directos"} accent={value.projectedMarginCents === null || value.projectedMarginCents >= 0 ? "#47715c" : "#a5463e"} />
       <StatCard label="Pendiente de pago con IVA" value={cents(value.payableCents)} hint={value.supplierPrepaymentCents ? `Anticipo a proveedor: ${cents(value.supplierPrepaymentCents)}` : "Sin anticipos a proveedores"} accent="#8b674f" />
-      <StatCard label="Posición de caja" value={cents(value.currentCashPositionCents)} hint="Cobros menos pagos conciliados" accent={value.currentCashPositionCents >= 0 ? "#47715c" : "#a5463e"} />
+      <StatCard label="Caja imputada a esta obra" value={cents(value.currentCashPositionCents)} hint="Cobros menos pagos conciliados" accent={value.currentCashPositionCents >= 0 ? "#47715c" : "#a5463e"} />
     </div>
     <p className="finance-disclaimer">Control interno sujeto a validación contable y fiscal. Los importes se calculan desde registros confirmados; no sustituyen la contabilidad oficial.</p>
   </>;
 }
 
-function CashForecastPanel({ api, project, refreshVersion, onRegularize, onCash, onPay }: {
+function CashForecastPanel({ api, project, refreshVersion, onRegularize, onCash, onPay, onLink }: {
   api: FinanceApi; project: ProjectDTO; refreshVersion: number;
-  onRegularize: () => void; onCash: () => void; onPay: (item: FinancialObligationDTO) => void;
+  onRegularize: () => void; onCash: () => void; onPay: (item: FinancialObligationDTO) => void; onLink: (item: FinancialObligationDTO) => void;
 }) {
   const detailLimit = 50;
   const [receivablePage, setReceivablePage] = useState(1);
@@ -291,14 +335,16 @@ function CashForecastPanel({ api, project, refreshVersion, onRegularize, onCash,
     {unregisteredContractCents > 1 && <div className="finance-integrity-warning" role="alert"><div><strong>Contrato histórico pendiente de regularizar</strong><p>La obra contiene {cents(unregisteredContractCents)} sin IVA que todavía no figuran como derecho de cobro. No se incluyen en la previsión para evitar duplicidades.</p></div><Button small variant="ghost" onClick={onRegularize}>Revisar e incorporar</Button></div>}
     <div className="finance-forecast-grid">
       <article><div className="finance-forecast-heading"><div><h3>Cobros pendientes</h3><p>Presupuestos y ampliaciones ya aceptados.</p></div><strong>{cents(forecast.expectedInflowsCents)}</strong></div>
-        <DataTable data={expectedReceivables} columns={columns} rowKey={row => row.id} loading={receivables.loading} error={receivables.error} actions={editAction} emptyMessage="No hay cobros pendientes para esta obra" />
+        <DataTable data={expectedReceivables} columns={columns} rowKey={row => row.id} loading={receivables.loading} error={receivables.error}
+          actions={project.archivedAt ? undefined : row => <div className="finance-row-actions"><Button small onClick={() => onLink(row)}>Vincular cobro existente</Button>{editAction?.(row)}</div>} emptyMessage="No hay cobros pendientes para esta obra" />
         {receivables.error && <Button small variant="ghost" onClick={() => void receivables.refresh()}>Reintentar cobros</Button>}
         <Pagination value={receivables.data} page={receivablePage} setPage={setReceivablePage} loading={receivables.loading} />
       </article>
       <article><div className="finance-forecast-heading"><div><h3>Pagos pendientes</h3><p>Facturas, gastos y créditos de clientes aún no liquidados. Registra el pago en la fila del documento.</p></div><strong>{cents(forecast.expectedOutflowsCents)}</strong></div>
         <DataTable data={expectedPayables} columns={columns} rowKey={row => row.id} loading={payables.loading} error={payables.error}
           actions={project.archivedAt ? undefined : row => <div className="finance-row-actions">
-            {canRecordDocumentPayment(row, row.allocatedCents) && <Button small aria-label={`Registrar pago de ${row.sourceId}`} onClick={() => onPay(row)}>Registrar pago</Button>}
+            <Button small onClick={() => onLink(row)}>Vincular pago existente</Button>
+            {canRecordDocumentPayment(row, row.allocatedCents) && <Button small variant="ghost" aria-label={`Registrar pago de ${row.sourceId}`} onClick={() => onPay(row)}>Registrar pago nuevo</Button>}
             {editAction?.(row)}
           </div>} emptyMessage="No hay pagos pendientes para esta obra" />
         {payables.error && <Button small variant="ghost" onClick={() => void payables.refresh()}>Reintentar pagos</Button>}
@@ -314,7 +360,7 @@ function CashForecastPanel({ api, project, refreshVersion, onRegularize, onCash,
   </section>;
 }
 
-function CostPlanPanel({ api, filesApi, project, refreshVersion, onCreate, onFiles, onCostsChanged }: { api: FinanceApi; filesApi: FilesApi; project: ProjectDTO; refreshVersion: number; onCreate: (kind: CostPlanKind) => void; onFiles: (target: AttachmentTarget) => void; onCostsChanged: () => void }) {
+function CostPlanPanel({ api, filesApi, project, refreshVersion, onCreate, onFiles, onCostsChanged, onLinkPayment }: { api: FinanceApi; filesApi: FilesApi; project: ProjectDTO; refreshVersion: number; onCreate: (kind: CostPlanKind) => void; onFiles: (target: AttachmentTarget) => void; onCostsChanged: () => void; onLinkPayment: (id: string) => void }) {
   const [editing, setEditing] = useState<CostPlanEntryDTO | null>(null);
   const [page, setPage] = useState(1); const [search, setSearch] = useState(""); const [kind, setKind] = useState<CostPlanKind | "">(""); const [status, setStatus] = useState<CostPlanStatus | "">("");
   const [pendingId, setPendingId] = useState<string | null>(null); const [correction, setCorrection] = useState<{ type: "entry" | "version"; item: CostPlanEntryDTO } | null>(null);
@@ -361,7 +407,7 @@ function CostPlanPanel({ api, filesApi, project, refreshVersion, onCreate, onFil
     {row.kind === "commitment" && row.status === "approved" && <Button small variant="ghost" disabled={pendingId !== null} onClick={() => setCorrection({ type: "entry", item: row })}>Cancelar</Button>}
   </div>;
   return <section>
-    <ExpenseCapturePanel key={project.id} api={api} filesApi={filesApi} project={project} onExpensePosted={onCostsChanged} />
+    <ExpenseCapturePanel key={project.id} api={api} filesApi={filesApi} project={project} onExpensePosted={onCostsChanged} onLinkPayment={onLinkPayment} />
     <div className="finance-section-heading"><div><h2 className="finance-section-title">Plan de costes</h2><p className="finance-section-description">Presupuesto interno objetivo y compromisos asumidos con proveedores o profesionales.</p></div><div className="finance-row-actions"><Button small variant="ghost" disabled={Boolean(project.archivedAt)} onClick={() => onCreate("commitment")}>Nuevo compromiso</Button><Button small disabled={Boolean(project.archivedAt)} onClick={() => onCreate("budget")}>Añadir al presupuesto</Button></div></div>
     {project.archivedAt && <p className="finance-form__notice">Esta obra está archivada. Puedes consultar su histórico financiero y efectuar correcciones trazables, pero no crear ni aprobar nuevas previsiones.</p>}
     <div className="finance-version-grid">
@@ -378,7 +424,7 @@ function CostPlanPanel({ api, filesApi, project, refreshVersion, onCreate, onFil
   </section>;
 }
 
-function ObligationsPanel({ api, projectId, obligationId, onShowAll, refreshVersion, onVoid, onFiles, onPay }: { api: FinanceApi; projectId: number; obligationId?: string; onShowAll: () => void; refreshVersion: number; onVoid: (item: FinancialObligationDTO) => void; onFiles: (target: AttachmentTarget) => void; onPay?: (item: FinancialObligationDTO) => void }) {
+function ObligationsPanel({ api, projectId, obligationId, onShowAll, refreshVersion, onVoid, onFiles, onPay, onLink }: { api: FinanceApi; projectId: number; obligationId?: string; onShowAll: () => void; refreshVersion: number; onVoid: (item: FinancialObligationDTO) => void; onFiles: (target: AttachmentTarget) => void; onPay?: (item: FinancialObligationDTO) => void; onLink?: (item: FinancialObligationDTO) => void }) {
   const [page, setPage] = useState(1); const [search, setSearch] = useState(""); const [status, setStatus] = useState<ObligationStatus | "">("");
   const [postingId, setPostingId] = useState<string | null>(null); const [discardingId, setDiscardingId] = useState<string | null>(null); const confirm = useConfirm(); const { push } = useNotifications();
   const deferred = useDeferredValue(search);
@@ -393,7 +439,9 @@ function ObligationsPanel({ api, projectId, obligationId, onShowAll, refreshVers
     { key: "status", header: "Estado", render: row => <Badge color={obligationStatus[row.status].color}>{obligationStatus[row.status].label}</Badge> },
   ];
   const rowActions = (row: FinancialObligationDTO) => <div className="finance-row-actions">
-    {onPay && canRecordDocumentPayment(row, row.allocatedCents) && <Button small aria-label={`Registrar pago de ${row.sourceId}`} onClick={() => onPay(row)}>Registrar pago</Button>}
+    {onLink && row.status !== "voided" && row.grossCents > row.allocatedCents &&
+      <Button small onClick={() => onLink(row)}>{row.direction === "receivable" ? "Vincular cobro existente" : "Vincular pago existente"}</Button>}
+    {onPay && canRecordDocumentPayment(row, row.allocatedCents) && <Button small variant="ghost" aria-label={`Registrar pago de ${row.sourceId}`} onClick={() => onPay(row)}>Registrar pago nuevo</Button>}
     {(row.sourceType === "supplier_invoice" || row.sourceType === "expense_receipt") && <Button small variant="ghost" onClick={() => onFiles({ targetType: "obligation", targetId: row.id, label: row.sourceId, kinds: [row.sourceType as FinancialAttachmentKind] })}>Archivos</Button>}
     {row.status === "draft" && <>{!row.historicalOriginId && <Button small variant="ghost" loading={discardingId === row.id} disabled={postingId !== null || discardingId !== null} onClick={async () => { const accepted = await confirm({ title: "Eliminar borrador", message: <>Se eliminará el borrador <strong>{row.sourceId}</strong>. Esta acción no afecta al registro contable porque todavía no se ha contabilizado.</>, confirmLabel: "Eliminar", variant: "danger" }); if (!accepted) return; setDiscardingId(row.id); try { await api.discardObligation(row.id, row.revision); push("Borrador eliminado.", "success"); await resource.refresh(); } catch (cause) { push((cause as { message?: string }).message ?? "No se pudo eliminar.", "error"); } finally { setDiscardingId(null); } }}>Eliminar</Button>}<Button small loading={postingId === row.id} disabled={postingId !== null || discardingId !== null} onClick={async () => { const accepted = await confirm({ title: "Contabilizar documento", message: <>El documento de <strong>{row.partyName}</strong> por <strong>{cents(row.grossCents)}</strong> quedará inmutable. Las correcciones posteriores requerirán anulación.</>, confirmLabel: "Contabilizar" }); if (!accepted) return; setPostingId(row.id); try { await api.postObligation(row.id, row.revision); push("Documento contabilizado.", "success"); await resource.refresh(); } catch (cause) { push((cause as { message?: string }).message ?? "No se pudo contabilizar.", "error"); } finally { setPostingId(null); } }}>Contabilizar</Button></>}
     {row.status === "posted" && row.allocatedCents === 0 && <Button small variant="ghost" onClick={() => onVoid(row)}>Anular</Button>}
@@ -407,11 +455,11 @@ function ObligationsPanel({ api, projectId, obligationId, onShowAll, refreshVers
   </ListPanel>;
 }
 
-function MovementsPanel({ api, refreshVersion, onReconcile, onHistory, onReverse }: { api: FinanceApi; refreshVersion: number; onReconcile: (movement: CashMovementDTO) => void; onHistory: (movement: CashMovementDTO) => void; onReverse: (movement: CashMovementDTO) => void }) {
+function MovementsPanel({ api, movementId, onShowAll, refreshVersion, onReconcile, onHistory, onReverse }: { api: FinanceApi; movementId?: string; onShowAll: () => void; refreshVersion: number; onReconcile: (movement: CashMovementDTO) => void; onHistory: (movement: CashMovementDTO) => void; onReverse: (movement: CashMovementDTO) => void }) {
   const [page, setPage] = useState(1); const [search, setSearch] = useState(""); const [status, setStatus] = useState<MovementStatus | "">(""); const [pending, setPending] = useState(false);
   const [confirmingId, setConfirmingId] = useState<string | null>(null); const [discardingId, setDiscardingId] = useState<string | null>(null); const confirm = useConfirm(); const { push } = useNotifications();
   const deferred = useDeferredValue(search);
-  const resource = useResource(signal => api.movements({ page, limit: 20, search: deferred, status, unallocatedOnly: pending || undefined }, signal), [api, page, deferred, status, pending, refreshVersion]);
+  const resource = useResource(signal => api.movements({ page, limit: 20, movementId, search: deferred, status, unallocatedOnly: pending || undefined }, signal), [api, page, movementId, deferred, status, pending, refreshVersion]);
   const totals = useResource(signal => api.companyCashTotals(signal), [api, refreshVersion]);
   const cashBox = useResource(signal => api.cashBox(signal), [api, refreshVersion]);
   const bankAccounts = useResource(signal => api.bankAccounts(signal), [api, refreshVersion]);
@@ -458,7 +506,8 @@ function MovementsPanel({ api, refreshVersion, onReconcile, onHistory, onReverse
     setPending(false);
   };
   const columns: ColumnDef<CashMovementDTO>[] = [
-    { key: "movement", header: "Movimiento", render: row => <><strong>{row.direction === "inflow" ? "Cobro" : "Pago"} · {formatDate(row.occurredOn)}</strong><small className="finance-cell-note">{row.reference ?? "Sin referencia"}</small></> },
+    { key: "movement", header: "Movimiento", render: row => <><strong>{row.direction === "inflow" ? "Cobro" : "Pago"} · {formatDate(row.occurredOn)}</strong><small className="finance-cell-note">{row.reference ?? "Sin referencia"}</small>
+      {row.status === "confirmed" && row.allocatedCents < row.amountCents && <Button small onClick={() => onReconcile(row)}>Conciliar</Button>}</> },
     { key: "party", header: "Contraparte", render: row => row.partyName },
     { key: "amount", header: "Importe", align: "right", render: row => cents(row.amountCents) },
     { key: "allocated", header: "Conciliación", align: "right", render: row => {
@@ -492,22 +541,12 @@ function MovementsPanel({ api, refreshVersion, onReconcile, onHistory, onReverse
       : totals.data && <section className="finance-stat-grid finance-cash-totals" aria-label="Totales de caja">
         <StatCard label="Cobros confirmados" value={cents(totals.data.confirmedReceiptsCents)} accent="#47715c" />
         <StatCard label="Pagos confirmados" value={cents(totals.data.confirmedPaymentsCents)} accent="#8b674f" />
-        <StatCard label="Saldo neto de caja" value={cents(totals.data.netCashCents)} hint="Cobros menos pagos registrados" accent={totals.data.netCashCents >= 0 ? "#47715c" : "#a5463e"} />
+        <StatCard label="Flujo neto registrado" value={cents(totals.data.netCashCents)} hint="Cobros menos pagos confirmados" accent={totals.data.netCashCents >= 0 ? "#47715c" : "#a5463e"} />
       </section>}
-    <CashCharts api={api} accounts={bankAccounts.error ? [] : bankAccounts.data ?? []} box={cashBox.error ? null : cashBox.data}
-      refreshVersion={refreshVersion + chartRevision} />
-    <CashBoxPanel api={api} resource={cashBox} />
-    <BankAccountsPanel api={api} resource={bankAccounts} />
-    <TreasuryTransfersPanel api={api} accounts={bankAccounts.error ? [] : bankAccounts.data ?? []}
-      cashBox={cashBox.error ? null : cashBox.data} refreshVersion={refreshVersion}
-      onUpdated={() => { void cashBox.refresh(); void bankAccounts.refresh(); }} />
-    <TreasuryBalanceChecksPanel api={api} accounts={bankAccounts.error ? [] : bankAccounts.data ?? []}
-      cashBox={cashBox.error ? null : cashBox.data} refreshVersion={refreshVersion}
-      onRefreshAccounts={async () => { await Promise.all([cashBox.refresh(), bankAccounts.refresh()]); setChartRevision(value => value + 1); }} />
     {bankMovement && bankAccounts.data && <BankAssignmentModal api={api} item={bankMovement} accounts={bankAccounts.data}
       onClose={() => { setBankMovement(null); void resource.refresh(); }}
       onUpdated={() => { setBankMovement(null); void resource.refresh(); void bankAccounts.refresh(); setChartRevision(value => value + 1); push("Cuenta bancaria actualizada.", "success"); }} />}
-  </>} search={search} setSearch={value => { setSearch(value); setPage(1); }} filter={<>
+  </>} search={search} setSearch={movementId ? undefined : value => { setSearch(value); setPage(1); }} filter={movementId ? <Button small variant="ghost" onClick={onShowAll}>Ver todos los movimientos</Button> : <>
     <Select aria-label="Estado del movimiento" value={status} disabled={pending} onChange={event => { setStatus(event.target.value as typeof status); setPage(1); }}>
       <option value="">Todos los estados</option><option value="draft">Borrador</option><option value="confirmed">Confirmado</option><option value="reversed">Revertido</option>
     </Select>
@@ -520,8 +559,18 @@ function MovementsPanel({ api, refreshVersion, onReconcile, onHistory, onReverse
     {hasFilters && <Button small variant="ghost" onClick={clearFilters}>Quitar filtros</Button>}
   </>}>
     {resource.error ? <ErrorState message={resource.error} retry={resource.refresh} /> :
-    <DataTable data={resource.data?.items ?? []} columns={columns} rowKey={row => row.id} loading={resource.loading} error={resource.error} emptyMessage={hasFilters ? "No hay movimientos que coincidan con los filtros" : "Aún no hay cobros ni pagos registrados"} actions={row => row.status === "draft" ? <div className="finance-row-actions"><Button small variant="ghost" loading={discardingId === row.id} disabled={confirmingId !== null || discardingId !== null} onClick={async () => { const accepted = await confirm({ title: "Eliminar borrador", message: <>Se eliminará el borrador de <strong>{row.partyName}</strong> por <strong>{cents(row.amountCents)}</strong>. No afectará a la caja porque todavía no está confirmado.</>, confirmLabel: "Eliminar", variant: "danger" }); if (!accepted) return; setDiscardingId(row.id); try { await api.discardMovement(row.id, row.revision); push("Borrador eliminado.", "success"); await resource.refresh(); } catch (cause) { push((cause as { message?: string }).message ?? "No se pudo eliminar.", "error"); } finally { setDiscardingId(null); } }}>Eliminar</Button><Button small loading={confirmingId === row.id} disabled={confirmingId !== null || discardingId !== null} onClick={() => void confirmMovement(row)}>Confirmar</Button></div> : row.status === "confirmed" ? <div className="finance-row-actions"><Button small variant="ghost" onClick={() => onHistory(row)}>Histórico</Button>{row.allocatedCents < row.amountCents && <Button small onClick={() => onReconcile(row)}>Conciliar</Button>}{row.allocatedCents === 0 && <Button small variant="ghost" onClick={() => onReverse(row)}>Revertir</Button>}</div> : row.status === "reversed" ? <Button small variant="ghost" onClick={() => onHistory(row)}>Histórico</Button> : undefined} />}
+    <DataTable data={resource.data?.items ?? []} columns={columns} rowKey={row => row.id} loading={resource.loading} error={resource.error} emptyMessage={hasFilters ? "No hay movimientos que coincidan con los filtros" : "Aún no hay cobros ni pagos registrados"} actions={row => row.status === "draft" ? <div className="finance-row-actions"><Button small variant="ghost" loading={discardingId === row.id} disabled={confirmingId !== null || discardingId !== null} onClick={async () => { const accepted = await confirm({ title: "Eliminar borrador", message: <>Se eliminará el borrador de <strong>{row.partyName}</strong> por <strong>{cents(row.amountCents)}</strong>. No afectará a la caja porque todavía no está confirmado.</>, confirmLabel: "Eliminar", variant: "danger" }); if (!accepted) return; setDiscardingId(row.id); try { await api.discardMovement(row.id, row.revision); push("Borrador eliminado.", "success"); await resource.refresh(); } catch (cause) { push((cause as { message?: string }).message ?? "No se pudo eliminar.", "error"); } finally { setDiscardingId(null); } }}>Eliminar</Button><Button small loading={confirmingId === row.id} disabled={confirmingId !== null || discardingId !== null} onClick={() => void confirmMovement(row)}>Confirmar</Button></div> : row.status === "confirmed" ? <div className="finance-row-actions"><Button small variant="ghost" onClick={() => onHistory(row)}>Histórico</Button>{row.allocatedCents === 0 && <Button small variant="ghost" onClick={() => onReverse(row)}>Revertir</Button>}</div> : row.status === "reversed" ? <Button small variant="ghost" onClick={() => onHistory(row)}>Histórico</Button> : undefined} />}
     <Pagination value={resource.data} page={page} setPage={setPage} loading={resource.loading} />
+    <CashCharts api={api} accounts={bankAccounts.error ? [] : bankAccounts.data ?? []} box={cashBox.error ? null : cashBox.data}
+      refreshVersion={refreshVersion + chartRevision} />
+    <CashBoxPanel api={api} resource={cashBox} />
+    <BankAccountsPanel api={api} resource={bankAccounts} />
+    <TreasuryTransfersPanel api={api} accounts={bankAccounts.error ? [] : bankAccounts.data ?? []}
+      cashBox={cashBox.error ? null : cashBox.data} refreshVersion={refreshVersion}
+      onUpdated={() => { void cashBox.refresh(); void bankAccounts.refresh(); }} />
+    <TreasuryBalanceChecksPanel api={api} accounts={bankAccounts.error ? [] : bankAccounts.data ?? []}
+      cashBox={cashBox.error ? null : cashBox.data} refreshVersion={refreshVersion}
+      onRefreshAccounts={async () => { await Promise.all([cashBox.refresh(), bankAccounts.refresh()]); setChartRevision(value => value + 1); }} />
   </ListPanel>;
 }
 

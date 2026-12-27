@@ -18,6 +18,7 @@ export type FinancialSourceType =
   | "supplier_invoice"
   | "expense_receipt"
   | "work_entry"
+  | "service_receivable"
   | "opening_balance";
 export type CashMethod = "transfer" | "cash" | "card" | "direct_debit" | "other";
 export type CostPlanEntryKind = "budget" | "commitment";
@@ -82,10 +83,20 @@ export function isFinancialObligationClassificationValid(
   partyKind: FinancialPartyKind,
 ): boolean {
   if (direction === "receivable") {
-    return partyKind === "client" && ["estimate", "change_order", "opening_balance"].includes(sourceType);
+    return partyKind === "client" && ["estimate", "change_order", "opening_balance", "service_receivable"].includes(sourceType);
   }
   if (partyKind === "client") return sourceType === "change_order";
   return ["supplier_invoice", "expense_receipt", "work_entry", "opening_balance"].includes(sourceType);
+}
+
+/** Negocio, a validar por gestor. Un servicio con referencia documental puede imputarse
+ * al cliente de la obra o a su cliente histórico sin cuenta. Vigente 2026-12-27. Revisar 2027-03-27. */
+export function canCreateProjectReceivable(project: { id: number; clienteId: number | null }, party: FinancialParty, sourceType: FinancialSourceType): boolean {
+  if (party.kind !== "client") return false;
+  if (party.historicalProjectId !== undefined) {
+    return sourceType === "service_receivable" && project.clienteId === null && party.historicalProjectId === project.id;
+  }
+  return project.clienteId !== null && party.userId === project.clienteId;
 }
 
 export function isCashDirectionValidForParty(direction: CashDirection, partyKind: FinancialPartyKind): boolean {

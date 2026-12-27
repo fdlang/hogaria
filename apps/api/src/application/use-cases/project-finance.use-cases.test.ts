@@ -60,8 +60,25 @@ describe("ProjectFinanceUseCases", () => {
     const draft = { projectId: project.id, originId, action: "prepare_movement", occurredOn: "2026-12-01",
       method: "transfer", confirmEvidence: true, reviewNote: "Extracto cotejado" };
     await expect(service.reviewHistoricalImport(admin.id, { ...draft, partyId: unrelated.id })).rejects.toBeInstanceOf(ValidationError);
-    await expect(service.reviewHistoricalImport(admin.id, { ...draft, partyId: payer.id })).resolves.toMatchObject({ movementStatus: "draft" });
-    await expect(store.companyCashTotalsInput()).resolves.toEqual({ confirmedReceiptsCents: 0, confirmedPaymentsCents: 0 });
+    const receipt = await service.reviewHistoricalImport(admin.id, { ...draft, action: "register_movement", partyId: payer.id });
+    expect(receipt.movementStatus).toBe("confirmed");
+    const serviceDocument = { partyId: payer.id, direction: "receivable", sourceType: "service_receivable",
+      sourceId: "PERITAJE-1", baseCents: 90_000, taxCents: 0 };
+    await expect(service.createObligation(admin.id, { ...serviceDocument, projectId: other.id })).rejects.toBeInstanceOf(ValidationError);
+    await expect(service.createObligation(admin.id, { ...serviceDocument, projectId: project.id, sourceType: "opening_balance" })).rejects.toBeInstanceOf(ValidationError);
+    const document = await service.createObligation(admin.id, { ...serviceDocument, projectId: project.id });
+    const allocation = { movementId: receipt.movementId, obligationId: document.id, amountCents: 60_000,
+      expectedRevision: document.revision, idempotencyKey: "peritaje-receipt" };
+    await expect(service.allocate(admin.id, { ...allocation, amountCents: 60_001 }, true)).rejects.toBeInstanceOf(ValidationError);
+    const insert = vi.spyOn(store, "addAllocation").mockRejectedValueOnce(new ConflictError("Conflicto al conciliar"));
+    await expect(service.allocate(admin.id, allocation, true)).rejects.toBeInstanceOf(ConflictError);
+    await expect(store.obligation(document.id)).resolves.toMatchObject({ status: "draft" });
+    insert.mockRestore();
+    const saved = await service.allocate(admin.id, allocation, true);
+    await expect(service.allocate(admin.id, allocation, true)).resolves.toEqual(saved);
+    await expect(store.obligation(document.id)).resolves.toMatchObject({ status: "posted", grossCents: 90_000 });
+    await expect(store.allocatedToObligation(document.id)).resolves.toBe(60_000);
+    await expect(store.companyCashTotalsInput()).resolves.toEqual({ confirmedReceiptsCents: 60_000, confirmedPaymentsCents: 0 });
   });
 
   it("adds a historical scope to the same project and preserves its financial records", async () => {

@@ -331,7 +331,7 @@ test("keeps global cash totals across pages and filters while recovering a faile
   await page.getByRole("button", { name: "Reintentar" }).click();
   await expect(page.getByText("COBRO-4200", { exact: true })).toBeVisible();
   const cashTotals = page.getByRole("region", { name: "Totales de caja" });
-  await expect(cashTotals.getByText("Saldo neto de caja")).toBeVisible();
+  await expect(cashTotals.getByText("Flujo neto registrado")).toBeVisible();
   await expect(cashTotals.getByText(/4\.800,00/)).toBeVisible();
   await expect(page.getByRole("region", { name: "Cobros y pagos confirmados por mes" }).getByText(/4\.200,00/)).toBeVisible();
   await page.getByRole("checkbox", { name: "Solo pendientes de conciliar" }).check();
@@ -501,6 +501,7 @@ test("records a partial document payment and retries with the same key after a l
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
   const documentId = "00000000-0000-4000-8000-000000000002";
+  const existingMovementId = "00000000-0000-4000-8000-000000000079";
   let allocatedCents = 0;
   let sentPayment: unknown;
   await page.route("**/api/**", route => {
@@ -508,6 +509,11 @@ test("records a partial document payment and retries with the same key after a l
     if (path === "/api/auth/me") return route.fulfill({ json: { id: 1, nombre: "Admin", email: "admin@test.invalid", rol: "admin", activo: true } });
     if (path === "/api/projects") return route.fulfill({ json: financePage([selected]) });
     if (path === "/api/projects/7") return route.fulfill({ json: selected });
+    if (path === "/api/finance/movements") return route.fulfill({ json: financePage([{
+      id: existingMovementId, partyId: "party-1", partyName: "Proveedor", direction: "outflow", status: "confirmed",
+      occurredOn: "2026-12-20", amountCents: 2_000, allocatedCents: 0, method: "card", reference: "TARJETA-1",
+      revision: 1, createdAt: "2026-12-20T09:00:00.000Z",
+    }]) });
     if (path === "/api/finance/obligations") return route.fulfill({ json: financePage([{
       id: documentId, projectId: 7, partyId: "party-1", partyName: "Proveedor", direction: "payable",
       sourceType: "expense_receipt", sourceId: "T-1", baseCents: 2913, taxCents: 612, grossCents: 3525,
@@ -530,6 +536,11 @@ test("records a partial document payment and retries with the same key after a l
     return route.fulfill({ json: { count: 0 } });
   });
   await page.goto(`/#/admin/finance?project=7&tab=obligations&document=${documentId}`);
+  await page.getByRole("button", { name: "Vincular pago existente" }).click();
+  await page.getByRole("button", { name: "Elegir movimiento" }).click();
+  await expect(page.getByLabel("Importe a conciliar (€)")).toHaveValue("20,00");
+  await page.getByRole("button", { name: "Cancelar", exact: true }).click();
+  await page.getByRole("button", { name: "Descartar cambios" }).click();
   await page.getByRole("button", { name: "Registrar pago" }).click();
   const dialog = page.getByRole("dialog", { name: "Registrar pago" });
   await expect(dialog.getByText("Proveedor", { exact: true })).toBeVisible();
@@ -824,9 +835,11 @@ test("reads and reviews a multi-category receipt locally with OpenAI disabled", 
   const externalRequests: string[] = [];
   let suggestionsRequested = 0;
   const savedReviews: unknown[] = [];
+  let expensePosted = false;
   await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
+  const appOrigin = new URL(test.info().project.use.baseURL!).origin;
   await page.route("**/*", route => {
-    if (new URL(route.request().url()).origin === "http://127.0.0.1:4179") return route.continue();
+    if (new URL(route.request().url()).origin === appOrigin) return route.continue();
     externalRequests.push(route.request().url());
     return route.abort();
   });
@@ -847,10 +860,29 @@ test("reads and reviews a multi-category receipt locally with OpenAI disabled", 
       savedReviews.push(route.request().postDataJSON());
       return route.fulfill({ status: 204 });
     }
+    if (path.endsWith("/expense-captures/capture-1/confirm")) {
+      expect(route.request().postDataJSON()).toMatchObject({ partyId: "party-1", reference: "TICKET-1", confirm: true });
+      expensePosted = true;
+      return route.fulfill({ json: { obligationId: "expense-1" } });
+    }
+    if (path === "/api/finance/parties") return route.fulfill({ json: financePage([{
+      id: "party-1", kind: "supplier", userId: null, archivedAt: null, name: "Ferretería", revision: 1,
+    }]) });
+    if (path === "/api/finance/obligations") return route.fulfill({ json: financePage([{
+      id: "expense-1", projectId: 7, partyId: "party-1", partyName: "Ferretería", direction: "payable",
+      sourceType: "expense_receipt", sourceId: "TICKET-1", baseCents: 3500, taxCents: 735, grossCents: 4235,
+      allocatedCents: 0, status: "posted", revision: 1, createdAt: "2026-12-24T10:00:00.000Z",
+    }]) });
+    if (path === "/api/finance/movements") return route.fulfill({ json: financePage([{
+      id: "payment-1", partyId: "party-1", partyName: "Ferretería", direction: "outflow", status: "confirmed",
+      occurredOn: "2026-12-24", amountCents: 4235, allocatedCents: 0, method: "card", reference: "TARJETA-1",
+      revision: 1, createdAt: "2026-12-24T10:00:00.000Z",
+    }]) });
     if (path === "/api/finance/expense-captures") return route.fulfill({ json: financePage([{
-      id: "capture-1", projectId: 7, fileId: 2, fileName: "ticket.png", mimeType: "image/png", status: "pending_analysis",
+      id: "capture-1", projectId: 7, fileId: 2, fileName: "ticket.png", mimeType: "image/png", status: expensePosted ? "approved" : savedReviews.length ? "review_required" : "pending_analysis",
       category: null, documentKind: null, supplierName: null, documentNumber: null, issuedOn: null, baseCents: null, taxCents: null,
-      grossCents: null, confidenceBasisPoints: null, obligationId: null, reviewLines: [], revision: 1,
+      grossCents: savedReviews.length ? 4235 : null, confidenceBasisPoints: null, obligationId: expensePosted ? "expense-1" : null,
+      reviewLines: savedReviews.length ? [{ description: "Broca", category: "tools", grossCents: 1210, taxCents: 210 }] : [], revision: 1,
       createdAt: "2026-12-24T10:00:00.000Z", updatedAt: "2026-12-24T10:00:00.000Z",
     }]) });
     return route.fulfill({ json: path.endsWith("unread-count") ? { count: 0 } : financePage([]) });
@@ -892,6 +924,14 @@ test("reads and reviews a multi-category receipt locally with OpenAI disabled", 
   ] }]);
   expect(suggestionsRequested).toBe(0);
   expect(externalRequests.filter(url => !url.includes("fonts.googleapis.com") && !url.includes("fonts.gstatic.com"))).toEqual([]);
+  await page.getByRole("button", { name: "Registrar gasto", exact: true }).click();
+  await page.getByLabel("Contraparte financiera").selectOption("party-1");
+  await page.getByLabel("Referencia del ticket o factura").fill("TICKET-1");
+  await page.getByRole("button", { name: "Registrar gasto y buscar pago" }).click();
+  await page.getByRole("dialog", { name: "Confirmar gasto" }).getByRole("button", { name: "Registrar gasto", exact: true }).click();
+  await page.getByRole("button", { name: "Elegir movimiento" }).click();
+  await expect(page.getByLabel("Importe a conciliar (€)")).toHaveValue("42,35");
+  await expect(page).toHaveURL(/tab=cost-plan/);
 });
 
 for (const width of [390, 1440]) test(`keeps the selected project and handles concurrent 422 and 409 allocation errors at ${width}`, async ({ page }) => {
@@ -901,7 +941,6 @@ for (const width of [390, 1440]) test(`keeps the selected project and handles co
   let allocationAttempts = 0;
   let allocationKey: string | null = null;
   let hasMatchingDocument = false;
-  let postedDraft = false;
 
   await page.route("**/api/**", async route => {
     const request = route.request();
@@ -933,7 +972,7 @@ for (const width of [390, 1440]) test(`keeps the selected project and handles co
     if (path === "/api/finance/movements") return route.fulfill({ json: financePage([{
       id: "00000000-0000-4000-8000-000000000021", partyId: "00000000-0000-4000-8000-000000000001",
       partyName: "Cliente", direction: "inflow", occurredOn: "2026-12-20", amountCents: 10_000,
-      allocatedCents: 0, method: "transfer", reference: "COBRO-1", status: "confirmed", revision: 1,
+      allocatedCents: url.searchParams.has("movementId") ? 4_000 : 0, method: "transfer", reference: "COBRO-1", status: "confirmed", revision: 1,
       createdAt: "2026-12-20T10:00:00.000Z",
     }, {
       id: "00000000-0000-4000-8000-000000000022", partyId: "00000000-0000-4000-8000-000000000001",
@@ -943,6 +982,14 @@ for (const width of [390, 1440]) test(`keeps the selected project and handles co
     }]) });
     if (path === "/api/finance/obligations") {
       if (url.searchParams.has("obligationId")) {
+        if (url.searchParams.get("obligationId") === "00000000-0000-4000-8000-000000000020") {
+          return route.fulfill({ json: financePage([{
+            id: "00000000-0000-4000-8000-000000000020", projectId: 7,
+            partyId: "00000000-0000-4000-8000-000000000001", partyName: "Cliente", direction: "receivable",
+            sourceType: "opening_balance", sourceId: "BORRADOR-1", baseCents: 10_000, taxCents: 2_100,
+            grossCents: 12_100, allocatedCents: 0, status: "draft", revision: 2, createdAt: "2026-12-20T09:00:00.000Z",
+          }]) });
+        }
         expect(url.searchParams.get("projectId")).toBe("8");
         expect(url.searchParams.get("obligationId")).toBe("00000000-0000-4000-8000-000000000019");
         return route.fulfill({ json: financePage([{
@@ -981,11 +1028,6 @@ for (const width of [390, 1440]) test(`keeps the selected project and handles co
       createdAt: "2026-12-19T09:00:00.000Z",
       }]) });
     }
-    if (path === "/api/finance/obligations/00000000-0000-4000-8000-000000000020/post" && request.method() === "POST") {
-      expect(postedDraft).toBe(false);
-      postedDraft = true;
-      return route.fulfill({ json: { id: "00000000-0000-4000-8000-000000000020", status: "posted", revision: 2 } });
-    }
     if (path === "/api/finance/allocations" && request.method() === "GET") {
       expect(url.searchParams.get("movementId")).toBe("00000000-0000-4000-8000-000000000022");
       return route.fulfill({ json: financePage([{
@@ -994,11 +1036,12 @@ for (const width of [390, 1440]) test(`keeps the selected project and handles co
         projectId: 8, projectName: "Otra obra", obligationSourceId: "FAC-OTRA", reversed: false, reversalReason: null,
       }]) });
     }
-    if (path === "/api/finance/allocations" && request.method() === "POST") {
+    if (path === "/api/finance/allocations/post-document" && request.method() === "POST") {
       expect(request.headers().authorization).toBe("Bearer test-token");
       const body = request.postDataJSON() as Record<string, unknown>;
       expect(body.movementId).toBe("00000000-0000-4000-8000-000000000021");
       expect(body.obligationId).toBe("00000000-0000-4000-8000-000000000020");
+      expect(body.expectedRevision).toBe(1);
       expect(body.amountCents).toBe(allocationAttempts === 0 ? 10_000 : 9_000);
       expect(body.idempotencyKey).toEqual(expect.any(String));
       if (allocationKey === null) allocationKey = String(body.idempotencyKey);
@@ -1073,12 +1116,13 @@ for (const width of [390, 1440]) test(`keeps the selected project and handles co
   expect(describedBy).toBeTruthy();
   await expect(page.locator(`[id="${describedBy}"]`)).toContainText("El importe supera el saldo disponible del cobro o pago");
   await expect(page.getByText("El importe supera el saldo disponible del cobro o pago")).toBeVisible();
-  expect(postedDraft).toBe(true);
-  await expect(page.getByText("Documento contabilizado. Queda por confirmar la conciliación.")).toBeVisible();
   await retriedAmount.fill("90,00");
   await page.getByRole("button", { name: "Revisar conciliación" }).click();
-  await page.getByRole("button", { name: "Confirmar conciliación" }).click();
+  await page.getByRole("button", { name: "Contabilizar y conciliar" }).click();
   await expect(page.getByText("La conciliación ha cambiado. Actualiza los datos antes de continuar.")).toBeVisible();
+  await page.getByRole("button", { name: "Actualizar saldos" }).click();
+  await expect(retriedAmount).toHaveValue("60,00");
+  await expect(page.getByRole("button", { name: "Revisar conciliación" })).toBeEnabled();
   expect(allocationAttempts).toBe(2);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   await page.goto("/#/admin/finance?project=7&tab=movements");

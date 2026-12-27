@@ -67,7 +67,7 @@ export function DocumentPaymentModal({ api, item, projectName, onClose, onSaved 
           : failure.message || "No se pudo registrar el pago.");
       } finally { setBusy(false); }
     }}>
-      <p className="finance-form__intro">Anota un pago ya realizado. Se conciliará con este documento y aparecerá en Caja real.</p>
+      <p className="finance-form__intro">Este formulario crea un movimiento nuevo en Caja real y lo concilia con este documento. Si ya anotaste el pago en Caja real, vuelve a elegir «Vincular pago existente».</p>
       <dl className="finance-review">
         <div><dt>Obra</dt><dd>{projectName}</dd></div>
         <div><dt>Contraparte</dt><dd>{current.partyName}</dd></div>

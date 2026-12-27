@@ -86,7 +86,7 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
   async historicalImportRows(projectId: number) {
     const result = await this.db.query(`SELECT entry.*, movement.status AS movement_status,
       movement.occurred_on AS movement_date, movement.method AS movement_method, party.name AS movement_party_name,
-      (movement.status='confirmed' AND movement.idempotency_key <> ('historical-csv:' || entry.origin_id) AND (
+      (movement.status='confirmed' AND (
         SELECT COALESCE(SUM(CASE WHEN allocation.reversal_of IS NULL THEN allocation.amount_cents ELSE -allocation.amount_cents END),0)
         FROM cash_allocations allocation JOIN financial_obligations obligation ON obligation.id=allocation.obligation_id
         WHERE allocation.cash_movement_id=movement.id AND obligation.project_id=entry.project_id
@@ -696,6 +696,9 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
     const add = (value: unknown) => { values.push(value); return `$${values.length}`; };
     if (query.search) { const term = add(this.searchTerm(query.search)); where.push(`(COALESCE(m.reference,'') ILIKE ${term} ESCAPE '\\' OR m.idempotency_key ILIKE ${term} ESCAPE '\\' OR p.name ILIKE ${term} ESCAPE '\\')`); }
     if (query.partyId) where.push(`m.party_id=${add(query.partyId)}`);
+    if (query.movementId) where.push(`m.id=${add(query.movementId)}`);
+    if (query.amountCents !== undefined) where.push(`m.amount_cents=${add(query.amountCents)}`);
+    if (query.occurredOn) where.push(`m.occurred_on=${add(query.occurredOn)}`);
     if (query.direction) where.push(`m.direction=${add(query.direction)}`);
     if (query.status) where.push(`m.status=${add(query.status)}`);
     if (query.unallocatedOnly) where.push("m.status='confirmed' AND COALESCE(a.allocated_cents,0)<m.amount_cents");
@@ -859,7 +862,7 @@ export class MemoryProjectFinanceStore implements ProjectFinanceStore {
         this.obligations.get(item.obligationId)?.projectId === projectId
         ? sum + (item.reversalOf ? -item.amountCents : item.amountCents) : sum, 0);
       return { ...row, movementStatus: movement.status,
-        ...(movement.status === "confirmed" && movement.idempotencyKey !== `historical-csv:${row.originId}` &&
+        ...(movement.status === "confirmed" &&
           allocated !== movement.amountCents ? { movementNeedsReview: true } : {}) };
     });
   }
@@ -1251,7 +1254,9 @@ export class MemoryProjectFinanceStore implements ProjectFinanceStore {
     const items: CashMovementListItem[] = [...this.movements.values()].filter(item => {
       const party = this.parties.get(item.partyId); const allocatedCents = this.allocated("cashMovementId", item.id);
       return (!search || item.reference?.toLocaleLowerCase("es").includes(search) || item.idempotencyKey.toLocaleLowerCase("es").includes(search) || party?.name.toLocaleLowerCase("es").includes(search)) &&
-        (!query.partyId || item.partyId === query.partyId) && (!query.direction || item.direction === query.direction) &&
+        (!query.partyId || item.partyId === query.partyId) && (!query.movementId || item.id === query.movementId) &&
+        (query.amountCents === undefined || item.amountCents === query.amountCents) &&
+        (!query.occurredOn || item.occurredOn === query.occurredOn) && (!query.direction || item.direction === query.direction) &&
         (!query.status || item.status === query.status) && (!query.unallocatedOnly || (item.status === "confirmed" && allocatedCents < item.amountCents));
     }).sort((a, b) => b.occurredOn.localeCompare(a.occurredOn) || b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
       .map(item => ({ ...item, partyName: this.parties.get(item.partyId)?.name ?? "", allocatedCents: this.allocated("cashMovementId", item.id),

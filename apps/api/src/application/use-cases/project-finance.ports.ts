@@ -28,7 +28,7 @@ export type NewFinancialAttachment = Omit<FinancialAttachment, "revision" | "rem
 export interface FinancePage<T> { items: T[]; total: number; page: number; limit: number; pages: number; }
 export interface FinancialPartyPageQuery { page: number; limit: number; search: string; kind?: FinancialParty["kind"]; status?: "active" | "archived" | "all"; }
 export interface FinancialObligationPageQuery { page: number; limit: number; search: string; projectId?: number; obligationId?: string; partyId?: string; direction?: FinancialObligation["direction"]; status?: FinancialObligation["status"]; pendingOnly?: boolean; }
-export interface CashMovementPageQuery { page: number; limit: number; search: string; partyId?: string; direction?: CashMovement["direction"]; status?: CashMovement["status"]; unallocatedOnly?: boolean; }
+export interface CashMovementPageQuery { page: number; limit: number; search: string; partyId?: string; movementId?: string; amountCents?: number; occurredOn?: string; direction?: CashMovement["direction"]; status?: CashMovement["status"]; unallocatedOnly?: boolean; }
 export interface CostPlanEntryPageQuery { page: number; limit: number; search: string; projectId: number; kind?: CostPlanEntry["kind"]; status?: CostPlanEntry["status"]; versionStatus?: CostPlanVersion["status"]; }
 export type FinancialObligationListItem = FinancialObligation & { partyName: string; allocatedCents: number; dueOn: string | null; dueDateRevision: number; historicalOriginId?: string | undefined };
 export type CashMovementListItem = CashMovement & {

@@ -134,19 +134,21 @@ export function EditPartyModal({ api, party, kindLabel, onClose, onSaved }: {
 }
 
 type SourceOption = { value: NewFinancialObligationInput["sourceType"]; label: string };
-function sources(kind: PartyKind): SourceOption[] {
-  if (kind === "client") return [{ value: "opening_balance", label: "Saldo inicial de cliente" }];
+function sources(party: FinancialPartyDTO): SourceOption[] {
+  const { kind } = party;
+  if (kind === "client") return [{ value: "service_receivable", label: "Servicio por cobrar" },
+    ...(party.historicalProjectId === undefined ? [{ value: "opening_balance", label: "Saldo inicial de cliente" }] : [])];
   if (kind === "professional") return [{ value: "work_entry", label: "Parte de trabajo externo" }, { value: "supplier_invoice", label: "Factura profesional" }, { value: "expense_receipt", label: "Justificante de gasto" }, { value: "opening_balance", label: "Saldo inicial" }];
   return [{ value: "supplier_invoice", label: "Factura de proveedor" }, { value: "expense_receipt", label: "Justificante de gasto" }, { value: "opening_balance", label: "Saldo inicial" }];
 }
 
-export function ObligationFormModal({ api, project, onClose, onCreated }: { api: FinanceApi; project: ProjectDTO; onClose: () => void; onCreated: () => void }) {
+export function ObligationFormModal({ api, project, fixedParty, movementDirection, onClose, onCreated }: { api: FinanceApi; project: ProjectDTO; fixedParty?: FinancialPartyDTO; movementDirection?: CashMovementDTO["direction"]; onClose: () => void; onCreated: (id: string) => void }) {
   const [partySearch, setPartySearch] = useState(""); const deferredSearch = useDeferredValue(partySearch);
-  const parties = useResource(signal => api.parties({ page: 1, limit: 50, status: "active", search: deferredSearch }, signal), [api, deferredSearch]);
-  const [party, setParty] = useState<FinancialPartyDTO | null>(null); const [sourceType, setSourceType] = useState(""); const [sourceId, setSourceId] = useState("");
+  const parties = useResource(signal => fixedParty ? Promise.resolve(null) : api.parties({ page: 1, limit: 50, status: "active", search: deferredSearch }, signal), [api, deferredSearch, fixedParty]);
+  const [party, setParty] = useState<FinancialPartyDTO | null>(fixedParty ?? null); const [sourceType, setSourceType] = useState(""); const [sourceId, setSourceId] = useState("");
   const [base, setBase] = useState(""); const [vatRate, setVatRate] = useState(CURRENT_FISCAL_POLICY.defaultVatRate); const [review, setReview] = useState(false);
   const [saving, setSaving] = useState(false); const [error, setError] = useState<string | null>(null);
-  const options = useMemo(() => party ? sources(party.kind) : [], [party]);
+  const options = useMemo(() => party ? sources(party) : [], [party]);
   useEffect(() => { if (!options.some(option => option.value === sourceType)) setSourceType(options[0]?.value ?? ""); }, [options, sourceType]);
   const baseCents = eurosToCents(base); const taxCents = baseCents === null ? null : taxCentsFor(baseCents, vatRate);
   const totalCents = baseCents !== null && taxCents !== null ? baseCents + taxCents : null;
@@ -154,6 +156,9 @@ export function ObligationFormModal({ api, project, onClose, onCreated }: { api:
   const validate = () => {
     if (!party) return "Selecciona una contraparte.";
     if (!sourceType) return "Selecciona el origen del documento.";
+    if (movementDirection && (direction === "receivable" ? "inflow" : "outflow") !== movementDirection) {
+      return "Para esta devolución, selecciona un documento de abono existente.";
+    }
     if (!sourceId.trim()) return "Indica una referencia documental.";
     if (baseCents === null || baseCents <= 0 || taxCents === null || totalCents === null || !Number.isSafeInteger(totalCents)) return "Indica una base imponible válida con un máximo de dos decimales.";
     return null;
@@ -163,8 +168,8 @@ export function ObligationFormModal({ api, project, onClose, onCreated }: { api:
     const issue = validate(); if (issue || !party || baseCents === null || taxCents === null) { setError(issue); setReview(false); return; }
     setSaving(true); setError(null);
     try {
-      await api.createObligation({ projectId: project.id, partyId: party.id, direction, sourceType, sourceId: sourceId.trim(), baseCents, taxCents });
-      onCreated();
+      const saved = await api.createObligation({ projectId: project.id, partyId: party.id, direction, sourceType, sourceId: sourceId.trim(), baseCents, taxCents });
+      onCreated(saved.id);
     } catch (cause) { setError((cause as { message?: string }).message ?? "No se pudo crear el documento."); }
     finally { setSaving(false); }
   };
@@ -175,11 +180,12 @@ export function ObligationFormModal({ api, project, onClose, onCreated }: { api:
     {!review ? <form onSubmit={continueToReview} className="finance-form">
       <p className="finance-form__intro">El documento se guardará como borrador. Contabilizarlo será una acción posterior e inmutable.</p>
       <div className="finance-form__context"><span>Obra</span><strong>{project.nombre}</strong></div>
+      {fixedParty ? <div className="finance-form__context"><span>Contraparte</span><strong>{fixedParty.name}</strong></div> : <>
       <Input label="Buscar contraparte" value={partySearch} onChange={event => setPartySearch(event.target.value)} placeholder="Nombre del cliente o proveedor" />
       <Select label="Contraparte" value={party?.id ?? ""} onChange={event => setParty(parties.data?.items.find(item => item.id === event.target.value) ?? null)} disabled={parties.loading}>
         <option value="">Selecciona una contraparte</option>{party && !parties.data?.items.some(item => item.id === party.id) && <option value={party.id}>{party.name}</option>}{parties.data?.items.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </Select>
-      {parties.error && <p role="alert" className="finance-form__error">{parties.error}</p>}
+      {parties.error && <p role="alert" className="finance-form__error">{parties.error}</p>}</>}
       <div className="finance-form__grid"><Select label="Tipo de documento" value={sourceType} onChange={event => setSourceType(event.target.value)} disabled={!party}>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</Select><Input label="Referencia" value={sourceId} maxLength={160} onChange={event => setSourceId(event.target.value)} placeholder="Ej. F-2026-104" /></div>
       <div className="finance-form__grid"><Input label="Base imponible (€)" inputMode="decimal" value={base} onChange={event => setBase(event.target.value)} placeholder="0,00" /><Select label="IVA" value={vatRate} onChange={event => setVatRate(Number(event.target.value))}>{CURRENT_FISCAL_POLICY.selectableVatRates.map(rate => <option key={rate} value={rate}>{rate} %</option>)}</Select></div>
       {totalCents !== null && <p className="finance-form__total">Total previsto <strong>{formatMoney(totalCents / 100)}</strong></p>}
@@ -256,33 +262,42 @@ export function MovementFormModal({ api, onClose, onCreated }: { api: FinanceApi
   </Modal>;
 }
 
-export function AllocationFormModal({ api, movement, projectName, onOpenDocuments, onClose, onCreated }: { api: FinanceApi; movement: CashMovementDTO; projectName: (projectId: number) => string; onOpenDocuments: () => void; onClose: () => void; onCreated: () => void }) {
+export function AllocationFormModal({ api, movement, projectName, initialDocument, onOpenDocuments, onClose, onCreated }: { api: FinanceApi; movement: CashMovementDTO; projectName: (projectId: number) => string; initialDocument?: FinancialObligationDTO; onOpenDocuments: () => void; onClose: () => void; onCreated: () => void }) {
   const direction = movement.direction === "inflow" ? "receivable" : "payable";
   const [documentSearch, setDocumentSearch] = useState("");
   const [documentPage, setDocumentPage] = useState(1);
-  const [showDrafts, setShowDrafts] = useState(false);
+  const [showDrafts, setShowDrafts] = useState(initialDocument?.status === "draft");
   const deferredDocumentSearch = useDeferredValue(documentSearch);
   const obligations = useResource(
-    signal => api.obligations({ page: documentPage, limit: 20, search: deferredDocumentSearch, partyId: movement.partyId, direction,
+    signal => initialDocument ? Promise.resolve(null) : api.obligations({ page: documentPage, limit: 20, search: deferredDocumentSearch, partyId: movement.partyId, direction,
       ...(showDrafts ? { status: "draft" } : { status: "posted", pendingOnly: true }) }, signal),
-    [api, documentPage, deferredDocumentSearch, movement.partyId, direction, showDrafts],
+    [api, documentPage, deferredDocumentSearch, movement.partyId, direction, showDrafts, initialDocument],
   );
-  const candidates = useMemo(() => obligations.data?.items.filter(item =>
+  const listedDocuments = useMemo(() => obligations.data?.items.filter(item =>
     item.status === (showDrafts ? "draft" : "posted") && item.grossCents > item.allocatedCents) ?? [], [obligations.data, showDrafts]);
-  const [obligation, setObligation] = useState<FinancialObligationDTO | null>(null); const [amount, setAmount] = useState("");
+  const [obligation, setObligation] = useState<FinancialObligationDTO | null>(initialDocument ?? null);
+  const [amount, setAmount] = useState(() => initialDocument
+    ? (Math.min(movement.amountCents - movement.allocatedCents, initialDocument.grossCents - initialDocument.allocatedCents) / 100).toFixed(2).replace(".", ",") : "");
   const [review, setReview] = useState(false); const [saving, setSaving] = useState(false); const [error, setError] = useState<string | null>(null);
   const [errorField, setErrorField] = useState<string | null>(null);
-  const [postedHere, setPostedHere] = useState<string | null>(null);
+  const [freshMovement, setFreshMovement] = useState<CashMovementDTO | null>(null);
+  const [refreshedDocument, setRefreshedDocument] = useState<FinancialObligationDTO | null>(null);
+  const [refreshRequired, setRefreshRequired] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
   const amountRef = useRef<HTMLInputElement>(null);
   const [idempotencyKey] = useState(() => crypto.randomUUID());
-  const amountCents = eurosToCents(amount); const availableCents = Math.max(0, movement.amountCents - movement.allocatedCents);
+  const currentMovement = freshMovement ?? movement;
+  const amountCents = eurosToCents(amount); const availableCents = Math.max(0, currentMovement.amountCents - currentMovement.allocatedCents);
   const outstandingCents = obligation ? Math.max(0, obligation.grossCents - obligation.allocatedCents) : 0;
   const maximumCents = Math.min(availableCents, outstandingCents);
   const isReceipt = direction === "receivable";
-  const needsPosting = obligation?.status === "draft" && postedHere !== obligation.id;
+  const needsPosting = obligation?.status === "draft";
+  const candidates = useMemo(() => refreshedDocument
+    ? [refreshedDocument, ...listedDocuments.filter(item => item.id !== refreshedDocument.id)] : listedDocuments, [refreshedDocument, listedDocuments]);
   const changeDocumentStatus = () => {
     setShowDrafts(current => !current);
     setDocumentPage(1);
+    setRefreshedDocument(null);
     selectDocument("");
   };
   const selectDocument = (id: string) => {
@@ -291,30 +306,63 @@ export function AllocationFormModal({ api, movement, projectName, onOpenDocument
     setAmount(selected ? (Math.min(availableCents, selected.grossCents - selected.allocatedCents) / 100).toFixed(2).replace(".", ",") : "");
     setError(null);
     setErrorField(null);
+    setRefreshRequired(false);
+    setUnavailable(false);
   };
-  useEffect(() => { if (obligation && !candidates.some(item => item.id === obligation.id)) setObligation(null); }, [candidates, obligation]);
+  useEffect(() => { if (!initialDocument && obligation && !candidates.some(item => item.id === obligation.id)) setObligation(null); }, [candidates, obligation, initialDocument]);
   useEffect(() => { if (!review && errorField === "amountCents") amountRef.current?.focus(); }, [errorField, review]);
   const validate = () => {
+    if (refreshRequired || unavailable) return "Actualiza los saldos antes de continuar.";
     if (!obligation) return "Selecciona un documento pendiente.";
     if (amountCents === null || amountCents <= 0) return "Indica un importe válido con un máximo de dos decimales.";
     if (amountCents > maximumCents) return `El importe no puede superar ${formatMoney(maximumCents / 100)}.`;
     return null;
+  };
+  const refreshBalances = async () => {
+    if (!obligation || saving) return;
+    setSaving(true);
+    try {
+      const [movements, documents] = await Promise.all([
+        api.movements({ page: 1, limit: 1, movementId: movement.id }),
+        api.obligations({ page: 1, limit: 1, projectId: obligation.projectId, obligationId: obligation.id }),
+      ]);
+      const updatedMovement = movements.items.find(item => item.id === movement.id);
+      const updatedDocument = documents.items.find(item => item.id === obligation.id);
+      const available = updatedMovement ? updatedMovement.amountCents - updatedMovement.allocatedCents : 0;
+      const outstanding = updatedDocument ? updatedDocument.grossCents - updatedDocument.allocatedCents : 0;
+      if (!updatedMovement || updatedMovement.status !== "confirmed" || available <= 0 ||
+        !updatedDocument || updatedDocument.status === "voided" || outstanding <= 0) {
+        setUnavailable(true);
+        setRefreshRequired(false);
+        setError("El movimiento o el documento ya no tienen saldo disponible para conciliar.");
+        return;
+      }
+      setFreshMovement(updatedMovement);
+      setObligation(updatedDocument);
+      setRefreshedDocument(updatedDocument);
+      setAmount((Math.min(amountCents ?? Infinity, available, outstanding) / 100).toFixed(2).replace(".", ","));
+      setError(null);
+      setErrorField(null);
+      setRefreshRequired(false);
+      setReview(false);
+    } catch (cause) {
+      setError((cause as Error).message || "No se pudieron actualizar los saldos.");
+    } finally { setSaving(false); }
   };
   const continueToReview = (event: FormEvent) => { event.preventDefault(); const issue = validate(); setError(issue); setErrorField(issue && obligation ? "amountCents" : null); if (!issue) setReview(true); };
   const save = async () => {
     const issue = validate(); if (issue || !obligation || amountCents === null) { setError(issue); setReview(false); return; }
     setSaving(true); setError(null); setErrorField(null);
     try {
-      if (needsPosting) {
-        await api.postObligation(obligation.id, obligation.revision);
-        setPostedHere(obligation.id);
-      }
-      await api.allocate({ movementId: movement.id, obligationId: obligation.id, amountCents, idempotencyKey });
+      const input = { movementId: movement.id, obligationId: obligation.id, amountCents, idempotencyKey };
+      if (needsPosting) await api.postAndAllocate({ ...input, expectedRevision: obligation.revision });
+      else await api.allocate(input);
       onCreated();
     }
     catch (cause) {
       const apiError = cause as Partial<ApiError>;
       setError(apiError.message ?? "No se pudo conciliar el movimiento.");
+      if (apiError.status === 409 || apiError.status === 404) setRefreshRequired(true);
       if (apiError.field === "amountCents") { setErrorField("amountCents"); setReview(false); }
     }
     finally { setSaving(false); }
@@ -324,6 +372,7 @@ export function AllocationFormModal({ api, movement, projectName, onOpenDocument
   return <Modal open onClose={saving ? undefined : requestClose} title={review ? "Confirmar conciliación" : "Conciliar movimiento"} width={640} unclosable={saving}>
     {!review ? <form onSubmit={continueToReview} className="finance-form">
       <div className="finance-form__context"><span>{isReceipt ? "Cobro de" : "Pago a"} {movement.partyName} · Disponible</span><strong>{formatMoney(availableCents / 100)}</strong></div>
+      {initialDocument ? <div className="finance-form__context"><span>Documento en {projectName(initialDocument.projectId)}</span><strong>{initialDocument.sourceId}</strong></div> : <>
       <Input label="Buscar documento" value={documentSearch} onChange={event => { setDocumentSearch(event.target.value); setDocumentPage(1); }} placeholder="Referencia o contraparte" />
       <Button type="button" small variant="ghost" onClick={changeDocumentStatus}>
         {showDrafts ? "Ver documentos contabilizados" : "Buscar documentos en borrador"}
@@ -337,26 +386,56 @@ export function AllocationFormModal({ api, movement, projectName, onOpenDocument
         <Button type="button" small variant="ghost" disabled={documentPage >= obligations.data.pages || obligations.loading} onClick={() => setDocumentPage(value => value + 1)}>Siguiente</Button>
       </nav>}
       {obligations.error && <p role="alert" className="finance-form__error">{obligations.error} <Button type="button" small variant="ghost" onClick={() => void obligations.refresh()}>Reintentar</Button></p>}
-      {!obligations.loading && !obligations.error && candidates.length === 0 && <div role="status">
-        {deferredDocumentSearch.trim() ? <p>Ningún documento coincide con la búsqueda.</p> : showDrafts ? <p>No hay borradores compatibles para {movement.partyName}.</p> : <>
-          <strong>Falta un documento {isReceipt ? "por cobrar" : "por pagar"}</strong>
-          <p>Elige la obra y contabiliza el documento de {movement.partyName} con el importe total que figure en el soporte. Este {isReceipt ? "cobro" : "pago"} seguirá disponible en Caja real.</p>
-          <Button type="button" small variant="ghost" onClick={onOpenDocuments}>Ir a Documentos de obra</Button>
-        </>}
-      </div>}
+      {!obligations.loading && !obligations.error && candidates.length === 0 && <>
+        <div role="status">
+          {deferredDocumentSearch.trim() ? <p>Ningún documento coincide con la búsqueda.</p> : showDrafts ? <p>No hay borradores compatibles para {movement.partyName}.</p> : <>
+            <strong>Falta un documento {isReceipt ? "por cobrar" : "por pagar"}</strong>
+            <p>Elige la obra y prepara el documento de {movement.partyName} con el importe total del soporte.</p>
+          </>}
+        </div>
+        <Button type="button" small variant="ghost" onClick={onOpenDocuments}>Ir a Documentos de obra</Button>
+      </>}</>}
       {obligation && <Input ref={amountRef} label="Importe a conciliar (€)" inputMode="decimal" value={amount} onChange={event => { setAmount(event.target.value); setError(null); setErrorField(null); }} error={errorField === "amountCents" ? error ?? undefined : undefined} />}
       {obligation && <p className="finance-form__limit">Máximo conciliable: <strong>{formatMoney(maximumCents / 100)}</strong></p>}
       {error && !errorField && <p role="alert" className="finance-form__error">{error}</p>}
-      {obligation && postedHere === obligation.id && <p role="status">Documento contabilizado. Queda por confirmar la conciliación.</p>}
-      <footer className="finance-form__actions"><Button type="button" variant="ghost" onClick={requestClose}>Cancelar</Button><Button type="submit" disabled={!obligation || obligations.loading}>Revisar conciliación</Button></footer>
+      {refreshRequired && <Button type="button" loading={saving} onClick={() => void refreshBalances()}>Actualizar saldos</Button>}
+      <footer className="finance-form__actions"><Button type="button" variant="ghost" onClick={requestClose}>Cancelar</Button><Button type="submit" disabled={!obligation || obligations.loading || refreshRequired || unavailable || saving}>Revisar conciliación</Button></footer>
     </form> : <div className="finance-form">
       <p className="finance-form__intro">{needsPosting ? "Comprueba el borrador. El documento quedará contabilizado de forma definitiva y Hogaria vinculará el movimiento existente." :
-        postedHere === obligation?.id ? "Documento contabilizado. Queda por confirmar la conciliación." :
         "La conciliación vinculará este movimiento de caja con el documento y la obra indicados."}</p>
-      <dl className="finance-review"><div><dt>Contraparte</dt><dd>{movement.partyName}</dd></div><div><dt>Movimiento</dt><dd>{movement.reference ?? movement.occurredOn}</dd></div><div><dt>Documento</dt><dd>{obligation?.sourceId}</dd></div><div><dt>Obra</dt><dd>{obligation ? projectName(obligation.projectId) : "—"}</dd></div><div><dt>Importe conciliado</dt><dd><strong>{formatMoney((amountCents ?? 0) / 100)}</strong></dd></div></dl>
+      <dl className="finance-review"><div><dt>Contraparte</dt><dd>{movement.partyName}</dd></div><div><dt>Movimiento</dt><dd>{movement.reference ?? movement.occurredOn}</dd></div><div><dt>Documento</dt><dd>{obligation?.sourceId}</dd></div><div><dt>Obra</dt><dd>{obligation ? projectName(obligation.projectId) : "—"}</dd></div><div><dt>Importe a conciliar</dt><dd><strong>{formatMoney((amountCents ?? 0) / 100)}</strong></dd></div>
+        <div><dt>Quedará pendiente en el documento</dt><dd>{formatMoney(Math.max(0, outstandingCents - (amountCents ?? 0)) / 100)}</dd></div>
+        <div><dt>Quedará sin conciliar en Caja real</dt><dd>{formatMoney(Math.max(0, availableCents - (amountCents ?? 0)) / 100)}</dd></div>
+      </dl>
       {error && <p role="alert" className="finance-form__error">{error}</p>}
-      <footer className="finance-form__actions"><Button type="button" variant="ghost" onClick={() => setReview(false)} disabled={saving}>Volver</Button><Button type="button" loading={saving} onClick={() => void save()}>{needsPosting ? "Contabilizar y conciliar" : "Confirmar conciliación"}</Button></footer>
+      <footer className="finance-form__actions"><Button type="button" variant="ghost" onClick={() => setReview(false)} disabled={saving}>Volver</Button>
+        {refreshRequired ? <Button type="button" loading={saving} onClick={() => void refreshBalances()}>Actualizar saldos</Button> :
+          <Button type="button" loading={saving} disabled={unavailable} onClick={() => void save()}>{needsPosting ? "Contabilizar y conciliar" : "Confirmar conciliación"}</Button>}
+      </footer>
     </div>}
+  </Modal>;
+}
+
+export function ExistingMovementPicker({ api, document, onSelect, onClose }: {
+  api: FinanceApi; document: FinancialObligationDTO; onSelect: (movement: CashMovementDTO) => void; onClose: () => void;
+}) {
+  const [page, setPage] = useState(1);
+  const movements = useResource(signal => api.movements({ page, limit: 20, partyId: document.partyId,
+    direction: document.direction === "receivable" ? "inflow" : "outflow", status: "confirmed", unallocatedOnly: true }, signal), [api, document, page]);
+  return <Modal open onClose={onClose} title="Vincular movimiento existente" width={640}>
+    <div className="finance-form">
+      <p>{document.sourceId} · {document.partyName} · Pendiente {formatMoney((document.grossCents - document.allocatedCents) / 100)}</p>
+      {movements.loading ? <p role="status">Buscando en Caja real…</p> : movements.error ? <p role="alert">{movements.error} <Button small onClick={() => void movements.refresh()}>Reintentar</Button></p> :
+        movements.data?.items.length ? <ul className="finance-import-rows">{movements.data.items.map(item => <li className="finance-row-actions" key={item.id}>
+          <span>{item.occurredOn} · {item.reference ?? "Sin referencia"} · Disponible {formatMoney((item.amountCents - item.allocatedCents) / 100)}</span>
+          <Button small onClick={() => onSelect(item)}>Elegir movimiento</Button>
+        </li>)}</ul> : <p>No hay movimientos confirmados con saldo disponible para esta contraparte.</p>}
+      {movements.data && movements.data.pages > 1 && <nav aria-label="Páginas de movimientos" className="private-pagination">
+        <Button small disabled={page === 1 || movements.loading} onClick={() => setPage(page - 1)}>Anterior</Button>
+        <span>Página {page} de {movements.data.pages}</span>
+        <Button small disabled={page >= movements.data.pages || movements.loading} onClick={() => setPage(page + 1)}>Siguiente</Button>
+      </nav>}
+    </div>
   </Modal>;
 }
 

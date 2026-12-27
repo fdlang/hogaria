@@ -374,9 +374,10 @@ export class FinanceApi {
     }
     return result as unknown as ExpenseClassificationHistory;
   }
-  async confirmExpense(projectId: number, id: string, input: { expectedRevision: number; partyId: string; reference: string }): Promise<void> {
+  async confirmExpense(projectId: number, id: string, input: { expectedRevision: number; partyId: string; reference: string }): Promise<string> {
     const result = await this.http.post(`/finance/projects/${projectId}/expense-captures/${encodeURIComponent(id)}/confirm`, { ...input, confirm: true });
     if (!isRecord(result) || typeof result.obligationId !== "string") throw new ApiContractError("el gasto confirmado");
+    return result.obligationId;
   }
   async createExpenseCapture(projectId: number, fileId: number): Promise<ExpenseCaptureDTO> {
     const result = await this.http.post("/finance/expense-captures", { projectId, fileId });
@@ -449,6 +450,14 @@ export class FinanceApi {
       (item.reference === null || typeof item.reference === "string"))) throw new ApiContractError("las coincidencias de Caja real");
     return result;
   }
+  async historicalCashCandidates(projectId: number, originId: string, partyId: string, occurredOn: string, signal?: AbortSignal): Promise<Array<Pick<CashMovementDTO, "id" | "reference" | "status" | "allocatedCents" | "amountCents">>> {
+    const result = await this.http.get(`/finance/historical-import/cash-candidates?${params({ projectId, originId, partyId, occurredOn })}`, signal);
+    if (!Array.isArray(result) || !result.every(item => isRecord(item) && typeof item.id === "string" && nullableString(item.reference) &&
+      MOVEMENT_STATUSES.includes(item.status as MovementStatus) && integer(item.allocatedCents) && integer(item.amountCents))) {
+      throw new ApiContractError("los posibles duplicados de Caja real");
+    }
+    return result;
+  }
   async createHistoricalImportProject(source: string) {
     return parseProject(await this.http.post("/finance/historical-import/project", { source }));
   }
@@ -490,6 +499,14 @@ export class FinanceApi {
   }
   async allocate(input: NewCashAllocationInput): Promise<CashAllocationDTO> {
     return allocation(await this.http.post("/finance/allocations", input));
+  }
+  async postAndAllocate(input: NewCashAllocationInput & { expectedRevision: number }): Promise<CashAllocationDTO> {
+    return allocation(await this.http.post("/finance/allocations/post-document", input));
+  }
+  async party(id: string, signal?: AbortSignal): Promise<FinancialPartyDTO> {
+    const result = await this.http.get(`/finance/parties/${encodeURIComponent(id)}`, signal);
+    if (!party(result)) throw new ApiContractError("la contraparte financiera");
+    return result;
   }
   async recordDocumentPayment(id: string, input: DocumentPaymentInput): Promise<CashAllocationDTO> {
     return allocation(await this.http.post(`/finance/obligations/${id}/payments`, input));

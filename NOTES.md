@@ -1,4 +1,4 @@
-- Producción en `df239b0`. La web sirve la mejora de conciliación. Este despliegue no requiere migración.
+- El despliegue del flujo transaccional requiere `project-finance-service-receivables.sql`. Migración y preflight de producción confirmados por el operador antes de publicar.
 - Las obras históricas muestran los apuntes en su ficha y en Control económico → Resumen. Desde ambas vistas se puede retomar la revisión sin volver a cargar el CSV.
 - La importación por lotes conserva el identificador de origen, permite repetir el envío sin duplicar y muestra el progreso. Las obras que faltan pueden crearse como fichas históricas.
 - En la ficha se puede cargar `04_Obras.csv` y una hoja de presupuesto por partida. Verificados el alcance de cuatro obras y las 65 partidas de Mexicano, con 39.712,09 € de total final con IVA según su hoja.
@@ -9,7 +9,8 @@
 - Revisar con soporte los 14 ingresos, 12 ajustes negativos y apuntes con IVA o fecha pendiente. Después conciliar y asignar a banco o efectivo según corresponda.
 - Compras: las 218 líneas de `02_compras_detalle.csv` son soporte documental. La fila 82 presenta una diferencia de 0,70 € entre base, IVA y total. Revisar el justificante original.
 - Validación de `df239b0` con 638 pruebas automatizadas, comprobación de tipos, compilación y cuatro pruebas de conciliación en Chromium y WebKit, en móvil y escritorio.
-- En Caja real, si falta el documento, se puede ir a Documentos de obra y retomar el mismo movimiento. Al elegir un documento, Hogaria propone el menor importe entre el saldo del documento y el saldo disponible del movimiento.
+- Caja real permite preparar el documento con la misma contraparte. Desde Documentos y Previsión se puede vincular un movimiento existente. Contabilizar y conciliar usa una transacción.
+- El justificante contabilizado permite buscar su pago desde Plan de costes. La conciliación puede recuperar los saldos tras un conflicto sin cerrar la ventana.
 - Pendiente revisar la carga inicial de contrapartes, documentos y justificantes, y la trazabilidad del administrador que confirma un borrador creado por otra persona.
 - Justificantes: pendiente ampliar las pruebas de OCR local a otros proveedores.
 - Privacidad: pendientes la identidad y el domicilio del responsable, los plazos de conservación y las garantías según las cuentas contratadas.

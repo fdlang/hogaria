@@ -35,7 +35,7 @@ test("imports CSV only and saves a reviewed expense on mobile", async ({ page })
       return route.fulfill({ status: 422, json: { message: "Tamaño de página inválido" } });
     }
     if (request.method() !== "GET") writes.push(path);
-    if (path === "/api/finance/historical-import/cash-matches") {
+    if (path === "/api/finance/historical-import/cash-matches" || path === "/api/finance/historical-import/cash-candidates") {
       expect(request.method()).toBe("GET");
       return route.fulfill({ json: [] });
     }

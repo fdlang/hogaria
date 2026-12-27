@@ -189,11 +189,11 @@ pendientes**, Administración puede registrar y conciliar un pago ya realizado,
 total o parcial, en una sola operación.
 
 Si el cobro o pago ya figura en **Caja real**, usa **Conciliar** en ese
-movimiento. Puedes elegir un documento contabilizado o buscar un borrador
-compatible y contabilizarlo desde la misma ventana. Si todavía no existe el
-documento, puedes crearlo en **Documentos de obra** y pulsar **Retomar
-conciliación**. Hogaria propone el importe que permiten ambos saldos y permite
-ajustarlo antes de confirmar.
+movimiento, o empieza en **Documentos** o **Previsión de caja** con **Vincular
+cobro existente** o **Vincular pago existente**. Si falta el documento, puedes
+prepararlo desde **Documentos de obra** con la contraparte del movimiento.
+Hogaria propone el importe que permiten ambos saldos y permite ajustarlo. Si
+eliges un borrador, se contabiliza y concilia en una sola operación.
 
 En **Control económico → Caja real**, Administración puede abrir una caja de
 efectivo y varias cuentas bancarias en euros con el saldo verificado al inicio

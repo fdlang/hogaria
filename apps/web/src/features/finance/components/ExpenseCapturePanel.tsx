@@ -24,7 +24,7 @@ const status: Record<ExpenseCaptureStatus, { label: string; color: string }> = {
   failed: { label: "No se pudo analizar", color: "#a5463e" },
 };
 
-export function ExpenseCapturePanel({ api, filesApi, project, onExpensePosted }: { api: FinanceApi; filesApi: FilesApi; project: ProjectDTO; onExpensePosted: () => void }) {
+export function ExpenseCapturePanel({ api, filesApi, project, onExpensePosted, onLinkPayment }: { api: FinanceApi; filesApi: FilesApi; project: ProjectDTO; onExpensePosted: () => void; onLinkPayment: (documentId: string) => void }) {
   const { navigate } = useNavigation();
   const [open, setOpen] = useState(false); const [file, setFile] = useState<File | null>(null); const [saving, setSaving] = useState(false);
   const [uploadedId, setUploadedId] = useState<number | null>(null);
@@ -57,8 +57,11 @@ export function ExpenseCapturePanel({ api, filesApi, project, onExpensePosted }:
     {captures.data && captures.data.items.length > 0 && <ul className="finance-capture-list">{captures.data.items.map(item => <li key={item.id}>
       <span><strong>{item.fileName}</strong><Badge color={status[item.status].color}>{status[item.status].label}</Badge></span>
       <div className="finance-row-actions">
-        {item.status === "approved" && item.obligationId && <Button small variant="ghost"
-          onClick={() => navigate(financeLocation(project.id, "obligations", item.obligationId ?? undefined))}>Ver documento y pagos</Button>}
+        {item.status === "approved" && item.obligationId && <>
+          {!project.archivedAt && <Button small variant="ghost" onClick={() => onLinkPayment(item.obligationId!)}>Vincular pago existente</Button>}
+          <Button small variant="ghost"
+            onClick={() => navigate(financeLocation(project.id, "obligations", item.obligationId ?? undefined))}>Ver documento y pagos</Button>
+        </>}
         <Button small variant="ghost" onClick={() => { setReclassifying(false); setReview(item); }}>Ver justificante</Button>
         {(item.classificationRevision ?? 0) > 0 && <Button small variant="ghost" onClick={() => setHistory(item)}>Ver historial</Button>}
         {!project.archivedAt && item.status === "approved" && item.canReclassify && <Button small variant="ghost" onClick={() => { setReclassifying(true); setReview(item); }}>
@@ -81,7 +84,11 @@ export function ExpenseCapturePanel({ api, filesApi, project, onExpensePosted }:
       }} />}
     {history && <ExpenseClassificationHistory key={history.id} api={api} item={history} onClose={() => setHistory(null)} />}
     {posting && <ConfirmExpenseModal item={posting} api={api} onClose={() => setPosting(null)}
-      onPosted={() => { setPosting(null); void captures.refresh(); onExpensePosted(); push("Gasto registrado en los documentos de la obra.", "success"); }} />}
+      onPosted={(documentId, linkPayment) => {
+        setPosting(null); void captures.refresh(); onExpensePosted();
+        push("Gasto registrado en los documentos de la obra.", "success");
+        if (linkPayment) onLinkPayment(documentId);
+      }} />}
     {open && <Modal open onClose={() => !saving && setOpen(false)} title="Digitalizar ticket o factura" width={560}>
       <div className="finance-form"><p className="finance-form__intro">Selecciona una imagen nítida o un PDF. El original quedará reservado y solo será visible para administración.</p>
         <label className="finance-upload-field"><span>Archivo privado (hasta {EXPENSE_UPLOAD_LIMIT_LABEL})</span><input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" disabled={saving} aria-invalid={Boolean(fileSizeError)} onChange={event => { setFile(event.target.files?.[0] ?? null); setUploadedId(null); setUploadedKey(null); }} /></label>
@@ -93,7 +100,7 @@ export function ExpenseCapturePanel({ api, filesApi, project, onExpensePosted }:
 }
 
 function ConfirmExpenseModal({ item, api, onClose, onPosted }: {
-  item: ExpenseCaptureDTO; api: FinanceApi; onClose: () => void; onPosted: () => void;
+  item: ExpenseCaptureDTO; api: FinanceApi; onClose: () => void; onPosted: (documentId: string, linkPayment: boolean) => void;
 }) {
   const [search, setSearch] = useState(item.supplierName ?? "");
   const [partyId, setPartyId] = useState("");
@@ -106,13 +113,16 @@ function ConfirmExpenseModal({ item, api, onClose, onPosted }: {
   return <Modal open onClose={() => { if (!busy) onClose(); }} title="Registrar gasto de la obra" width={560}>
     <form className="finance-form" onSubmit={async event => {
       event.preventDefault();
+      const linkPayment = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "link";
       if (busy || !eligible.some(party => party.id === partyId) || !reference.trim()) return;
       setBusy(true); setError("");
       try {
-        const accepted = await confirm({ title: "Confirmar gasto", message: "El documento se incorporará al coste real de la obra. El pago se registra por separado.", confirmLabel: "Registrar gasto" });
+        const accepted = await confirm({ title: "Confirmar gasto", message: linkPayment
+          ? "El documento se incorporará al coste real de la obra. Después podrás elegir el pago que ya figura en Caja real."
+          : "El documento se incorporará al coste real de la obra. El pago se registra por separado.", confirmLabel: "Registrar gasto" });
         if (!accepted) return;
-        await api.confirmExpense(item.projectId, item.id, { expectedRevision: item.revision, partyId, reference: reference.trim() });
-        onPosted();
+        const id = await api.confirmExpense(item.projectId, item.id, { expectedRevision: item.revision, partyId, reference: reference.trim() });
+        onPosted(id, linkPayment);
       } catch (cause) { setError((cause as Error).message); }
       finally { setBusy(false); }
     }}>
@@ -129,7 +139,10 @@ function ConfirmExpenseModal({ item, api, onClose, onPosted }: {
         <label>Referencia del ticket o factura<input required maxLength={160} value={reference} onChange={event => setReference(event.target.value)} /></label>
       </fieldset>
       {error && <p role="alert">{error}</p>}
-      <Button type="submit" loading={busy} disabled={busy || parties.loading || !partyId || !reference.trim()}>Registrar gasto</Button>
+      <div className="finance-form__actions">
+        <Button type="submit" variant="ghost" disabled={busy || parties.loading || !partyId || !reference.trim()}>Registrar gasto</Button>
+        <Button type="submit" value="link" loading={busy} disabled={busy || parties.loading || !partyId || !reference.trim()}>Registrar gasto y buscar pago</Button>
+      </div>
     </form>
   </Modal>;
 }

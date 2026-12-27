@@ -24,6 +24,7 @@ import {
   isHistoricalCashPartyEligible,
   canTransitionCostPlanEntry,
   isFinancialObligationClassificationValid,
+  canCreateProjectReceivable,
   isCashDirectionValidForParty,
   isCashDateRealized,
   isCostPlanClassificationValid,
@@ -137,7 +138,7 @@ const FINANCIAL_DIRECTIONS: readonly FinancialDirection[] = ["receivable", "paya
 const CASH_DIRECTIONS: readonly CashDirection[] = ["inflow", "outflow"];
 // Técnica. Acota el historial que se puede cotejar de forma íntegra. Vigente 2026-12-27. Revisar 2027-03-27.
 const historicalAllocationLimit = 100;
-const SOURCE_TYPES: readonly FinancialSourceType[] = ["estimate", "change_order", "supplier_invoice", "expense_receipt", "work_entry", "opening_balance"];
+const SOURCE_TYPES: readonly FinancialSourceType[] = ["estimate", "change_order", "supplier_invoice", "expense_receipt", "work_entry", "opening_balance", "service_receivable"];
 const CASH_METHODS: readonly CashMethod[] = ["transfer", "cash", "card", "direct_debit", "other"];
 const DOCUMENT_STATUSES = ["draft", "posted", "voided"] as const;
 const MOVEMENT_STATUSES = ["draft", "confirmed", "reversed"] as const;
@@ -438,6 +439,13 @@ export class ProjectFinanceUseCases {
     });
   }
 
+  async getParty(actorId: number, id: string) {
+    await this.admin(actorId);
+    const party = await this.store.party(uuid(id, "partyId"));
+    if (!party) throw new NotFoundError("Contraparte financiera");
+    return party;
+  }
+
   async listObligations(actorId: number, input: unknown) {
     await this.admin(actorId);
     const value = record(input);
@@ -469,12 +477,13 @@ export class ProjectFinanceUseCases {
     await this.admin(actorId);
     const value = record(input);
     const partyId = optionalUuid(value.partyId, "partyId");
+    const movementId = optionalUuid(value.movementId, "movementId");
     const direction = optionalEnum(value.direction, CASH_DIRECTIONS, "direction");
     const status = optionalEnum(value.status, MOVEMENT_STATUSES, "status");
     const unallocatedOnly = optionalBoolean(value.unallocatedOnly, "unallocatedOnly");
     return this.store.listMovements({
       page: page(value.page), limit: limit(value.limit), search: search(value.search),
-      ...(partyId ? { partyId } : {}), ...(direction ? { direction } : {}),
+      ...(partyId ? { partyId } : {}), ...(movementId ? { movementId } : {}), ...(direction ? { direction } : {}),
       ...(status ? { status } : {}), ...(unallocatedOnly !== undefined ? { unallocatedOnly } : {}),
     });
   }
@@ -888,7 +897,7 @@ export class ProjectFinanceUseCases {
     if (!isFinancialObligationClassificationValid(direction, sourceType, party.kind)) {
       throw new ValidationError("La fuente, contraparte y dirección financiera no son compatibles", "sourceType");
     }
-    if (direction === "receivable" && (project.clienteId === null || party.userId !== project.clienteId)) {
+    if (direction === "receivable" && !canCreateProjectReceivable(project, party, sourceType)) {
       throw new ValidationError("La contraparte no pertenece al cliente de la obra", "partyId");
     }
     const sourceId = text(value.sourceId, "sourceId", 160);
@@ -923,6 +932,22 @@ export class ProjectFinanceUseCases {
     const amount = draft?.amountCents ?? historicalCashMatchAmount(row.details);
     if (amount === null) return [];
     return this.store.historicalCashMatches(projectId, draft?.direction ?? "inflow", amount, row.details.date, historicalAllocationLimit);
+  }
+
+  async listHistoricalCashCandidates(actorId: number, projectId: number, origin: unknown, partyValue: unknown, dateValue: unknown) {
+    await this.admin(actorId);
+    const project = await this.activeProject(projectId);
+    const row = await this.store.historicalImportRow(project.id, text(origin, "originId", 120));
+    if (!row) throw new NotFoundError("Apunte histórico");
+    const draft = historicalCashDraft(row.details);
+    if (!draft || row.status !== "pending") return [];
+    const partyId = uuid(partyValue, "partyId");
+    const party = await this.store.party(partyId);
+    if (!party || party.archivedAt || !isHistoricalCashPartyEligible(draft.direction, party, project.id, project.clienteId ?? null)) return [];
+    const matches = await this.store.listMovements({ page: 1, limit: 20, search: "", partyId, direction: draft.direction,
+      occurredOn: localDate(dateValue), amountCents: draft.amountCents });
+    return matches.items.filter(item => item.status !== "reversed").map(({ id, status, reference, allocatedCents, amountCents }) =>
+      ({ id, status, reference, allocatedCents, amountCents }));
   }
 
   async createHistoricalClient(actorId: number, input: unknown) {
@@ -1022,7 +1047,7 @@ export class ProjectFinanceUseCases {
         if (!party || party.archivedAt || !isHistoricalCashPartyEligible(movement.direction, party, project.id, project.clienteId ?? null))
           throw new ConflictError("La contraparte ya no está disponible para este movimiento");
         const confirmed = await repository.transitionMovement(movement.id, movement.revision, "confirmed", this.now());
-        return { ...row, movementStatus: confirmed.status };
+        return { ...row, movementStatus: confirmed.status, movementNeedsReview: true };
       }
       if (row.status !== "pending") return row;
       if (action === "prepare_movement" || action === "register_movement") {
@@ -1047,7 +1072,7 @@ export class ProjectFinanceUseCases {
         const linked = await repository.linkHistoricalMovement(originId, movement.id, actor.id, note);
         const result = action === "register_movement"
           ? await repository.transitionMovement(movement.id, movement.revision, "confirmed", this.now()) : movement;
-        return { ...linked, movementStatus: result.status };
+        return { ...linked, movementStatus: result.status, ...(result.status === "confirmed" ? { movementNeedsReview: true } : {}) };
       }
       if (action === "link_movement") {
         const note = text(value.reviewNote, "reviewNote", 1000, 3);
@@ -1194,14 +1219,15 @@ export class ProjectFinanceUseCases {
     await this.store.deleteDraftMovement(movement.id, revision(expectedRevision));
   }
 
-  async allocate(actorId: number, input: unknown) {
+  async allocate(actorId: number, input: unknown, postDraft = false) {
     const actor = await this.admin(actorId);
     const value = record(input);
     const movementId = uuid(value.movementId, "movementId");
     const obligationId = uuid(value.obligationId, "obligationId");
     const amountCents = cents(value.amountCents, "amountCents", false);
     const idempotencyKey = text(value.idempotencyKey, "idempotencyKey", 160);
-    return this.store.transaction(repository => this.allocateWith(repository, actor.id, movementId, obligationId, amountCents, idempotencyKey));
+    const expectedRevision = postDraft ? revision(value.expectedRevision) : undefined;
+    return this.store.transaction(repository => this.allocateWith(repository, actor.id, movementId, obligationId, amountCents, idempotencyKey, false, expectedRevision));
   }
 
   async recordDocumentPayment(actorId: number, id: string, input: unknown) {
@@ -1248,12 +1274,14 @@ export class ProjectFinanceUseCases {
     });
   }
 
-  private async allocateWith(repository: ProjectFinanceRepository, actorId: number, movementId: string, obligationId: string, amountCents: number, idempotencyKey: string, documentPayment = false) {
+  private async allocateWith(repository: ProjectFinanceRepository, actorId: number, movementId: string, obligationId: string, amountCents: number, idempotencyKey: string, documentPayment = false, draftRevision?: number) {
     await repository.lockAllocationBalances(movementId, obligationId);
     const movement = await repository.movement(movementId);
     const obligation = await repository.obligation(obligationId);
     if (!movement || movement.status !== "confirmed") throw new ConflictError("El movimiento no está confirmado");
-    if (!obligation || obligation.status !== "posted") throw new ConflictError("La obligación no está contabilizada");
+    if (!obligation || (obligation.status !== "posted" && !(obligation.status === "draft" && draftRevision !== undefined))) {
+      throw new ConflictError("La obligación no está contabilizada");
+    }
     if (movement.partyId !== obligation.partyId) throw new ValidationError("La contraparte no coincide", "partyId");
     if ((obligation.direction === "receivable" ? "inflow" : "outflow") !== movement.direction) throw new ValidationError("La dirección de cobro o pago no coincide", "direction");
     const existing = await repository.allocationByIdempotencyKey(idempotencyKey);
@@ -1290,6 +1318,13 @@ export class ProjectFinanceUseCases {
         throw new ConflictError("La conciliación ha cambiado. Actualiza los datos antes de continuar.");
       }
       throw error;
+    }
+    if (draftRevision !== undefined) {
+      if (obligation.status !== "draft" || obligation.revision !== draftRevision) {
+        throw new ConflictError("El documento cambió. Actualiza la conciliación y vuelve a revisarlo.");
+      }
+      await this.activeProject(obligation.projectId);
+      await repository.transitionObligation(obligationId, draftRevision, "posted", this.now());
     }
     return repository.addAllocation({
       id: uuid(this.newId()), idempotencyKey, cashMovementId: movement.id, obligationId: obligation.id,

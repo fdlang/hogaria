@@ -68,7 +68,7 @@ function HistoricalEntries({ api, project, onUpdated, refreshVersion }: Props) {
       <HistoricalExpenseBatch api={api} projectId={projectId} projectName={projectName}
         projectClientId={project.clienteId ?? null} historicalProject={Boolean(project.historical)}
         rows={entries.map(({ originId, row, details: { issue: _issue, ...details } }) => ({ originId, row, ...details }))}
-        sourceIssues={new Map()} blocked={new Set()} useSavedIssues onBack={closeReview} backLabel="Cerrar revisión" onSaved={() => {}} setLocked={setLocked} />
+        sourceIssues={new Map()} blocked={new Set()} useSavedIssues onBack={closeReview} onLeaveForCash={closeReview} backLabel="Cerrar revisión" onSaved={() => {}} setLocked={setLocked} />
     </Modal>}
     <ul className="historical-accounting__entries">
       {entries.slice((currentPage - 1) * pageSize, currentPage * pageSize).map(entry => {
@@ -81,7 +81,7 @@ function HistoricalEntries({ api, project, onUpdated, refreshVersion }: Props) {
           <div className="historical-accounting__entry-value">
             {[income ? `Ingreso ${amount(income)}` : "", expense ? `${expense < 0 ? "Ajuste de gasto" : "Gasto"} ${amount(expense)}` : ""].filter(Boolean).map(value => <strong key={value}>{value}</strong>)}
             <Badge color={entry.status === "pending" || entry.movementNeedsReview ? "#8f542f" : "#47715c"}>
-              {entry.movementNeedsReview ? "Conciliación pendiente de revisar" : entry.movementStatus === "draft" ? "Borrador en Caja real" :
+              {entry.movementNeedsReview ? "En Caja real · Obra pendiente de conciliar" : entry.movementStatus === "draft" ? "Borrador en Caja real" :
                 entry.movementStatus === "reversed" ? "Movimiento revertido" :
                   entry.movementStatus === "confirmed" ? "Confirmado en Caja real" : statusLabel[entry.status]}
             </Badge>
