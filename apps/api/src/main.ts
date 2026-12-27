@@ -199,6 +199,7 @@ function getRuntime(): Promise<Runtime> {
   route("POST", "/finance/obligations/:id/payments", req => projectFinance.recordDocumentPayment(req as never), { protected: true }),
   route("POST", "/finance/obligations", req => projectFinance.createObligation(req as never), { protected: true }),
   route("GET", "/finance/historical-import", req => projectFinance.listHistoricalImports(req as never), { protected: true }),
+  route("GET", "/finance/historical-import/cash-matches", req => projectFinance.listHistoricalCashMatches(req as never), { protected: true }),
   route("POST", "/finance/historical-import", req => projectFinance.stageHistoricalImports(req as never), { protected: true }),
   route("POST", "/finance/historical-import/project", req => projectFinance.createHistoricalImportProject(req as never), { protected: true }),
   route("POST", "/finance/historical-import/project/sheet", req => projectFinance.importHistoricalProjectSheet(req as never), { protected: true }),

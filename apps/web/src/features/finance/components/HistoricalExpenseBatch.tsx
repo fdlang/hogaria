@@ -3,7 +3,7 @@ import { expenseImportIssues, historicalCashDraft, historicalCashMatchAmount, hi
 import { useResource } from "@/shared/hooks/useResource";
 import { Button, Input, Select } from "@/shared/ui";
 import { formatMoney } from "@/shared/lib/formatters";
-import type { CashMovementDTO, FinanceApi } from "../api/finance.api";
+import type { FinanceApi } from "../api/finance.api";
 import { eurosToCents } from "../finance-form";
 
 const normalize = (value: string) => value.trim().normalize("NFD").replace(/\p{M}/gu, "").replace(/\s+/g, " ").toLowerCase();
@@ -41,7 +41,6 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, projectCli
   const [cashForm, setCashForm] = useState<{ key: string; partyId: string; date: string; method: string; evidence: boolean; note: string } | null>(null);
   const [newClientName, setNewClientName] = useState<string | null>(null);
   const panelId = useId();
-  const needsCashMatches = rows.some(row => historicalCashDraft(row) || historicalCashMatchAmount(row) !== null);
   const review = useResource(async signal => {
     const [partyPage, documentPage, history, firstCaptures] = await Promise.all([
       api.parties({ page: 1, limit: reviewPageSize, status: "active" }, signal),
@@ -53,16 +52,10 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, projectCli
     const documents = [...documentPage.items];
     for (let page = 2; page <= partyPage.pages; page++) parties.push(...(await api.parties({ page, limit: reviewPageSize, status: "active" }, signal)).items);
     for (let page = 2; page <= documentPage.pages; page++) documents.push(...(await api.obligations({ projectId, page, limit: reviewPageSize, direction: "payable" }, signal)).items);
-    const movements: CashMovementDTO[] = [];
-    if (needsCashMatches) {
-      const first = await api.movements({ page: 1, limit: reviewPageSize, status: "confirmed" }, signal);
-      movements.push(...first.items);
-      for (let page = 2; page <= first.pages; page++) movements.push(...(await api.movements({ page, limit: reviewPageSize, status: "confirmed" }, signal)).items);
-    }
     const captures = [...firstCaptures.items];
     for (let page = 2; page <= firstCaptures.pages; page++) captures.push(...(await api.expenseCaptures(projectId, signal, page)).items);
-    return { parties, documents, history, movements, captures };
-  }, [api, projectId, needsCashMatches]);
+    return { parties, documents, history, captures };
+  }, [api, projectId]);
   const historyByOrigin = new Map(review.data?.history.map(item => [item.originId, item]));
   const entries = rows.map(row => {
     const parties = review.data?.parties.filter(party => party.kind !== "client" && normalize(party.name) === normalize(row.party)) ?? [];
@@ -113,6 +106,17 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, projectCli
   const totalPages = Math.max(1, Math.ceil(matching.length / entriesPerPage));
   const currentPage = Math.min(page, totalPages);
   const visible = matching.slice((currentPage - 1) * entriesPerPage, currentPage * entriesPerPage);
+  const activeEntry = visible.find(entry => entry.historical?.status === "pending" && entryKey(entry.row) === expanded);
+  const cashOrigin = activeEntry && (historicalCashDraft(activeEntry.row) || historicalCashMatchAmount(activeEntry.row) !== null)
+    ? activeEntry.row.originId : undefined;
+  const cashMatches = useResource(async signal => {
+    if (!cashOrigin) return null;
+    try {
+      return { projectId, originId: cashOrigin, items: await api.historicalCashMatches(projectId, cashOrigin, signal), error: null };
+    } catch (error) {
+      return { projectId, originId: cashOrigin, items: [], error: error instanceof Error ? error.message : "No se pudo consultar Caja real" };
+    }
+  }, [api, projectId, cashOrigin]);
   const totals = matching.reduce((sum, { row }) => ({
     income: sum.income + row.income, expense: sum.expense + row.expense,
   }), { income: 0, expense: 0 });
@@ -236,9 +240,10 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, projectCli
       <ul className="finance-import-rows">
         {visible.map(({ row, party, reference, documents, issues, historical, canEnterReference, ready, note, category, requiresNote, captures }) => {
           const draftCash = historicalCashDraft(row);
-          const cashAmount = draftCash?.amountCents ?? historicalCashMatchAmount(row);
-          const cashOptions = review.data?.movements.filter(item => item.amountCents === cashAmount && item.direction === (draftCash?.direction ?? "inflow") &&
-            (!row.date || item.occurredOn === row.date)) ?? [];
+          const needsCashMatches = Boolean(cashOrigin && cashOrigin === row.originId);
+          const cashResult = needsCashMatches && cashMatches.data?.projectId === projectId &&
+            cashMatches.data.originId === cashOrigin && !cashMatches.loading ? cashMatches.data : null;
+          const cashOptions = cashResult?.items ?? [];
           const chosenCash = cashOptions.find(item => item.id === movementIds[entryKey(row)]);
           const cashInput = cashForm?.key === entryKey(row) ? cashForm : null;
           const eligibleCashParties = draftCash ? review.data?.parties.filter(item =>
@@ -281,7 +286,8 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, projectCli
             {historical?.status === "pending" && row.expense < 0 && !draftCash &&
               <p>Comprueba si el ajuste corresponde a una devolución efectivamente cobrada. Si ya figura en Caja real, puedes vincularla.</p>}
             {captures.length > 0 && <p>{captures.map(item => item.fileName).join(" · ")}</p>}
-            {historical?.status === "pending" && cashAmount !== null && (cashOptions.length ? <>
+            {needsCashMatches && (!cashResult ? <p role="status">Buscando coincidencias en Caja real…</p> :
+              cashResult.error ? <p role="alert">{cashResult.error} <Button small variant="ghost" onClick={() => void cashMatches.refresh()}>Reintentar búsqueda</Button></p> : cashOptions.length ? <>
               <p>Para vincular un movimiento existente, debe estar conciliado íntegramente con esta obra.</p>
               <Select label={`Movimiento de Caja real para la fila ${row.row}`} value={chosenCash?.id ?? ""} disabled={saving}
                 onChange={event => setMovementIds(current => ({ ...current, [entryKey(row)]: event.target.value }))}>
@@ -294,7 +300,7 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, projectCli
                 <Button small variant="ghost" disabled={saving || note.length < 3}
                   onClick={() => void saveLink(row, chosenCash.partyId, { movementId: chosenCash.id })}>Confirmar vínculo con Caja real</Button>
               </>}
-            </> : <p>Sin movimiento confirmado que coincida en importe y fecha.</p>)}
+            </> : <p>No se encontraron movimientos conciliados con esta obra que coincidan con el apunte.</p>)}
             {historical?.status === "pending" && draftCash && (cashInput ? <div className="finance-form">
               <p>Comprueba el soporte antes de registrar {formatMoney(draftCash.amountCents / 100)} en Caja real.</p>
               <Select label="Contraparte del movimiento" value={cashInput.partyId} disabled={saving || !eligibleCashParties.length}

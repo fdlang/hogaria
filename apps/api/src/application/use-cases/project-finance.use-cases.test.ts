@@ -147,12 +147,18 @@ describe("ProjectFinanceUseCases", () => {
     const movement = await store.addMovement({ id: crypto.randomUUID(), partyId: payer.id, direction: "inflow", occurredOn: receipt.details.date,
       amountCents: 5000, currency: "EUR", method: "transfer", reference: "COBRO-10", status: "confirmed", idempotencyKey: "cobro-historico-prueba", createdBy: admin.id });
     const link = { projectId: project.id, originId: receipt.originId, action: "link_movement", partyId: payer.id, movementId: movement.id, reviewNote: "Cotejado con extracto" };
+    await expect(service.listHistoricalCashMatches(client.id, project.id, receipt.originId)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(service.listHistoricalCashMatches(admin.id, project.id, receipt.originId)).resolves.toEqual([]);
     await expect(service.reviewHistoricalImport(admin.id, link)).rejects.toThrow("conciliación completa");
     const receivable = await store.addObligation({ id: crypto.randomUUID(), projectId: project.id, partyId: payer.id, direction: "receivable",
       sourceType: "opening_balance", sourceId: "APERTURA-10", currency: "EUR", baseCents: 5000, taxCents: 0, grossCents: 5000, status: "posted", createdBy: admin.id });
     const allocation = await store.addAllocation({ id: crypto.randomUUID(), cashMovementId: movement.id, obligationId: receivable.id, amountCents: 5000,
       idempotencyKey: "conciliacion-historica-prueba", reversalOf: null, reason: null, createdBy: admin.id });
+    await expect(service.listHistoricalCashMatches(admin.id, project.id, receipt.originId)).resolves.toEqual([{
+      id: movement.id, partyId: payer.id, partyName: payer.name, occurredOn: receipt.details.date, reference: "COBRO-10",
+    }]);
     await expect(service.reviewHistoricalImport(admin.id, link)).resolves.toMatchObject({ status: "linked", movementId: movement.id });
+    await expect(service.listHistoricalCashMatches(admin.id, project.id, receipt.originId)).resolves.toEqual([]);
     await expect(store.companyCashTotalsInput()).resolves.toEqual({ confirmedReceiptsCents: 5000, confirmedPaymentsCents: 0 });
     await service.reverseAllocation(admin.id, allocation.id, "Revisión posterior");
     await expect(service.listHistoricalImports(admin.id, project.id)).resolves.toContainEqual(expect.objectContaining({

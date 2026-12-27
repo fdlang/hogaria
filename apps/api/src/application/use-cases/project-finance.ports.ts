@@ -36,11 +36,14 @@ export type CashMovementListItem = CashMovement & {
   bankAssignmentRevision: number; bankAccountId: string | null;
 };
 export type CashAllocationListItem = CashAllocation & { projectId: number; obligationSourceId: string; reversed: boolean; reversalReason: string | null };
+export type HistoricalCashMatch = Pick<CashMovementListItem, "id" | "partyId" | "partyName" | "occurredOn" | "reference">;
 export type CostPlanEntryListItem = CostPlanEntry & { partyName: string | null };
 export type FinancialAttachmentListItem = FinancialAttachment & { fileName: string; mimeType: string; size: number };
 
 export interface ProjectFinanceRepository {
   historicalImportRows(projectId: number): Promise<HistoricalImportReview[]>;
+  historicalImportRow(projectId: number, originId: string): Promise<HistoricalImportReview | null>;
+  historicalCashMatches(projectId: number, direction: CashMovement["direction"], amountCents: number, date: string | null, allocationLimit: number): Promise<HistoricalCashMatch[]>;
   lockHistoricalImport(id: string): Promise<HistoricalImportReview | null>;
   lockHistoricalImportProject(projectId: number): Promise<void>;
   hasHistoricalExpenseCandidate(projectId: number, partyId: string, originId: string, grossCents: number, details: HistoricalImportReview["details"]): Promise<boolean>;

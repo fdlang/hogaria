@@ -38,6 +38,7 @@ export interface CashMovementDTO {
   cashBoxRevision?: number; cashBoxAssigned?: boolean;
   bankAssignmentRevision?: number; bankAccountId?: string | null;
 }
+export type HistoricalCashMatch = Pick<CashMovementDTO, "id" | "partyId" | "partyName" | "occurredOn" | "reference">;
 export interface CashBoxDTO {
   openingOn: string; openingCents: number; receiptsCents: number; paymentsCents: number; unassignedCount: number; balanceCents: number;
 }
@@ -440,6 +441,13 @@ export class FinanceApi {
     const result = await this.http.get(`/finance/historical-import?projectId=${projectId}`, signal);
     if (!Array.isArray(result)) throw new ApiContractError("los apuntes históricos");
     return result.map(item => this.historicalReview(item));
+  }
+  async historicalCashMatches(projectId: number, originId: string, signal?: AbortSignal): Promise<HistoricalCashMatch[]> {
+    const result = await this.http.get(`/finance/historical-import/cash-matches?${params({ projectId, originId })}`, signal);
+    if (!Array.isArray(result) || !result.every(item => item && typeof item.id === "string" && typeof item.partyId === "string" &&
+      typeof item.partyName === "string" && typeof item.occurredOn === "string" &&
+      (item.reference === null || typeof item.reference === "string"))) throw new ApiContractError("las coincidencias de Caja real");
+    return result;
   }
   async createHistoricalImportProject(source: string) {
     return parseProject(await this.http.post("/finance/historical-import/project", { source }));

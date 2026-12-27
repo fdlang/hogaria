@@ -126,6 +126,30 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
     return Boolean(await this.one(`SELECT 1 FROM cash_movements WHERE party_id=$1 AND direction=$2
       AND occurred_on=$3 AND amount_cents=$4 AND status<>'reversed' LIMIT 1`, [partyId, direction, occurredOn, amountCents]));
   }
+  async historicalImportRow(projectId: number, originId: string) {
+    const row = await this.one("SELECT * FROM financial_historical_import_rows WHERE project_id=$1 AND origin_id=$2", [projectId, originId]);
+    return row ? this.mapHistoricalImport(row) : null;
+  }
+  async historicalCashMatches(projectId: number, direction: CashMovement["direction"], amountCents: number, date: string | null, allocationLimit: number) {
+    const result = await this.db.query(`SELECT movement.id, movement.party_id, party.name AS party_name, movement.occurred_on, movement.reference
+      FROM cash_movements movement
+      JOIN financial_parties party ON party.id=movement.party_id
+      WHERE movement.status='confirmed' AND movement.direction=$2 AND movement.amount_cents=$3
+        AND ($4::date IS NULL OR movement.occurred_on=$4::date)
+        AND NOT EXISTS (SELECT 1 FROM financial_historical_import_rows entry WHERE entry.movement_id=movement.id)
+        AND EXISTS (
+          SELECT 1 FROM cash_allocations original
+          JOIN financial_obligations obligation ON obligation.id=original.obligation_id
+          LEFT JOIN cash_allocations reversal ON reversal.reversal_of=original.id
+          WHERE original.cash_movement_id=movement.id AND original.reversal_of IS NULL
+          HAVING COUNT(*) <= $5
+            AND BOOL_AND(obligation.project_id=$1) FILTER (WHERE reversal.id IS NULL)
+            AND SUM(original.amount_cents) FILTER (WHERE reversal.id IS NULL)=movement.amount_cents
+        )
+      ORDER BY movement.occurred_on DESC, movement.id DESC LIMIT 20`, [projectId, direction, amountCents, date, allocationLimit]);
+    return result.rows.map(row => ({ id: String(row.id), partyId: String(row.party_id), partyName: String(row.party_name),
+      occurredOn: dateOnly(row.occurred_on), reference: row.reference == null ? null : String(row.reference) }));
+  }
   async stageHistoricalImports(rows: readonly HistoricalImportReview[], actorId: number) {
     await this.db.query(`INSERT INTO financial_historical_import_rows(origin_id,project_id,source_row,details,created_by)
       SELECT origin_id, project_id, source_row, details, $2
@@ -804,6 +828,28 @@ export class PostgresProjectFinanceStore extends PgProjectFinanceRepository impl
 
 export class MemoryProjectFinanceStore implements ProjectFinanceStore {
   private historicalImports = new Map<string, HistoricalImportReview>();
+
+  async historicalImportRow(projectId: number, originId: string) {
+    const row = this.historicalImports.get(originId);
+    return row?.projectId === projectId ? row : null;
+  }
+
+  async historicalCashMatches(projectId: number, direction: CashMovement["direction"], amountCents: number, date: string | null, allocationLimit: number) {
+    const linkedIds = new Set([...this.historicalImports.values()].map(item => item.movementId));
+    const candidates = [...this.movements.values()].filter(item => item.status === "confirmed" &&
+      item.direction === direction && item.amountCents === amountCents && (!date || date === item.occurredOn) && !linkedIds.has(item.id));
+    const matches = [];
+    for (const { id, partyId, occurredOn, reference } of candidates) {
+      const allocations = await this.listAllocations(id, 1, allocationLimit);
+      const active = allocations.items.filter(item => !item.reversed);
+      const party = this.parties.get(partyId);
+      if (party && allocations.pages <= 1 && active.every(item => item.projectId === projectId) &&
+        active.reduce((sum, item) => sum + item.amountCents, 0) === amountCents) {
+        matches.push({ id, partyId, partyName: party.name, occurredOn, reference });
+      }
+    }
+    return matches.sort((a, b) => b.occurredOn.localeCompare(a.occurredOn) || b.id.localeCompare(a.id)).slice(0, 20);
+  }
 
   async historicalImportRows(projectId: number) {
     return [...this.historicalImports.values()].filter(row => row.projectId === projectId).map(row => {

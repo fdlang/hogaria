@@ -45,6 +45,7 @@ export function projectFinanceController(finance: ProjectFinanceUseCases) {
     recordDocumentPayment: command(201, request => finance.recordDocumentPayment(request.actorId, request.params.id!, body(request))),
     createObligation: command(201, request => finance.createObligation(request.actorId, body(request))),
     listHistoricalImports: command(200, request => finance.listHistoricalImports(request.actorId, positiveId(request.query.projectId, "projectId"))),
+    listHistoricalCashMatches: command(200, request => finance.listHistoricalCashMatches(request.actorId, positiveId(request.query.projectId, "projectId"), request.query.originId)),
     createHistoricalImportProject: command(200, async request => toProjectDTO(await finance.createHistoricalImportProject(request.actorId, body(request).source))),
     importHistoricalProjectSheet: command(200, async request => toProjectDTO(await finance.importHistoricalProjectSheet(request.actorId, body(request)))),
     stageHistoricalImports: command(200, request => finance.stageHistoricalImports(request.actorId, body(request))),

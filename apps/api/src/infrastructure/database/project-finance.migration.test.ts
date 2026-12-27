@@ -312,6 +312,15 @@ describe("project finance migration", () => {
     await expect(store.companyCashTotalsInput()).resolves.toEqual({ confirmedReceiptsCents: 10_000, confirmedPaymentsCents: 0 });
     const bank = { id: "00000000-0000-4000-8000-000000000058", name: "Banco principal", openingOn: "2026-12-11", openingCents: -100 };
     const bankMovement = "00000000-0000-4000-8000-000000000003";
+    await expect(store.historicalCashMatches(1, "inflow", 10_000, "2026-12-11", 100)).resolves.toEqual([]);
+    await database.query("BEGIN");
+    try {
+      await store.addAllocation({ id: "00000000-0000-4000-8000-000000000030", cashMovementId: bankMovement,
+        obligationId: "00000000-0000-4000-8000-000000000002", amountCents: 4000, idempotencyKey: "match-db",
+        reversalOf: null, reason: null, createdBy: 1 });
+      await expect(store.historicalCashMatches(1, "inflow", 10_000, "2026-12-11", 100)).resolves.toMatchObject([{ id: bankMovement }]);
+      await expect(store.historicalCashMatches(2, "inflow", 10_000, "2026-12-11", 100)).resolves.toEqual([]);
+    } finally { await database.query("ROLLBACK"); }
     await store.addBankAccount(bank, 1);
     await store.addBankAccount(bank, 1);
     await expect(store.addBankAccount({ ...bank, id: "00000000-0000-4000-8000-000000000059" }, 1)).rejects.toBeInstanceOf(ConflictError);

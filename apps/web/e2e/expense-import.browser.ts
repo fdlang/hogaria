@@ -35,6 +35,10 @@ test("imports CSV only and saves a reviewed expense on mobile", async ({ page })
       return route.fulfill({ status: 422, json: { message: "Tamaño de página inválido" } });
     }
     if (request.method() !== "GET") writes.push(path);
+    if (path === "/api/finance/historical-import/cash-matches") {
+      expect(request.method()).toBe("GET");
+      return route.fulfill({ json: [] });
+    }
     if (path === "/api/auth/me") return route.fulfill({ json: { id: 1, nombre: "Admin", email: "admin@test.invalid", rol: "admin", activo: true } });
     if (path === "/api/finance/historical-import/project") {
       expect(request.postDataJSON()).toEqual({ source: "Otra obra" });
@@ -192,7 +196,10 @@ test("imports CSV only and saves a reviewed expense on mobile", async ({ page })
   expect(await page.locator("body").evaluate(body => body.scrollWidth)).toBeLessThanOrEqual(390);
   await page.getByRole("button", { name: "Revisar apuntes guardados" }).click();
   await expect(page.getByRole("dialog").getByRole("button", { name: "Revisar apunte 14" })).toBeVisible();
+  const cashSearch = page.waitForRequest(request => new URL(request.url()).pathname === "/api/finance/historical-import/cash-matches" &&
+    new URL(request.url()).searchParams.get("originId") === "sample:movimientos:14");
   await page.getByRole("button", { name: "Revisar apunte 14" }).click();
+  await cashSearch;
   await page.getByRole("button", { name: "Preparar cobro" }).click();
   await expect(page.getByText("Esta obra aún no tiene un cliente financiero.")).toBeVisible();
   await page.getByRole("button", { name: "Añadir cliente sin cuenta" }).click();

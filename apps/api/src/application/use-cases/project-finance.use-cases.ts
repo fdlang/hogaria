@@ -135,6 +135,8 @@ export async function postClientCredit(repository: ProjectFinanceRepository, inp
 const PARTY_KINDS: readonly FinancialPartyKind[] = ["client", "supplier", "professional", "other"];
 const FINANCIAL_DIRECTIONS: readonly FinancialDirection[] = ["receivable", "payable"];
 const CASH_DIRECTIONS: readonly CashDirection[] = ["inflow", "outflow"];
+// Técnica. Acota el historial que se puede cotejar de forma íntegra. Vigente 2026-12-27. Revisar 2027-03-27.
+const historicalAllocationLimit = 100;
 const SOURCE_TYPES: readonly FinancialSourceType[] = ["estimate", "change_order", "supplier_invoice", "expense_receipt", "work_entry", "opening_balance"];
 const CASH_METHODS: readonly CashMethod[] = ["transfer", "cash", "card", "direct_debit", "other"];
 const DOCUMENT_STATUSES = ["draft", "posted", "voided"] as const;
@@ -911,6 +913,18 @@ export class ProjectFinanceUseCases {
     return this.store.historicalImportRows(projectId);
   }
 
+  async listHistoricalCashMatches(actorId: number, projectId: number, origin: unknown) {
+    await this.admin(actorId);
+    await this.activeProject(positiveId(projectId, "projectId"));
+    const row = await this.store.historicalImportRow(projectId, text(origin, "originId", 120));
+    if (!row) throw new NotFoundError("Apunte histórico");
+    if (row.status !== "pending") return [];
+    const draft = historicalCashDraft(row.details);
+    const amount = draft?.amountCents ?? historicalCashMatchAmount(row.details);
+    if (amount === null) return [];
+    return this.store.historicalCashMatches(projectId, draft?.direction ?? "inflow", amount, row.details.date, historicalAllocationLimit);
+  }
+
   async createHistoricalClient(actorId: number, input: unknown) {
     await this.admin(actorId);
     const value = record(input);
@@ -1045,7 +1059,7 @@ export class ProjectFinanceUseCases {
         if (!movement || movement.partyId !== uuid(value.partyId, "partyId") || movement.direction !== (draft?.direction ?? "inflow") ||
           movement.status !== "confirmed" || movement.amountCents !== amount ||
           (expense.date && expense.date !== movement.occurredOn)) throw new ConflictError("El movimiento confirmado no coincide con el apunte");
-        const allocations = await repository.listAllocations(movementId, 1, 100);
+        const allocations = await repository.listAllocations(movementId, 1, historicalAllocationLimit);
         const active = allocations.items.filter(item => !item.reversed);
         if (allocations.pages > 1 || !active.length || active.some(item => item.projectId !== projectId) ||
           active.reduce((sum, item) => sum + item.amountCents, 0) !== movement.amountCents) {
