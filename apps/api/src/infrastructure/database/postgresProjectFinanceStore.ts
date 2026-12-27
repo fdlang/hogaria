@@ -15,6 +15,7 @@ import type {
   TreasuryTransfer,
   TreasuryBalanceCheck,
   TreasuryTransferInput,
+  HistoricalImportReview,
 } from "@reformapro/domain";
 import { canAssignToBankAccount, canAssignToCashBox, expenseNetCosts } from "@reformapro/domain";
 import { ConflictError } from "@reformapro/domain/errors";
@@ -70,6 +71,50 @@ function sameTreasuryBalanceCheck(current: TreasuryBalanceCheck | null, check: T
 export class PgProjectFinanceRepository implements ProjectFinanceRepository {
   constructor(protected readonly db: Queryable) {}
 
+  private mapHistoricalImport(row: Row): HistoricalImportReview {
+    return { originId: String(row.origin_id), projectId: Number(row.project_id), row: Number(row.source_row),
+      details: row.details as HistoricalImportReview["details"], status: row.status as HistoricalImportReview["status"],
+      obligationId: row.obligation_id == null ? null : String(row.obligation_id),
+      movementId: row.movement_id == null ? null : String(row.movement_id),
+      reviewNote: row.review_note == null ? null : String(row.review_note), reviewedCategory: row.reviewed_category == null ? null : String(row.reviewed_category) };
+  }
+  async historicalImportRows(projectId: number) {
+    const result = await this.db.query("SELECT * FROM financial_historical_import_rows WHERE project_id=$1 ORDER BY source_row,origin_id", [projectId]);
+    return result.rows.map(row => this.mapHistoricalImport(row));
+  }
+  async lockHistoricalImport(id: string) {
+    const row = await this.one("SELECT * FROM financial_historical_import_rows WHERE origin_id=$1 FOR UPDATE", [id]);
+    return row && this.mapHistoricalImport(row);
+  }
+  async lockHistoricalImportParty(id: string) {
+    const row = await this.one("SELECT * FROM financial_parties WHERE id=$1 FOR UPDATE", [id]);
+    return row && this.mapParty(row);
+  }
+  async stageHistoricalImport(row: HistoricalImportReview, actorId: number) {
+    await this.db.query(`INSERT INTO financial_historical_import_rows(origin_id,project_id,source_row,details,created_by)
+      VALUES($1,$2,$3,$4,$5) ON CONFLICT(origin_id) DO NOTHING`, [row.originId, row.projectId, row.row, JSON.stringify(row.details), actorId]);
+    const saved = await this.lockHistoricalImport(row.originId);
+    if (!saved) throw new ConflictError("No se pudo preparar la fila histórica");
+    return saved;
+  }
+  async hasHistoricalImportDocument(id: string) {
+    return Boolean(await this.one("SELECT 1 FROM financial_historical_import_rows WHERE obligation_id=$1", [id]));
+  }
+  async linkHistoricalMovement(id: string, movementId: string, actorId: number, note: string) {
+    const saved = await this.writeOne(`UPDATE financial_historical_import_rows SET status='linked', movement_id=$2,
+      reviewed_by=$3, reviewed_at=now(), review_note=$4 WHERE origin_id=$1 AND status='pending' RETURNING *`,
+      [id, movementId, actorId, note], "El movimiento ya está asociado a otro apunte histórico");
+    if (!saved) throw new ConflictError("La fila histórica ya fue revisada");
+    return this.mapHistoricalImport(saved);
+  }
+  async finishHistoricalImport(id: string, status: "created" | "linked", obligationId: string, actorId: number, note: string | null, category?: string) {
+    const saved = await this.writeOne(`UPDATE financial_historical_import_rows SET status=$2, obligation_id=$3, reviewed_by=$4, reviewed_at=now(),
+      review_note=$5, reviewed_category=$6 WHERE origin_id=$1 AND status='pending' RETURNING *`,
+      [id, status, obligationId, actorId, note, category ?? null], "El documento ya está asociado a otro apunte histórico");
+    if (!saved) throw new ConflictError("La fila histórica ya fue revisada");
+    return this.mapHistoricalImport(saved);
+  }
+
   async approvedCostPlanCategories(): Promise<string[]> {
     const { rows } = await this.db.query<{ category: string }>(`
       SELECT DISTINCT entry.category
@@ -90,10 +135,11 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
       GROUP BY expense.obligation_id
       HAVING COUNT(*)=1
     ), actual AS (
-      SELECT obligation.base_cents, obligation.tax_cents, reviewed.lines
+      SELECT obligation.base_cents, obligation.tax_cents, reviewed.lines, history.reviewed_category AS category
       FROM financial_obligations obligation
       JOIN financial_parties party ON party.id=obligation.party_id
       LEFT JOIN reviewed ON reviewed.obligation_id=obligation.id
+      LEFT JOIN financial_historical_import_rows history ON history.obligation_id=obligation.id AND history.status='created'
       WHERE obligation.project_id=$1 AND obligation.status='posted' AND obligation.direction='payable' AND party.kind<>'client'
     )
       SELECT entry.category, entry.kind AS source, SUM(entry.amount_cents) AS cents, NULL::bigint AS tax_cents, NULL::jsonb AS lines
@@ -103,7 +149,7 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
         AND (entry.kind='commitment' OR version.status='approved')
       GROUP BY entry.category, entry.kind
       UNION ALL
-      SELECT NULL, 'actual', SUM(base_cents), NULL, NULL FROM actual WHERE lines IS NULL HAVING COUNT(*)>0
+      SELECT category, 'actual', SUM(base_cents), NULL, NULL FROM actual WHERE lines IS NULL GROUP BY category
       UNION ALL
       SELECT NULL, 'actual', base_cents, tax_cents, lines FROM actual WHERE lines IS NOT NULL
     `, [projectId]) as QueryResult<Row>;
@@ -117,7 +163,7 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
       }
       const allocations = Array.isArray(row.lines)
         ? expenseNetCosts(cents, safeCents(row.tax_cents), row.lines as ExpenseReviewLine[])
-        : [{ category: null, cents }];
+        : [{ category: row.category == null ? null : String(row.category), cents }];
       for (const value of allocations) totals.set(value.category, safeCents((totals.get(value.category) ?? 0) + value.cents));
     }
     return [...plan, ...Array.from(totals, ([category, cents]): CostComparisonAmount => ({ category, source: "actual", cents }))];
@@ -387,12 +433,14 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
     const from = `FROM financial_obligations o JOIN financial_parties p ON p.id=o.party_id`;
     const count = await this.one(`SELECT COUNT(*)::int total ${from} ${clause}`, values);
     const offset = add((query.page - 1) * query.limit); const limit = add(query.limit);
-    const result = await this.db.query(`SELECT o.*,p.name party_name,${allocated} allocated_cents,due.due_on::text due_on,COALESCE(due.revision,0) due_date_revision
+    const result = await this.db.query(`SELECT o.*,p.name party_name,${allocated} allocated_cents,due.due_on::text due_on,COALESCE(due.revision,0) due_date_revision,history.origin_id historical_origin_id
       ${from}
       LEFT JOIN LATERAL (SELECT due_on,revision FROM financial_obligation_due_dates WHERE obligation_id=o.id ORDER BY revision DESC LIMIT 1) due ON true
+      LEFT JOIN financial_historical_import_rows history ON history.obligation_id=o.id
       ${clause}
       ORDER BY ${query.pendingOnly ? "due.due_on ASC NULLS LAST," : ""}o.created_at DESC,o.id DESC OFFSET ${offset} LIMIT ${limit}`, values) as QueryResult<Row>;
-    const items: FinancialObligationListItem[] = result.rows.map(row => ({ ...this.mapObligation(row), partyName: String(row.party_name), allocatedCents: safeCents(row.allocated_cents), dueOn: row.due_on == null ? null : String(row.due_on), dueDateRevision: Number(row.due_date_revision) }));
+    const items: FinancialObligationListItem[] = result.rows.map(row => ({ ...this.mapObligation(row), partyName: String(row.party_name), allocatedCents: safeCents(row.allocated_cents), dueOn: row.due_on == null ? null : String(row.due_on), dueDateRevision: Number(row.due_date_revision),
+      ...(row.historical_origin_id == null ? {} : { historicalOriginId: String(row.historical_origin_id) }) }));
     return this.page(items, Number(count?.total ?? 0), query.page, query.limit);
   }
   async addObligation(value: NewFinancialObligation) {
@@ -701,6 +749,40 @@ export class PostgresProjectFinanceStore extends PgProjectFinanceRepository impl
 }
 
 export class MemoryProjectFinanceStore implements ProjectFinanceStore {
+  private historicalImports = new Map<string, HistoricalImportReview>();
+
+  async historicalImportRows(projectId: number) {
+    return [...this.historicalImports.values()].filter(row => row.projectId === projectId);
+  }
+  async lockHistoricalImport(id: string) { return this.historicalImports.get(id) ?? null; }
+  async linkHistoricalMovement(id: string, movementId: string, _actorId: number, note: string) {
+    const row = this.historicalImports.get(id);
+    if (!row || row.status !== "pending" || [...this.historicalImports.values()].some(item => item.movementId === movementId)) {
+      throw new ConflictError("La fila o el movimiento ya está vinculado");
+    }
+    const saved = { ...row, status: "linked" as const, movementId, reviewNote: note };
+    this.historicalImports.set(id, saved);
+    return saved;
+  }
+  async lockHistoricalImportParty(id: string) { return this.party(id); }
+  async stageHistoricalImport(row: HistoricalImportReview, _actorId: number) {
+    const existing = this.historicalImports.get(row.originId);
+    if (existing) return existing;
+    this.historicalImports.set(row.originId, row);
+    return row;
+  }
+  async hasHistoricalImportDocument(id: string) {
+    return [...this.historicalImports.values()].some(row => row.obligationId === id);
+  }
+  async finishHistoricalImport(id: string, status: "created" | "linked", obligationId: string, _actorId: number, note: string | null, category?: string) {
+    const row = this.historicalImports.get(id);
+    if (!row || row.status !== "pending" || [...this.historicalImports.values()].some(item => item.obligationId === obligationId)) {
+      throw new ConflictError("La fila o el documento ya está vinculado");
+    }
+    const saved = { ...row, status, obligationId, reviewNote: note, reviewedCategory: category ?? null };
+    this.historicalImports.set(id, saved);
+    return saved;
+  }
   private balanceChecks = new Map<string, TreasuryBalanceCheck>();
   private transfers = new Map<string, TreasuryTransfer>();
 
@@ -741,8 +823,13 @@ export class MemoryProjectFinanceStore implements ProjectFinanceStore {
       item.direction === "payable" && this.parties.has(item.partyId) && this.parties.get(item.partyId)?.kind !== "client");
     return [
       ...entries.map(item => ({ category: item.category, source: item.kind, cents: item.amountCents })),
-      ...obligations.flatMap(item => expenseNetCosts(item.baseCents, item.taxCents, this.reviewedLines(projectId, item.id))
-        .map(value => ({ ...value, source: "actual" as const }))),
+      ...obligations.flatMap(item => {
+        const lines = this.reviewedLines(projectId, item.id);
+        const historical = [...this.historicalImports.values()].find(row => row.status === "created" && row.obligationId === item.id);
+        return (lines.length ? expenseNetCosts(item.baseCents, item.taxCents, lines) :
+          [{ category: historical?.reviewedCategory ?? null, cents: item.baseCents }])
+          .map(value => ({ ...value, source: "actual" as const }));
+      }),
     ];
   }
   private parties = new Map<string, FinancialParty>();
@@ -900,6 +987,7 @@ export class MemoryProjectFinanceStore implements ProjectFinanceStore {
         (!query.direction || item.direction === query.direction) && (!query.status || item.status === query.status);
     }).map(item => ({
       ...item, partyName: this.parties.get(item.partyId)?.name ?? "", allocatedCents: this.allocated("obligationId", item.id),
+      historicalOriginId: [...this.historicalImports.values()].find(record => record.obligationId === item.id)?.originId,
       ...(this.dueDates.get(item.id)?.at(-1) ?? { dueOn: null, dueDateRevision: 0 }),
     })).filter(item => !query.pendingOnly || (item.status === "posted" && item.grossCents > item.allocatedCents))
       .sort((a, b) => (query.pendingOnly ? (a.dueOn ?? "9999-99-99").localeCompare(b.dueOn ?? "9999-99-99") : 0) ||
@@ -1125,9 +1213,11 @@ export class MemoryProjectFinanceStore implements ProjectFinanceStore {
   }
   async transaction<T>(operation: (repository: ProjectFinanceRepository) => Promise<T>): Promise<T> {
     const snapshot = [new Map(this.parties), new Map(this.costPlanVersions), new Map(this.costPlanEntries), new Map(this.obligations), new Map(this.movements), new Map(this.allocations)] as const;
+    const imports = new Map(this.historicalImports);
     try { return await operation(this); }
     catch (error) {
       [this.parties, this.costPlanVersions, this.costPlanEntries, this.obligations, this.movements, this.allocations] = snapshot;
+      this.historicalImports = imports;
       throw error;
     }
   }

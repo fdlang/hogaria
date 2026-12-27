@@ -1,7 +1,7 @@
 import { ApiClient } from "@/shared/lib/api-client";
 import { ApiContractError, isRecord } from "@/shared/lib/contracts";
 import { EXPENSE_CATEGORIES, type ExpenseReviewLine, type ExpenseSuggestion, type TreasuryTransfer, type TreasuryTransferInput,
-  type TreasuryBalanceCheck, type TreasuryBalanceCheckInput } from "@reformapro/domain";
+  type TreasuryBalanceCheck, type TreasuryBalanceCheckInput, type HistoricalImportDetails, type HistoricalImportReview } from "@reformapro/domain";
 
 type TreasuryBalanceCheckDTO = TreasuryBalanceCheck & { differenceCents: number };
 
@@ -24,6 +24,7 @@ export type ExpenseCaptureStatus = "pending_analysis" | "processing" | "review_r
 
 export interface FinancialPartyDTO { id: string; kind: PartyKind; userId: number | null; name: string; archivedAt: string | null; revision: number; }
 export interface FinancialObligationDTO {
+  historicalOriginId?: string;
   dueOn?: string | null; dueDateRevision?: number;
   id: string; projectId: number; partyId: string; partyName: string; direction: "receivable" | "payable";
   sourceType: string; sourceId: string; baseCents: number; taxCents: number; grossCents: number;
@@ -133,6 +134,7 @@ function obligation(value: unknown): value is FinancialObligationDTO {
     integer(value.baseCents) && integer(value.taxCents) && integer(value.grossCents) && integer(value.allocatedCents) &&
     (value.dueOn === undefined || value.dueOn === null || (typeof value.dueOn === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.dueOn))) &&
     (value.dueDateRevision === undefined || (integer(value.dueDateRevision) && value.dueDateRevision >= 0)) &&
+    (value.historicalOriginId === undefined || typeof value.historicalOriginId === "string") &&
     OBLIGATION_STATUSES.includes(value.status as ObligationStatus) && integer(value.revision) && typeof value.createdAt === "string";
 }
 function movement(value: unknown): value is CashMovementDTO {
@@ -422,6 +424,29 @@ export class FinanceApi {
   }
   async createObligation(input: NewFinancialObligationInput): Promise<FinancialMutationDTO> {
     return mutation(await this.http.post("/finance/obligations", input), "el documento financiero creado");
+  }
+  private historicalReview(value: unknown): HistoricalImportReview {
+    if (!isRecord(value) || typeof value.originId !== "string" || !integer(value.projectId) || !integer(value.row) ||
+      !["pending", "created", "linked"].includes(String(value.status)) || !nullableString(value.obligationId) || !isRecord(value.details)) {
+      throw new ApiContractError("la revisión del apunte histórico");
+    }
+    return value as unknown as HistoricalImportReview;
+  }
+  async historicalImports(projectId: number, signal?: AbortSignal): Promise<HistoricalImportReview[]> {
+    const result = await this.http.get(`/finance/historical-import?projectId=${projectId}`, signal);
+    if (!Array.isArray(result)) throw new ApiContractError("los apuntes históricos");
+    return result.map(item => this.historicalReview(item));
+  }
+  async stageHistoricalImports(projectId: number, rows: { originId: string; row: number; details: HistoricalImportDetails }[]) {
+    const result = await this.http.post("/finance/historical-import", { projectId, rows });
+    if (!Array.isArray(result)) throw new ApiContractError("el lote histórico");
+    return result.map(item => this.historicalReview(item));
+  }
+  async reviewHistoricalImport(input: { projectId: number; originId: string; partyId: string } &
+    ({ action: "link"; obligationId: string; reviewNote: string } |
+      { action: "link_movement"; movementId: string; reviewNote: string } |
+      { action: "create"; sourceType: string; reference: string; category: string; reviewNote?: string; taxCents?: number })) {
+    return this.historicalReview(await this.http.post("/finance/historical-import/review", input));
   }
   async postObligation(id: string, expectedRevision: number): Promise<FinancialMutationDTO> {
     return mutation(await this.http.post(`/finance/obligations/${id}/post`, { expectedRevision }), "el documento contabilizado");

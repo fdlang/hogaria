@@ -1,16 +1,15 @@
-- Producción: Vercel confirma `63e2d9c` activo con la corrección del OCR. Portada y privacidad devuelven 200, y la API privada devuelve 401 sin sesión. Las demás correcciones de auditoría siguen en local.
-- Migraciones de tesorería en orden: `project-finance-cash-box.sql`, `project-finance-bank-accounts.sql`, `project-finance-treasury-transfers.sql` y `project-finance-treasury-checks.sql`.
-- Antes de publicar las correcciones: comprobar el nuevo preflight en Vercel. El bloque de auditoría no incorpora migraciones.
-- Primer uso de Caja real: registrar aperturas verificadas al inicio de su fecha y asignar manualmente los movimientos confirmados. Cotejar cada saldo con el extracto o el recuento.
-- Los totales globales cuentan cobros y pagos confirmados. La conciliación con documentos imputa importes a la obra. Los pagos desde un documento se registran y concilian en una operación.
-- Los traspasos mueven importes entre cuentas propias y su reversión conserva el motivo. Las comprobaciones guardan la diferencia con una nota cuando hay descuadre. Reglas `HOG-FIN-019` a `HOG-FIN-024`.
-- Justificantes: OCR local validado con la foto real de Obramat en Chromium y WebKit. La segunda lectura recupera seis importes que cuadran con 35,25 €. Pendiente ampliar las pruebas a otros proveedores.
-- OCR: fotos procesadas localmente. PDF con revisión manual u OpenAI opcional, previa confirmación por archivo. `EXPENSE_AI_ENABLED=false` mantiene disponible la lectura local.
-- Comparativa: usa el presupuesto vigente y los costes contabilizados. Los justificantes mixtos con IVA desglosado reparten la base por categorías. Una reclasificación conserva el histórico.
-- Correcciones de auditoría en local: firma con trazo visible, regularización sin paginación, guardado de hitos contractuales extensos, bloqueo del alcance al cerrar una obra y fechas civiles de Madrid.
-- Presupuestos: redondeo decimal versionado para emisiones nuevas y cálculo previo para publicaciones históricas. Las obras y ampliaciones gratuitas se conservan sin obligación financiera.
-- Navegación: enlaces canónicos con parámetros, formularios financieros sujetos a la obra de origen, recuperación de cobertura Playwright y contadores de oficios personalizados.
-- Seguridad operativa: dependencias auditadas sin avisos, origen HTTPS y Blob obligatorios en el preflight y comprobación del recibo de Resend.
-- Privacidad: identificados los proveedores de la aplicación y documentado el uso opcional de OpenAI. Pendientes la identidad y el domicilio del responsable, los plazos de conservación y las garantías según las cuentas contratadas.
-- Histórico de `conta`: revisión por lotes de una obra, cotejo con contrapartes y documentos, borradores de gastos seleccionados y exportación CSV de la revisión. Cobros, abonos y excepciones se mantienen pendientes de cotejo en el piloto real.
-- Gráficas de Control económico: saldos y última comprobación por cuenta, cobros y pagos confirmados por mes y comparación de costes por categoría.
+- Git: `main` y su referencia local de `origin/main` están en `5922ec6`. El importador CSV, su migración, la gráfica de dona y sus pruebas están pendientes de commit y publicación.
+- Histórico de `conta`: 312 apuntes de cuatro obras cuadran con el Excel y `03_control_por_obra.csv`. Ingresos de 42.451,00 €, gastos netos de ajustes de 39.700,37 € y diferencia de 2.750,63 €.
+- Revisión documental: 207 apuntes tienen avisos, incluidos 193 gastos sin IVA informado. De los gastos positivos, 92 por 12.661,71 € superan el filtro inicial del archivo y todavía requieren cotejo con Hogaria.
+- Compras: las 218 líneas de `02_compras_detalle.csv` son soporte documental. La fila 82 presenta un descuadre de 0,70 € entre base, IVA y total. Revisar el justificante original.
+- Importador: `01_movimientos.csv` guarda cada apunte con su identificador de origen, sus datos y el resultado del cotejo. El CSV de control comprueba recuentos e importes por obra.
+- El lote permite crear borradores de gastos cotejados con categoría o vincular documentos y cobros ya conciliados. Las excepciones quedan pendientes y registrar el lote no genera movimientos en Caja real.
+- Validación: el CSV real se cargó dos veces en PostgreSQL aislado. Quedaron 312 apuntes pendientes, cero duplicados y cero movimientos nuevos en Caja real. Pasaron typecheck, compilación y pruebas de finanzas, migración y navegador en Chromium y WebKit.
+- Docker local: PostgreSQL responde en `127.0.0.1:5432`. Se aplicaron `professional-profile-trades.sql`, `project-finance-external-professionals.sql` y `project-finance-historical-import.sql`.
+- Esquema versionado `contabilidad_importacion` aplicado en Docker. Lote 1 con 312 movimientos, 218 compras y cuatro obras cuadradas. Conserva las huellas de los CSV. Cero obras vinculadas y cero movimientos en Caja real. La carga auxiliar anterior se conserva.
+- Siguiente paso: con la copia local cargada, vincular una sola obra, comparar los importes de borradores, vínculos y pendientes, repetir la carga y auditar duplicados y saldos antes de continuar con las demás.
+- Caja real: cotejar aperturas y saldos con extractos o recuentos. Revisar los 14 cobros y 12 ajustes negativos del CSV con sus soportes y conciliaciones antes de registrar partidas faltantes.
+- Gráficas: Caja real muestra balances y última comprobación por cuenta y movimientos confirmados por mes. Plan de costes muestra una dona por serie con porcentajes y conserva la tabla de desviaciones.
+- Justificantes: OCR local validado con el ticket de Obramat por 35,25 €. Pendiente ampliar las pruebas a otros proveedores. Los PDF admiten revisión manual u OpenAI opcional previa confirmación por archivo.
+- Privacidad: pendientes la identidad y el domicilio del responsable, los plazos de conservación y las garantías según las cuentas contratadas.
+- Publicación: volver a comprobar el preflight de Vercel con el esquema al día y verificar el despliegue activo antes de usar el importador en producción.

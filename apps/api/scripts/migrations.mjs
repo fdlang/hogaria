@@ -49,6 +49,8 @@ export const MIGRATIONS = [
   "professional-profiles.sql",
   "professional-profile-trades.sql",
   "project-finance-external-professionals.sql",
+  "project-finance-historical-import.sql",
+  "project-finance-accounting-staging.sql",
 ];
 
 const sha256 = (sql) => createHash("sha256").update(sql).digest("hex");

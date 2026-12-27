@@ -16,7 +16,7 @@ const pageSize = 25;
 export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSaved }: {
   api: FinanceApi; projectsApi: ProjectsApi; onClose: () => void; onDraftSaved: () => void;
 }) {
-  const [book, setBook] = useState<ReturnType<typeof readExpenseWorkbook> | null>(null);
+  const [book, setBook] = useState<(ReturnType<typeof readExpenseWorkbook> & { sourceIssues?: ReadonlyMap<number, string> }) | null>(null);
   const [name, setName] = useState("");
   const [project, setProject] = useState("");
   const [contract, setContract] = useState("");
@@ -30,7 +30,9 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
   const [page, setPage] = useState(1);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [control, setControl] = useState<{ count?: number; error?: string; checking?: boolean } | null>(null);
   const version = useRef(0);
+  const controlVersion = useRef(0);
   const projectsInApp = useResource(async signal => {
     if (!book) return [];
     const first = await projectsApi.page({ page: 1, limit: 100, status: "all" }, signal);
@@ -48,20 +50,36 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
 
   const load = async (file?: File) => {
     const request = ++version.current;
+    controlVersion.current++;
+    setControl(null);
     setSavedRows(new Set());
     setBook(null); setError(null); setProject(""); setContract(""); setTarget(null); setSection("movements"); setPage(1); setOnlyIssues(false); setName(file?.name ?? "");
     setBusy(Boolean(file));
     if (!file) return;
     try {
-      if (!/\.xlsx$/i.test(file.name)) throw new Error("Selecciona un archivo .xlsx.");
-      if (file.size > 10 * 1024 * 1024) throw new Error("El Excel supera el límite de 10 MiB.");
-      const { readExpenseWorkbook } = await import("../expense-import-xlsx");
-      const result = readExpenseWorkbook(new Uint8Array(await file.arrayBuffer()));
+      if (!/\.(xlsx|csv)$/i.test(file.name)) throw new Error("Selecciona un archivo .xlsx o .csv.");
+      if (file.size > 10 * 1024 * 1024) throw new Error("El archivo supera el límite de 10 MiB.");
+      const result = /\.csv$/i.test(file.name)
+        ? (await import("../expense-import-csv")).readExpenseCsv(await file.text())
+        : (await import("../expense-import-xlsx")).readExpenseWorkbook(new Uint8Array(await file.arrayBuffer()));
       if (request === version.current) setBook(result);
     } catch (cause) {
       if (request === version.current) setError(cause instanceof Error ? cause.message : "No se pudo leer el Excel.");
     } finally {
       if (request === version.current) setBusy(false);
+    }
+  };
+  const verifyControl = async (file?: File) => {
+    const request = ++controlVersion.current;
+    if (!file || !book) { setControl(null); return; }
+    setControl({ checking: true });
+    try {
+      if (file.size > 1024 * 1024) throw new Error("El archivo de control supera el límite de 1 MiB.");
+      const { verifyExpenseControlCsv } = await import("../expense-import-csv");
+      const count = verifyExpenseControlCsv(await file.text(), book.rows);
+      if (request === controlVersion.current) setControl({ count });
+    } catch (cause) {
+      if (request === controlVersion.current) setControl({ error: (cause as Error).message });
     }
   };
 
@@ -82,7 +100,9 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
   const review = (row: ExpenseImportRow) => {
     const key = duplicateKey(row);
     const notices = expenseImportIssues(row);
-    if (key && (counts.get(key) ?? 0) > 1) notices.push("Coincidencia con otra fila del Excel");
+    const sourceIssue = book?.sourceIssues?.get(row.row);
+    if (sourceIssue) notices.push(sourceIssue);
+    if (key && (counts.get(key) ?? 0) > 1) notices.push("Coincidencia con otra fila del archivo");
     if (matches(row).length) notices.push("Posible coincidencia con justificante de Hogaria");
     return notices;
   };
@@ -122,7 +142,7 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
       </small>)}
       {savedRows.has(row.row) ? <small className="finance-cell-note">Borrador disponible en Documentos</small> :
         targetProject && !targetProject.archivedAt && project && captures.data?.target === target &&
-        !captures.loading && !captures.error && !matches(row).length && historicalExpenseDraftAmounts(row, 0) &&
+        !captures.loading && !captures.error && !matches(row).length && !book?.sourceIssues && (counts.get(duplicateKey(row) || "") ?? 0) < 2 && historicalExpenseDraftAmounts(row, 0) &&
         <Button type="button" small variant="ghost" onClick={() => setDraftRow(row)}>Preparar borrador fila {row.row}</Button>}
     </> },
   ];
@@ -152,10 +172,10 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
   ];
 
   return <Modal open onClose={savingDraft ? undefined : () => { version.current++; onClose(); }}
-    unclosable={savingDraft} title="Revisar Excel de contabilidad" width={1120}>
+    unclosable={savingDraft} title="Revisar contabilidad histórica" width={1120}>
     <div className="finance-form">
-      {batch && targetProject ? <HistoricalExpenseBatch api={api} projectId={targetProject.id} rows={projectRows}
-        blocked={new Set(projectRows.filter(row => savedRows.has(row.row) || matches(row).length || (counts.get(duplicateKey(row) || "") ?? 0) > 1).map(row => row.row))}
+      {batch && targetProject ? <HistoricalExpenseBatch api={api} projectId={targetProject.id} rows={scope} sourceIssues={book?.sourceIssues}
+        blocked={new Set(scope.filter(row => savedRows.has(row.row) || matches(row).length || (counts.get(duplicateKey(row) || "") ?? 0) > 1).map(row => row.row))}
         onBack={() => setBatch(false)} setLocked={setSavingDraft} onSaved={row => {
           setSavedRows(current => new Set(current).add(row));
           onDraftSaved();
@@ -166,13 +186,19 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
           setDraftRow(null);
           onDraftSaved();
         }} /> : <>
-      <p className="finance-form__intro">Revisa el Excel y selecciona la obra equivalente para cotejar justificantes y preparar borradores de gasto.</p>
-      <Input label="Excel de contabilidad" type="file" accept=".xlsx" onChange={event => void load(event.target.files?.[0])} />
-      {busy && <p role="status">Leyendo Excel…</p>}
+      <p className="finance-form__intro">Abre el Excel original o el CSV de movimientos (01_movimientos.csv) y selecciona la obra equivalente para cotejar justificantes y preparar borradores de gasto.</p>
+      <Input label="Archivo de contabilidad" type="file" accept=".xlsx,.csv" onChange={event => void load(event.target.files?.[0])} />
+      {busy && <p role="status">Leyendo archivo…</p>}
       {error && <p role="alert" className="finance-form__error">{error}</p>}
       {book && <>
         <p role="status"><strong>{name}</strong> · {rows.length} apuntes con importe{book.zeroRows ? ` · ${book.zeroRows} filas a cero omitidas` : ""}</p>
-        <Select label="Obra en el Excel" value={project} onChange={event => { setProject(event.target.value); setContract(""); setTarget(null); setPage(1); }}>
+        {book.sourceIssues && <>
+          <Input label="CSV de control por obra (opcional)" type="file" accept=".csv" onChange={event => void verifyControl(event.target.files?.[0])} />
+          {control?.checking && <p role="status">Comprobando los totales…</p>}
+          {control?.error && <p role="alert">{control.error}</p>}
+          {control?.count && <p role="status">Los apuntes e importes cuadran en {control.count} obras.</p>}
+        </>}
+        <Select label="Obra en el archivo" value={project} onChange={event => { setProject(event.target.value); setContract(""); setTarget(null); setPage(1); }}>
           <option value="">Todas las obras</option>
           {projects.map(value => <option key={value} value={value}>{value}</option>)}
         </Select>
@@ -195,9 +221,9 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
             <p role="alert">{captures.error} <Button small variant="ghost" onClick={() => void captures.refresh()}>Reintentar cotejo</Button></p> :
             <p role="status">{scope.filter(row => matches(row).length).length} apuntes con posibles coincidencias en justificantes. Revisa el original antes de decidir.</p>)}
           {targetProject && !targetProject.archivedAt && captures.data?.target === target && !captures.loading && !captures.error &&
-            <div><Button small variant="ghost" onClick={() => setBatch(true)}>Revisar lote de la obra</Button></div>}
+            <div><Button small variant="ghost" disabled={Boolean(control?.checking || control?.error)} onClick={() => setBatch(true)}>Revisar lote de la obra</Button></div>}
         </>}
-        {contracts.length > 0 && <Select label="Contrato en el Excel" value={contract} onChange={event => { setContract(event.target.value); setPage(1); }}>
+        {contracts.length > 0 && <Select label="Contrato en el archivo" value={contract} onChange={event => { setContract(event.target.value); setPage(1); }}>
           <option value="">Todos los contratos</option>
           {contracts.map(value => <option key={value} value={value}>{value}</option>)}
         </Select>}

@@ -32,6 +32,11 @@ import {
   fiscalPolicyAt,
   FINANCIAL_ATTACHMENT_KINDS,
   isFinancialAttachmentTargetValid,
+  historicalImportOriginIsValid,
+  expenseImportIssues,
+  historicalExpenseDraftAmounts,
+  historicalCashMatchAmount,
+  type HistoricalImportDetails,
   type CashDirection,
   type CashMethod,
   type CostPlanEntryKind,
@@ -849,6 +854,119 @@ export class ProjectFinanceUseCases {
     });
   }
 
+  async listHistoricalImports(actorId: number, projectId: number) {
+    await this.admin(actorId);
+    await this.activeProject(projectId);
+    return this.store.historicalImportRows(projectId);
+  }
+
+  async stageHistoricalImports(actorId: number, input: unknown) {
+    const actor = await this.admin(actorId);
+    const value = record(input);
+    const projectId = positiveId(value.projectId, "projectId");
+    await this.activeProject(projectId);
+    if (!Array.isArray(value.rows) || !value.rows.length || value.rows.length > 40) {
+      throw new ValidationError("Selecciona entre 1 y 40 filas por envío", "rows");
+    }
+    const batch = value.rows.map(inputRow => {
+      const source = record(inputRow);
+      const row = positiveId(source.row, "row");
+      const originId = text(source.originId, "originId", 120);
+      if (row > 2147483647 || !historicalImportOriginIsValid(originId, row)) throw new ValidationError("Origen de fila inválido", "originId");
+      const raw = record(source.details);
+      const str = (key: keyof HistoricalImportDetails, max = 500) => text(raw[key], key, max, 0).replace(/\u0000/g, "");
+      const amount = (key: keyof HistoricalImportDetails) => {
+        const n = raw[key];
+        if (typeof n !== "number" || !Number.isSafeInteger(n) || Math.abs(n) > 100_000_000_000) throw new ValidationError("Importe histórico inválido", key);
+        return n;
+      };
+      const nullableAmount = (key: keyof HistoricalImportDetails) => raw[key] === null ? null : amount(key);
+      const details: HistoricalImportDetails = {
+        reference: str("reference"), date: raw.date === null ? null : localDate(raw.date, "date"),
+        project: str("project"), party: str("party"), category: str("category", 120),
+        description: str("description", 4000), income: amount("income"), expense: amount("expense"),
+        tax: nullableAmount("tax"), salesTax: nullableAmount("salesTax"), reportedNet: nullableAmount("reportedNet"),
+        notes: str("notes", 4000), contract: str("contract"), code: str("code"), issuer: str("issuer"), issue: str("issue", 2000),
+      };
+      if (!details.income && !details.expense) throw new ValidationError("Fila histórica sin importe", "rows");
+      return { originId, projectId, row, details, status: "pending" as const, obligationId: null };
+    }).sort((a, b) => a.originId.localeCompare(b.originId));
+    if (new Set(batch.map(row => row.originId)).size !== batch.length) throw new ValidationError("Hay filas de origen repetidas", "rows");
+    return this.store.transaction(async repository => {
+      const saved = [];
+      for (const row of batch) {
+        const current = await repository.stageHistoricalImport(row, actor.id);
+        if (current.projectId !== projectId || Object.entries(row.details).some(([key, data]) => current.details[key as keyof HistoricalImportDetails] !== data)) {
+          throw new ConflictError(`La fila ${row.row} ya está registrada con otra obra o con datos distintos`);
+        }
+        saved.push(current);
+      }
+      return saved;
+    });
+  }
+
+  async reviewHistoricalImport(actorId: number, input: unknown) {
+    const actor = await this.admin(actorId);
+    const value = record(input);
+    const projectId = positiveId(value.projectId, "projectId");
+    await this.activeProject(projectId);
+    const originId = text(value.originId, "originId", 120);
+    const action = enumValue(value.action, ["create", "link", "link_movement"] as const, "action");
+    return this.store.transaction(async repository => {
+      const row = await repository.lockHistoricalImport(originId);
+      if (!row || row.projectId !== projectId) throw new NotFoundError("Fila histórica");
+      if (row.status !== "pending") return row;
+      const expense = { row: row.row, ...row.details };
+      if (action === "link_movement") {
+        const note = text(value.reviewNote, "reviewNote", 1000, 3);
+        const movementId = uuid(value.movementId, "movementId");
+        const movement = await repository.movement(movementId);
+        if (!movement || movement.partyId !== uuid(value.partyId, "partyId") || movement.direction !== "inflow" ||
+          movement.status !== "confirmed" || movement.amountCents !== historicalCashMatchAmount(expense) ||
+          (expense.date && expense.date !== movement.occurredOn)) throw new ConflictError("El cobro confirmado no coincide con el apunte");
+        const allocations = await repository.listAllocations(movementId, 1, 100);
+        const active = allocations.items.filter(item => !item.reversed);
+        if (allocations.pages > 1 || !active.length || active.some(item => item.projectId !== projectId) ||
+          active.reduce((sum, item) => sum + item.amountCents, 0) !== movement.amountCents) {
+          throw new ConflictError("Coteja primero la conciliación completa del cobro en esta obra");
+        }
+        return repository.linkHistoricalMovement(originId, movementId, actor.id, note);
+      }
+      if (expense.income !== 0 || expense.expense <= 0) throw new ValidationError("Esta revisión solo vincula gastos positivos con documentos");
+      const partyId = uuid(value.partyId, "partyId");
+      const party = await repository.lockHistoricalImportParty(partyId);
+      if (!party || party.archivedAt || party.kind === "client") throw new NotFoundError("Contraparte financiera");
+      if (action === "link") {
+        const obligation = await repository.obligation(uuid(value.obligationId, "obligationId"));
+        if (!obligation || obligation.projectId !== projectId || obligation.partyId !== partyId || obligation.direction !== "payable" ||
+          obligation.status === "voided" || obligation.grossCents !== expense.expense) throw new ConflictError("El documento no coincide con la obra, contraparte e importe");
+        const note = text(value.reviewNote, "reviewNote", 1000, 3);
+        return repository.finishHistoricalImport(originId, "linked", obligation.id, actor.id, note);
+      }
+      const note = optionalText(value.reviewNote, "reviewNote", 1000);
+      const reviewedTax = value.taxCents === undefined ? expense.tax : cents(value.taxCents, "taxCents");
+      const amounts = historicalExpenseDraftAmounts(expense, reviewedTax);
+      const requiresNote = expenseImportIssues(expense).length > 0 || expense.issue || reviewedTax !== expense.tax ||
+        (expense.reportedNet !== null && expense.reportedNet !== amounts?.baseCents);
+      if (!amounts || (requiresNote && (!note || note.length < 3))) {
+        throw new ConflictError("Coteja la incidencia y el soporte antes de crear un borrador");
+      }
+      const category = text(value.category, "category", 120);
+      const sourceType = enumValue(value.sourceType, ["expense_receipt", "supplier_invoice", "work_entry"] as const, "sourceType");
+      if (!isFinancialObligationClassificationValid("payable", sourceType, party.kind)) throw new ValidationError("El tipo de documento no corresponde a la contraparte");
+      const sourceId = text(value.reference, "reference", 160);
+      const existing = await repository.listObligations({ partyId, search: sourceId, page: 1, limit: 100 });
+      if (existing.pages > 1 || existing.items.some(item => item.sourceId.toLowerCase() === sourceId.toLowerCase())) {
+        throw new ConflictError("La referencia ya existe. Vincula el documento tras cotejarlo");
+      }
+      const id = uuid(this.newId());
+      const obligation = await repository.addObligation({ id, projectId, partyId, direction: "payable", sourceType, sourceId,
+        currency: "EUR", ...amounts, grossCents: expense.expense, status: "draft", createdBy: actor.id });
+      if (obligation.id !== id) throw new ConflictError("El documento se ha registrado durante el cotejo");
+      return repository.finishHistoricalImport(originId, "created", id, actor.id, note, category);
+    });
+  }
+
   async postObligation(actorId: number, id: string, expectedRevision: number) {
     await this.admin(actorId);
     const obligation = await this.store.obligation(uuid(id));
@@ -876,6 +994,7 @@ export class ProjectFinanceUseCases {
     const obligation = await this.store.obligation(uuid(id));
     if (!obligation) throw new NotFoundError("Obligación financiera");
     if (!canDiscardFinancialDocument(obligation.status)) throw new ConflictError("Solo se pueden eliminar documentos en borrador");
+    if (await this.store.hasHistoricalImportDocument(obligation.id)) throw new ConflictError("El documento forma parte del histórico de importación");
     await this.store.deleteDraftObligation(obligation.id, revision(expectedRevision));
   }
 

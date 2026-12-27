@@ -4,7 +4,7 @@ import { useResource } from "@/shared/hooks/useResource";
 import { formatMoney } from "@/shared/lib/formatters";
 import { Button, EmptyState, Select } from "@/shared/ui";
 import type { FinanceApi } from "../api/finance.api";
-import { FinanceBarChart } from "./FinanceBarChart";
+import { CostDistributionChart, type CostMetric } from "./CostDistributionChart";
 
 const money = (cents: number) => formatMoney(cents / 100);
 const alertLabels = {
@@ -18,6 +18,7 @@ export function CostComparisonPanel({ api, projectId, refreshVersion }: {
 }) {
   const comparison = useResource(signal => api.costComparison(projectId, signal), [api, projectId, refreshVersion]);
   const [category, setCategory] = useState("");
+  const [metric, setMetric] = useState<CostMetric | null>(null);
   const data = comparison.data ?? [];
   const hasApprovedBudget = data.some(row => row.budgetCents !== null);
   const rows = data.map(row => ({ row, alert: projectCostAlert(row, hasApprovedBudget) }));
@@ -37,13 +38,11 @@ export function CostComparisonPanel({ api, projectId, refreshVersion }: {
       {overBudget > 0 && <p className="finance-cost-comparison__alert" role="status">
         {overBudget === 1 ? "1 categoría supera su presupuesto aprobado." : `${overBudget} categorías superan su presupuesto aprobado.`}
       </p>}
-      <Select label="Categoría en la comparativa" value={currentCategory} onChange={event => setCategory(event.target.value)}>
+      <CostDistributionChart rows={data} selected={metric} onSelect={setMetric} />
+      <Select label="Categoría en la tabla" value={currentCategory} onChange={event => setCategory(event.target.value)}>
         <option value="">Todas las categorías</option>
         {rows.map(({ row }) => <option key={categoryKey(row.category)} value={categoryKey(row.category)}>{row.category ?? "Sin categoría asignable"}</option>)}
       </Select>
-      <FinanceBarChart title="Presupuesto, compromisos y coste contabilizado" series={["Presupuesto", "Comprometido", "Contabilizado"]}
-        groups={visibleRows.map(({ row }) => ({ label: row.category ?? "Sin categoría asignable",
-          values: [row.budgetCents, row.committedCents, row.actualCents] }))} />
       <div className="finance-cost-comparison__table" role="region" aria-label="Importes por categoría" tabIndex={0}>
         <table>
           <thead><tr>{["Categoría", "Presupuestado", "Comprometido", "Contabilizado", "Desviación"].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>

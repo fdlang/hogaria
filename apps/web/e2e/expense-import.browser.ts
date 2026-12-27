@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
+import type { HistoricalImportReview } from "@reformapro/domain";
 
 const main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -25,12 +26,31 @@ const fixture = Buffer.from(zipSync({
 
 test("previews accounting workbooks locally and filters by project and review issues", async ({ page }) => {
   const writes: string[] = [];
+  const history = new Map<string, HistoricalImportReview>();
   await page.addInitScript(() => sessionStorage.setItem("rp_token", "test-token"));
   await page.route("**/api/**", route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (request.method() !== "GET") writes.push(path);
     if (path === "/api/auth/me") return route.fulfill({ json: { id: 1, nombre: "Admin", email: "admin@test.invalid", rol: "admin", activo: true } });
+    if (path === "/api/finance/historical-import") {
+      if (request.method() === "GET") return route.fulfill({ json: [...history.values()] });
+      const { projectId, rows } = request.postDataJSON();
+      const saved = rows.map((row: HistoricalImportReview) => {
+        const entry = history.get(row.originId) ?? { ...row, projectId, status: "pending" as const, obligationId: null };
+        history.set(row.originId, entry);
+        return entry;
+      });
+      return route.fulfill({ json: saved });
+    }
+    if (path === "/api/finance/historical-import/review") {
+      const { originId, reference, category } = request.postDataJSON();
+      expect(reference).toBe("R-12-ORIGINAL");
+      expect(category).toBe("Material");
+      const entry = { ...history.get(originId)!, status: "created" as const, obligationId: "draft-csv" };
+      history.set(originId, entry);
+      return route.fulfill({ json: entry });
+    }
     if (path === "/api/finance/parties") return route.fulfill({ json: { items: [
       { id: "party-1", kind: "professional", name: "Ayudante", userId: null, archivedAt: null, revision: 1 },
       { id: "party-2", kind: "supplier", name: "Proveedor", userId: null, archivedAt: null, revision: 1 },
@@ -71,15 +91,15 @@ test("previews accounting workbooks locally and filters by project and review is
     return route.fulfill({ json: { items: [], total: 0, page: 1, limit: 20, pages: 0, count: 0 } });
   });
   await page.goto("/admin/finance?tab=movements");
-  await page.getByRole("button", { name: "Revisar Excel de contabilidad" }).click();
+  await page.getByRole("button", { name: "Revisar contabilidad histórica" }).click();
   const modal = page.getByRole("dialog");
-  const input = modal.getByLabel("Excel de contabilidad");
+  const input = modal.getByLabel("Archivo de contabilidad");
   await input.setInputFiles({ name: "contabilidad.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: fixture });
   await expect(modal.getByText(/5 apuntes con importe/)).toBeVisible();
-  await modal.getByLabel("Obra en el Excel").selectOption("Alcorcón");
+  await modal.getByLabel("Obra en el archivo").selectOption("Alcorcón");
   await expect(modal.getByRole("cell", { name: "2026-12-01", exact: true })).toHaveCount(4);
   await expect(modal.getByRole("cell", { name: /35,25/ })).toBeVisible();
-  await modal.getByLabel("Contrato en el Excel").selectOption("Baño");
+  await modal.getByLabel("Contrato en el archivo").selectOption("Baño");
   await modal.getByText("Detalle de la fila 5").click();
   await expect(modal.getByText("Emisor de prueba")).toBeVisible();
   await expect(modal.getByText(/29,13/)).toBeVisible();
@@ -90,7 +110,7 @@ test("previews accounting workbooks locally and filters by project and review is
   await expect(modal.getByRole("cell", { name: /Pieza de prueba/ })).toBeVisible();
   await expect(modal.getByRole("cell", { name: "Movimientos · fila 5 · Posible justificante en Hogaria", exact: true })).toBeVisible();
   await modal.getByRole("button", { name: "Movimientos", exact: true }).click();
-  await modal.getByLabel("Contrato en el Excel").selectOption("");
+  await modal.getByLabel("Contrato en el archivo").selectOption("");
   await expect(modal.getByRole("button", { name: "Preparar borrador fila 5" })).toHaveCount(0);
   await modal.getByRole("button", { name: "Preparar borrador fila 7" }).click();
   await modal.getByLabel("Contraparte del gasto", { exact: true }).selectOption("party-1");
@@ -115,9 +135,31 @@ test("previews accounting workbooks locally and filters by project and review is
   await modal.getByRole("button", { name: "Guardar 2 borradores" }).click();
   await expect(modal.getByText("Guardado en Documentos", { exact: true })).toHaveCount(2);
   await modal.getByRole("button", { name: "Volver", exact: true }).click();
-  await modal.getByLabel("Obra en el Excel").selectOption("");
+  await modal.getByLabel("Obra en el archivo").selectOption("");
   await modal.getByRole("checkbox", { name: /avisos de revisión/ }).check();
   await expect(modal.getByText(/Fecha por confirmar.*Revisar devolución/)).toBeVisible();
   await expect(modal.getByRole("cell", { name: /Justificante/ })).toHaveCount(0);
-  expect(writes).toEqual(Array(3).fill("/api/finance/obligations"));
+
+  await input.setInputFiles({
+    name: "01_movimientos.csv", mimeType: "text/csv", buffer: Buffer.from([
+      "id_origen;fila;referencia;fecha;obra;categoria;contraparte;concepto;ingreso_eur;gasto_eur;iva_soportado_eur;iva_repercutido_eur;base_segun_excel_eur;observaciones;contrato;codigo;emisor;incidencias",
+      "sample:movimientos:11;11;R-11;2026-12-01;Alcorcón;Material;Ayudante;Compra en CSV;;61.71;10.71;;51.00;;;;;Cotejar documento existente",
+      "sample:movimientos:12;12;R-12;2026-12-01;Alcorcón;Material;Ayudante;Compra revisable;;60.50;10.50;;50.00;;;;;",
+    ].join("\r\n")),
+  });
+  await expect(modal.getByText(/2 apuntes con importe/)).toBeVisible();
+  await expect(modal.getByText("Cotejar documento existente", { exact: true })).toBeVisible();
+  await modal.getByLabel("Obra en el archivo").selectOption("Alcorcón");
+  await modal.getByLabel("Obra de Hogaria para cotejar justificantes").selectOption("7");
+  await modal.getByRole("button", { name: "Revisar lote de la obra" }).click();
+  await modal.getByRole("button", { name: "Guardar 2 apuntes para revisión" }).click();
+  await modal.getByLabel("Referencia original de fila 12").fill("R-12-ORIGINAL");
+  await modal.getByRole("checkbox", { name: "He cotejado el soporte de la fila 12" }).check();
+  await expect(modal.getByRole("checkbox", { name: "He cotejado el soporte de la fila 11" })).toHaveCount(0);
+  await modal.getByRole("button", { name: "Guardar 1 borradores" }).click();
+  await expect(modal.getByText("Guardado en Documentos", { exact: true })).toBeVisible();
+  await modal.getByRole("button", { name: "Volver", exact: true }).click();
+  await modal.getByRole("button", { name: "Revisar lote de la obra" }).click();
+  await expect(modal.getByText("Guardado en Documentos", { exact: true })).toBeVisible();
+  expect(writes).toEqual([...Array(3).fill("/api/finance/obligations"), "/api/finance/historical-import", "/api/finance/historical-import/review"]);
 });

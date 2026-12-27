@@ -6,6 +6,7 @@ import { ConflictError } from "@reformapro/domain/errors";
 import { applyMigrations, MIGRATIONS } from "../../../scripts/migrations.mjs";
 import { MemoryProjectFinanceStore, PostgresProjectFinanceStore } from "./postgresProjectFinanceStore.js";
 import { PostgresExpenseCaptureStore } from "./postgresExpenseCaptureStore.js";
+import type { HistoricalImportReview } from "@reformapro/domain";
 
 let database: PGlite | undefined;
 
@@ -72,6 +73,8 @@ describe("project finance migration", () => {
     expect(applied.filter(name => name === "project-finance-due-dates.sql")).toHaveLength(1);
     expect(applied.filter(name => name === "project-finance-expense-reclassifications.sql")).toHaveLength(1);
     expect(applied.filter(name => name === "project-finance-external-professionals.sql")).toHaveLength(1);
+    expect(applied.filter(name => name === "project-finance-historical-import.sql")).toHaveLength(1);
+    expect(applied.filter(name => name === "project-finance-accounting-staging.sql")).toHaveLength(1);
     await expect(applyMigrations(adapter)).resolves.toEqual([]);
 
     await database.exec(`
@@ -95,6 +98,31 @@ describe("project finance migration", () => {
         10000,2100,12100,'draft',1
       );
     `);
+
+    const schema = "contabilidad_importacion";
+    await database.exec(`
+      INSERT INTO ${schema}.lotes(id,movimientos_sha256,compras_sha256,control_sha256,movimientos_esperados,compras_esperadas,obras_esperadas)
+      VALUES(1,repeat('a',64),repeat('b',64),repeat('c',64),1,1,1);
+      INSERT INTO ${schema}.control_obras(lote_id,obra_origen,apuntes,ingresos_centimos,gastos_centimos,diferencia_centimos)
+      VALUES(1,'Obra de origen',1,0,3500,-3500);
+      INSERT INTO ${schema}.movimientos(lote_id,id_origen,fila,obra_origen,ingreso_centimos,gasto_centimos,datos)
+      VALUES(1,'test:movimientos:2',2,'Obra de origen',0,3500,'{}');
+    `);
+    const ready = () => database!.query(`SELECT id_origen,proyecto_id FROM ${schema}.apuntes_para_revision`);
+    expect((await database.query(`SELECT cuadra FROM ${schema}.cuadre_lotes`)).rows).toEqual([{ cuadra: false }]);
+    await database.exec(`INSERT INTO ${schema}.compras_detalle VALUES(1,'test:compras:2',2,'{}')`);
+    expect((await database.query(`SELECT cuadra FROM ${schema}.cuadre_lotes`)).rows).toEqual([{ cuadra: true }]);
+    expect((await ready()).rows).toEqual([]);
+    await database.exec(`UPDATE ${schema}.control_obras SET proyecto_id=1,vinculado_por=1,vinculado_en=now() WHERE lote_id=1`);
+    expect((await ready()).rows).toEqual([{ id_origen: "test:movimientos:2", proyecto_id: 1 }]);
+    expect((await database.query(`SELECT count(*)::int AS total FROM cash_movements`)).rows).toEqual([{ total: 0 }]);
+    const historyStore = new PostgresProjectFinanceStore(adapter as unknown as Pool);
+    const origin: HistoricalImportReview = { originId: "test:movimientos:2", row: 2, projectId: 1, status: "pending", obligationId: null,
+      details: { reference: "", date: null, project: "Obra", party: "Client", category: "", description: "",
+        income: 12100, expense: 0, tax: null, salesTax: null, reportedNet: null, notes: "", contract: "", code: "", issuer: "", issue: "" } };
+    await historyStore.transaction(repository => repository.stageHistoricalImport(origin, 1));
+    await historyStore.transaction(repository => repository.stageHistoricalImport(origin, 1));
+    expect(await historyStore.historicalImportRows(1)).toMatchObject([{ ...origin, status: "pending" }]);
 
     await database.query(`
       UPDATE financial_obligations

@@ -713,11 +713,19 @@ test("retries the cost comparison and keeps the table within a mobile viewport",
   await expect(comparison.getByText("Gasto sin partida aprobada", { exact: true })).toBeVisible();
   await expect(comparison.getByText("Revisar clasificación", { exact: true })).toBeVisible();
   const tableRegion = comparison.getByRole("region", { name: "Importes por categoría" });
+  const chart = comparison.getByRole("region", { name: "Distribución de costes de la obra" });
+  await expect(chart.getByText(/^9,00/).first()).toBeVisible();
+  await chart.getByLabel("Importe en el gráfico").selectOption("actualCents");
+  await expect(chart.getByText(/^12,34/)).toBeVisible();
+  await comparison.getByLabel("Categoría en la tabla").selectOption(JSON.stringify("Materiales"));
+  await expect(tableRegion.getByRole("rowheader", { name: "Pintura" })).toHaveCount(0);
+  await expect(chart.getByText("Pintura", { exact: true })).toBeVisible();
+  await comparison.getByLabel("Categoría en la tabla").selectOption("");
   expect(await tableRegion.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   await page.getByRole("button", { name: /Actualizar$/ }).first().click();
   await expect(tableRegion.getByText(/^9,27/)).toBeVisible();
-  await expect(comparison.getByRole("region", { name: "Presupuesto, compromisos y coste contabilizado" }).getByText(/^9,27/)).toBeVisible();
+  await expect(chart.getByText(/^9,27/)).toBeVisible();
   await expect(comparison.getByText("Sobre el presupuesto", { exact: true })).toHaveCount(0);
 });
 

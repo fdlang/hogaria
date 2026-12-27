@@ -1,6 +1,7 @@
 // Business, 2026-12-27. Historical ledger entries require evidence before being
 // recorded as cash. Review 2027-03-27 with administration and the accountant.
 export interface ExpenseImportRow {
+  originId?: string;
   row: number;
   reference: string;
   date: string | null;
@@ -17,6 +18,31 @@ export interface ExpenseImportRow {
   contract: string;
   code: string;
   issuer: string;
+}
+
+export type HistoricalImportDetails = Omit<ExpenseImportRow, "row" | "originId"> & { issue: string };
+export interface HistoricalImportReview {
+  originId: string;
+  projectId: number;
+  row: number;
+  details: HistoricalImportDetails;
+  status: "pending" | "created" | "linked";
+  obligationId: string | null;
+  movementId?: string | null;
+  reviewNote?: string | null;
+  reviewedCategory?: string | null;
+}
+
+// Negocio. Identidad de exportación y coincidencias revisadas antes de escribir.
+// Vigente desde 2026-12-27. Revisar 2027-03-27 con administración.
+export function historicalImportOriginIsValid(id: string, row: number): boolean {
+  return /^[\w.-]{1,80}:movimientos:\d+$/.test(id) && Number(id.split(":").at(-1)) === row;
+}
+// Negocio. Vigente desde 2026-12-27. Revisar 2027-03-27.
+export function historicalCashMatchAmount(row: Pick<ExpenseImportRow, "income" | "expense">): number | null {
+  if (row.income > 0 && row.expense === 0) return row.income;
+  if (row.expense < 0 && row.income === 0) return -row.expense;
+  return null;
 }
 
 export function expenseImportIssues(row: ExpenseImportRow): string[] {

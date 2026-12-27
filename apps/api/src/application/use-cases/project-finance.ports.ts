@@ -13,6 +13,7 @@ import type {
   TreasuryTransfer,
   TreasuryBalanceCheck,
   TreasuryTransferInput,
+  HistoricalImportReview,
 } from "@reformapro/domain";
 
 export type NewFinancialParty = Omit<FinancialParty, "revision" | "archivedAt" | "createdAt" | "updatedAt">;
@@ -29,7 +30,7 @@ export interface FinancialPartyPageQuery { page: number; limit: number; search: 
 export interface FinancialObligationPageQuery { page: number; limit: number; search: string; projectId?: number; obligationId?: string; partyId?: string; direction?: FinancialObligation["direction"]; status?: FinancialObligation["status"]; pendingOnly?: boolean; }
 export interface CashMovementPageQuery { page: number; limit: number; search: string; partyId?: string; direction?: CashMovement["direction"]; status?: CashMovement["status"]; unallocatedOnly?: boolean; }
 export interface CostPlanEntryPageQuery { page: number; limit: number; search: string; projectId: number; kind?: CostPlanEntry["kind"]; status?: CostPlanEntry["status"]; versionStatus?: CostPlanVersion["status"]; }
-export type FinancialObligationListItem = FinancialObligation & { partyName: string; allocatedCents: number; dueOn: string | null; dueDateRevision: number };
+export type FinancialObligationListItem = FinancialObligation & { partyName: string; allocatedCents: number; dueOn: string | null; dueDateRevision: number; historicalOriginId?: string | undefined };
 export type CashMovementListItem = CashMovement & {
   partyName: string; allocatedCents: number; cashBoxRevision: number; cashBoxAssigned: boolean;
   bankAssignmentRevision: number; bankAccountId: string | null;
@@ -39,6 +40,13 @@ export type CostPlanEntryListItem = CostPlanEntry & { partyName: string | null }
 export type FinancialAttachmentListItem = FinancialAttachment & { fileName: string; mimeType: string; size: number };
 
 export interface ProjectFinanceRepository {
+  historicalImportRows(projectId: number): Promise<HistoricalImportReview[]>;
+  lockHistoricalImport(id: string): Promise<HistoricalImportReview | null>;
+  lockHistoricalImportParty(id: string): Promise<FinancialParty | null>;
+  hasHistoricalImportDocument(id: string): Promise<boolean>;
+  linkHistoricalMovement(id: string, movementId: string, actorId: number, note: string): Promise<HistoricalImportReview>;
+  stageHistoricalImport(row: HistoricalImportReview, actorId: number): Promise<HistoricalImportReview>;
+  finishHistoricalImport(id: string, status: "created" | "linked", obligationId: string, actorId: number, note: string | null, category?: string): Promise<HistoricalImportReview>;
   recordDueDate(input: { id: string; projectId: number; revision: number; dueOn: string | null; actorId: number }): Promise<void>;
   approvedCostPlanCategories(): Promise<string[]>;
   costComparison(projectId: number): Promise<import("@reformapro/domain").CostComparisonAmount[]>;

@@ -27,7 +27,7 @@ function setup(actor: User = admin, files?: { findById(id: number): Promise<unkn
     allocatedToMovement: vi.fn(async () => 0), allocatedToObligation: vi.fn(async () => 0),
     summaryInput: vi.fn(),
     costComparison: vi.fn(async () => [{ category: "tools", source: "actual", cents: 100 }]),
-    recordDueDate: vi.fn(async () => undefined),
+    recordDueDate: vi.fn(async () => undefined), hasHistoricalImportDocument: vi.fn(async () => false),
     transaction: vi.fn(async (operation) => operation(store)),
   } as unknown as ProjectFinanceStore;
   let sequence = 10;
@@ -36,6 +36,50 @@ function setup(actor: User = admin, files?: { findById(id: number): Promise<unkn
 }
 
 describe("ProjectFinanceUseCases", () => {
+  it("replays a historical batch without duplicates and preserves reviewed categories without affecting cash", async () => {
+    const store = new MemoryProjectFinanceStore();
+    const users = { findById: async (id: number) => id === admin.id ? admin : client } as IUserRepository;
+    const projects = { findById: async (id: number) => id === project.id ? project : null } as unknown as IProjectRepository;
+    const service = new ProjectFinanceUseCases(users, projects, store, () => crypto.randomUUID());
+    const supplier = await service.createParty(admin.id, { kind: "supplier", name: "Proveedor" });
+    const details = { reference: "AM", date: "2026-12-01", project: "Obra original", party: "Proveedor",
+      category: "Material", description: "Compra", income: 0, expense: 1210, tax: 210, salesTax: null,
+      reportedNet: 1000, notes: "Nota original", contract: "Baño", code: "", issuer: "", issue: "" };
+    const first = { originId: "sample:movimientos:8", row: 8, details };
+    const second = { originId: "sample:movimientos:9", row: 9, details: { ...details, tax: null, issue: "IVA pendiente" } };
+    const batch = { projectId: project.id, rows: [first, second] };
+    await expect(service.stageHistoricalImports(client.id, batch)).rejects.toBeInstanceOf(ForbiddenError);
+    await service.stageHistoricalImports(admin.id, batch);
+    const decision = { projectId: project.id, partyId: supplier.id, originId: first.originId, action: "create",
+      sourceType: "supplier_invoice", reference: "FACTURA-8", category: "Materiales" };
+    const created = await service.reviewHistoricalImport(admin.id, decision);
+    expect(created).toMatchObject({ status: "created", reviewedCategory: "Materiales", details });
+    await expect(service.reviewHistoricalImport(admin.id, { ...decision, reference: "Distinta" })).resolves.toEqual(created);
+    await expect(service.stageHistoricalImports(admin.id, batch)).resolves.toMatchObject([{ status: "created" }, { status: "pending" }]);
+    await expect(service.stageHistoricalImports(admin.id, { ...batch, rows: [{ ...first, details: { ...details, expense: 1300 } }] }))
+      .rejects.toBeInstanceOf(ConflictError);
+    await expect(service.reviewHistoricalImport(admin.id, { ...decision, originId: second.originId, reference: "FACTURA-9", taxCents: 210 }))
+      .rejects.toBeInstanceOf(ConflictError);
+    await expect(service.reviewHistoricalImport(admin.id, { ...decision, originId: second.originId, action: "link",
+      obligationId: created.obligationId, reviewNote: "Documento cotejado" })).rejects.toBeInstanceOf(ConflictError);
+    expect(await store.listObligations({ page: 1, limit: 20, search: "" })).toMatchObject({ total: 1 });
+    expect(await store.companyCashTotalsInput()).toEqual({ confirmedReceiptsCents: 0, confirmedPaymentsCents: 0 });
+    await service.postObligation(admin.id, created.obligationId!, 1);
+    await expect(store.costComparison(project.id)).resolves.toContainEqual({ category: "Materiales", source: "actual", cents: 1000 });
+    const payer = await service.createParty(admin.id, { kind: "client", userId: client.id, name: "Cliente" });
+    const receipt = { originId: "sample:movimientos:10", row: 10, details: { ...details, party: "Cliente", income: 5000, expense: 0, tax: null } };
+    await service.stageHistoricalImports(admin.id, { projectId: project.id, rows: [receipt] });
+    const movement = await store.addMovement({ id: crypto.randomUUID(), partyId: payer.id, direction: "inflow", occurredOn: receipt.details.date,
+      amountCents: 5000, currency: "EUR", method: "transfer", reference: "COBRO-10", status: "confirmed", idempotencyKey: "cobro-historico-prueba", createdBy: admin.id });
+    const link = { projectId: project.id, originId: receipt.originId, action: "link_movement", partyId: payer.id, movementId: movement.id, reviewNote: "Cotejado con extracto" };
+    await expect(service.reviewHistoricalImport(admin.id, link)).rejects.toThrow("conciliación completa");
+    const receivable = await store.addObligation({ id: crypto.randomUUID(), projectId: project.id, partyId: payer.id, direction: "receivable",
+      sourceType: "opening_balance", sourceId: "APERTURA-10", currency: "EUR", baseCents: 5000, taxCents: 0, grossCents: 5000, status: "posted", createdBy: admin.id });
+    await store.addAllocation({ id: crypto.randomUUID(), cashMovementId: movement.id, obligationId: receivable.id, amountCents: 5000,
+      idempotencyKey: "conciliacion-historica-prueba", reversalOf: null, reason: null, createdBy: admin.id });
+    await expect(service.reviewHistoricalImport(admin.id, link)).resolves.toMatchObject({ status: "linked", movementId: movement.id });
+    await expect(store.companyCashTotalsInput()).resolves.toEqual({ confirmedReceiptsCents: 5000, confirmedPaymentsCents: 0 });
+  });
   it("edits active parties as administrator while preserving links and checking the revision", async () => {
     const store = new MemoryProjectFinanceStore();
     const users = { findById: async (id: number) => id === admin.id ? admin : client } as IUserRepository;

@@ -1,6 +1,9 @@
 -- Full Hogaria reset. Every application table and its rows are removed.
 -- Platform-managed objects outside this explicit list are never touched.
 BEGIN;
+DROP VIEW IF EXISTS contabilidad_importacion.apuntes_para_revision, contabilidad_importacion.cuadre_lotes, contabilidad_importacion.cuadre_obras;
+DROP TABLE IF EXISTS contabilidad_importacion.movimientos, contabilidad_importacion.compras_detalle,
+  contabilidad_importacion.control_obras, contabilidad_importacion.lotes;
 DROP TABLE IF EXISTS account_access_outbox CASCADE;
 DROP TABLE IF EXISTS
   expense_capture_reclassifications,
@@ -16,6 +19,7 @@ DROP TABLE IF EXISTS
   treasury_bank_accounts,
   cash_movements,
   financial_obligation_due_dates,
+  financial_historical_import_rows,
   financial_obligations,
   project_cost_plan_entries,
   project_cost_plan_versions,
