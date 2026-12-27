@@ -21,6 +21,7 @@ import {
   canEditCostPlanEntry,
   canEditFinancialPartyKind,
   isFinancialPartyUserLinkValid,
+  isHistoricalCashPartyEligible,
   canTransitionCostPlanEntry,
   isFinancialObligationClassificationValid,
   isCashDirectionValidForParty,
@@ -910,6 +911,25 @@ export class ProjectFinanceUseCases {
     return this.store.historicalImportRows(projectId);
   }
 
+  async createHistoricalClient(actorId: number, input: unknown) {
+    await this.admin(actorId);
+    const value = record(input);
+    const project = await this.activeProject(positiveId(value.projectId, "projectId"));
+    if (!project.historicalImportKey || project.clienteId !== null) throw new ConflictError("Usa el cliente vinculado a la obra");
+    const originId = text(value.originId, "originId", 120);
+    const name = text(value.name, "name", 160);
+    const nameKey = historicalProjectKey(name);
+    if (!nameKey || /\p{Cc}/u.test(name)) throw new ValidationError("El nombre de la contraparte no es válido");
+    return this.store.transaction(async repository => {
+      await repository.lockHistoricalImportProject(project.id);
+      const entry = await repository.lockHistoricalImport(originId);
+      if (!entry || entry.projectId !== project.id) throw new NotFoundError("Fila histórica");
+      if (entry.status !== "pending" || historicalCashDraft(entry.details)?.direction !== "inflow")
+        throw new ConflictError("Selecciona un cobro pendiente de revisión");
+      return repository.addHistoricalClient({ id: uuid(this.newId()), projectId: project.id, name, nameKey });
+    });
+  }
+
   async stageHistoricalImports(actorId: number, input: unknown) {
     const actor = await this.admin(actorId);
     const value = record(input);
@@ -979,8 +999,7 @@ export class ProjectFinanceUseCases {
         const partyId = uuid(value.partyId, "partyId");
         const party = await repository.lockHistoricalImportParty(partyId);
         if (!party || party.archivedAt) throw new NotFoundError("Contraparte financiera");
-        if ((draft.direction === "inflow" && (party.kind !== "client" || (project.clienteId !== null && party.userId !== project.clienteId))) ||
-          (draft.direction === "outflow" && party.kind === "client"))
+        if (!isHistoricalCashPartyEligible(draft.direction, party, project.id, project.clienteId ?? null))
           throw new ValidationError("La contraparte no corresponde a este cobro o pago");
         if (await repository.hasHistoricalCashCandidate(partyId, draft.direction, occurredOn, draft.amountCents))
           throw new ConflictError("Ya existe un movimiento de la misma contraparte, fecha e importe. Coteja Caja real antes de continuar.");

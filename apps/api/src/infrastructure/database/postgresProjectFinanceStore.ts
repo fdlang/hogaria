@@ -17,7 +17,7 @@ import type {
   TreasuryTransferInput,
   HistoricalImportReview,
 } from "@reformapro/domain";
-import { canAssignToBankAccount, canAssignToCashBox, expenseNetCosts } from "@reformapro/domain";
+import { canAssignToBankAccount, canAssignToCashBox, expenseNetCosts, historicalProjectKey } from "@reformapro/domain";
 import { ConflictError } from "@reformapro/domain/errors";
 import type {
   NewCashAllocation,
@@ -207,7 +207,9 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
   }
 
   private mapParty(row: Row): FinancialParty {
-    return { id: String(row.id), kind: row.kind as FinancialParty["kind"], userId: row.user_id == null ? null : Number(row.user_id), name: String(row.name), revision: Number(row.revision), archivedAt: nullableIso(row.archived_at), createdAt: iso(row.created_at), updatedAt: iso(row.updated_at) };
+    return { id: String(row.id), kind: row.kind as FinancialParty["kind"], userId: row.user_id == null ? null : Number(row.user_id),
+      ...(row.historical_project_id == null ? {} : { historicalProjectId: Number(row.historical_project_id) }),
+      name: String(row.name), revision: Number(row.revision), archivedAt: nullableIso(row.archived_at), createdAt: iso(row.created_at), updatedAt: iso(row.updated_at) };
   }
   private mapObligation(row: Row): FinancialObligation {
     return {
@@ -306,6 +308,14 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
       if (existing && existing.kind === value.kind && existing.name === value.name && !existing.archivedAt) return existing;
     }
     throw new ConflictError("El usuario ya tiene otra contraparte financiera");
+  }
+  async addHistoricalClient({ id, projectId, name, nameKey }: { id: string; projectId: number; name: string; nameKey: string }) {
+    const inserted = await this.one(`INSERT INTO financial_parties(id,kind,name,historical_project_id,historical_name_key)
+      VALUES($1,'client',$2,$3,$4) ON CONFLICT(historical_project_id,historical_name_key) DO NOTHING RETURNING *`, [id, name, projectId, nameKey]);
+    const existing = inserted ?? await this.one(`SELECT * FROM financial_parties
+      WHERE historical_project_id=$1 AND historical_name_key=$2`, [projectId, nameKey]);
+    if (!existing || existing.archived_at) throw new ConflictError("La contraparte histórica no está disponible");
+    return this.mapParty(existing);
   }
   async updateParty(id: string, revision: number, changes: Pick<FinancialParty, "name" | "kind">) {
     const row = await this.writeOne(`UPDATE financial_parties
@@ -826,6 +836,11 @@ export class MemoryProjectFinanceStore implements ProjectFinanceStore {
     return saved;
   }
   async lockHistoricalImportParty(id: string) { return this.party(id); }
+  async addHistoricalClient({ id, projectId, name, nameKey }: { id: string; projectId: number; name: string; nameKey: string }) {
+    const current = [...this.parties.values()].find(item => item.historicalProjectId === projectId && historicalProjectKey(item.name) === nameKey);
+    if (current?.archivedAt) throw new ConflictError("La contraparte histórica no está disponible");
+    return current ?? this.addParty({ id, kind: "client", userId: null, name, historicalProjectId: projectId });
+  }
   async stageHistoricalImports(rows: readonly HistoricalImportReview[], _actorId: number) {
     return rows.map(row => {
       const existing = this.historicalImports.get(row.originId);

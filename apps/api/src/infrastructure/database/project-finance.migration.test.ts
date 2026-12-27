@@ -77,6 +77,7 @@ describe("project finance migration", () => {
     expect(applied.filter(name => name === "project-finance-historical-import.sql")).toHaveLength(1);
     expect(applied.filter(name => name === "project-finance-accounting-staging.sql")).toHaveLength(1);
     expect(applied.filter(name => name === "project-finance-historical-projects.sql")).toHaveLength(1);
+    expect(applied.filter(name => name === "project-finance-historical-counterparties.sql")).toHaveLength(1);
     await expect(applyMigrations(adapter)).resolves.toEqual([]);
 
     await database.exec(`
@@ -136,6 +137,10 @@ describe("project finance migration", () => {
       },
     };
     const historyStore = new PostgresProjectFinanceStore(historyAdapter as unknown as Pool);
+    const historicClient = { id: "00000000-0000-4000-8000-000000000075", projectId: historical.id, name: "Titular histórico", nameKey: "titular historico" };
+    const savedClient = await historyStore.addHistoricalClient(historicClient);
+    expect(savedClient).toMatchObject({ userId: null, historicalProjectId: historical.id, kind: "client" });
+    await expect(historyStore.addHistoricalClient({ ...historicClient, id: "00000000-0000-4000-8000-000000000076" })).resolves.toEqual(savedClient);
     const origin: HistoricalImportReview = { originId: "test:movimientos:2", row: 2, projectId: 1, status: "pending", obligationId: null,
       details: { reference: "", date: null, project: "Obra", party: "Client", category: "", description: "",
         income: 12100, expense: 0, tax: null, salesTax: null, reportedNet: null, notes: "", contract: "", code: "", issuer: "", issue: "" } };

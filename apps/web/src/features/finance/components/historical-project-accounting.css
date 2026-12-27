@@ -1,0 +1,62 @@
+.historical-accounting {
+  margin-block: 0 24px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--marble-light);
+}
+
+.historical-accounting > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: clamp(16px, 3vw, 24px);
+  list-style: none;
+  cursor: pointer;
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+.historical-accounting > summary::-webkit-details-marker { display: none; }
+.historical-accounting__summary-action::after { content: "+"; color: var(--copper-dark); }
+.historical-accounting[open] .historical-accounting__summary-action::after { content: "−"; }
+.historical-accounting__body { display: grid; gap: 16px; padding: 0 clamp(16px, 3vw, 24px) clamp(16px, 3vw, 24px); }
+.historical-accounting__body p { margin: 0; }
+.historical-accounting__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; }
+.historical-accounting__head p { margin-bottom: 4px; font-weight: 600; }
+.historical-accounting small { color: var(--muted); line-height: 1.45; }
+
+.historical-accounting__totals {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+
+.historical-accounting__totals > div {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(243, 233, 222, .42);
+}
+
+.historical-accounting__totals dt { color: var(--muted); font-size: .82rem; }
+.historical-accounting__totals dd { margin: 4px 0 0; font-size: clamp(1.05rem, 3vw, 1.45rem); font-weight: 700; font-variant-numeric: tabular-nums; }
+.historical-accounting__entries { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; }
+.historical-accounting__entries li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 18px; padding: 12px; overflow-wrap: anywhere; }
+.historical-accounting__entries li + li { border-top: 1px solid var(--line); }
+.historical-accounting__entries li > div:first-child { flex: 1 1 16rem; }
+.historical-accounting__entries li small { display: block; margin-top: 4px; }
+.historical-accounting__entry-value { display: grid; justify-items: end; gap: 5px; font-size: .85rem; }
+.historical-accounting__pages { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.historical-accounting__sheets { padding-top: 14px; border-top: 1px solid var(--line); }
+.historical-accounting__sheets h3 { margin: 0 0 12px; font-size: 1rem; }
+.historical-accounting__sheets summary { cursor: pointer; font-weight: 600; }
+.historical-accounting__sheets .historical-accounting__entries, .historical-accounting__upload .finance-form { margin-top: 12px; }
+.historical-accounting__upload { padding-top: 12px; }
+
+@media (max-width: 560px) {
+  .historical-accounting__head button { width: 100%; min-height: 44px; }
+  .historical-accounting__entry-value { justify-items: start; }
+}

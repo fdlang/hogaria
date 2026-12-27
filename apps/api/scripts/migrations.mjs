@@ -52,6 +52,7 @@ export const MIGRATIONS = [
   "project-finance-historical-import.sql",
   "project-finance-accounting-staging.sql",
   "project-finance-historical-projects.sql",
+  "project-finance-historical-counterparties.sql",
 ];
 
 const sha256 = (sql) => createHash("sha256").update(sql).digest("hex");

@@ -49,6 +49,7 @@ export function projectFinanceController(finance: ProjectFinanceUseCases) {
     importHistoricalProjectSheet: command(200, async request => toProjectDTO(await finance.importHistoricalProjectSheet(request.actorId, body(request)))),
     stageHistoricalImports: command(200, request => finance.stageHistoricalImports(request.actorId, body(request))),
     reviewHistoricalImport: command(200, request => finance.reviewHistoricalImport(request.actorId, body(request))),
+    createHistoricalClient: command(200, request => finance.createHistoricalClient(request.actorId, body(request))),
     postObligation: command(200, request => finance.postObligation(request.actorId, request.params.id!, body(request).expectedRevision as number)),
     voidObligation: command(200, request => { const value = body(request); return finance.voidObligation(request.actorId, request.params.id!, value.expectedRevision as number, value.reason); }),
     discardObligation: command(204, request => finance.discardObligation(request.actorId, request.params.id!, positiveId(request.query.expectedRevision, "expectedRevision"))),

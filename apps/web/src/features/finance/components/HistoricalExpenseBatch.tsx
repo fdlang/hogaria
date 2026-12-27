@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { expenseImportIssues, historicalCashDraft, historicalCashMatchAmount, historicalExpenseDraftAmounts, possibleExpenseMatch, type ExpenseImportRow } from "@reformapro/domain";
+import { expenseImportIssues, historicalCashDraft, historicalCashMatchAmount, historicalExpenseDraftAmounts, isHistoricalCashPartyEligible, possibleExpenseMatch, type ExpenseImportRow } from "@reformapro/domain";
 import { useResource } from "@/shared/hooks/useResource";
 import { Button, Input, Select } from "@/shared/ui";
 import { formatMoney } from "@/shared/lib/formatters";
@@ -13,8 +13,9 @@ const entryKey = (row: ExpenseImportRow) => row.originId ?? String(row.row);
 const reviewStatus = { pending: "Pendientes", created: "En borradores", linked: "Vinculados" } as const;
 type ReviewStatus = keyof typeof reviewStatus;
 
-export function HistoricalExpenseBatch({ api, projectId, projectName, rows, blocked, sourceIssues, onSaved, onBack, setLocked, backLabel = "Volver al resultado", useSavedIssues = false }: {
+export function HistoricalExpenseBatch({ api, projectId, projectName, projectClientId, historicalProject, rows, blocked, sourceIssues, onSaved, onBack, setLocked, backLabel = "Volver al resultado", useSavedIssues = false }: {
   api: FinanceApi; projectId: number; projectName: string; rows: ExpenseImportRow[]; blocked: ReadonlySet<number>;
+  projectClientId: number | null; historicalProject: boolean;
   sourceIssues: ReadonlyMap<number, string>;
   onSaved: (row: number) => void; backLabel?: string; useSavedIssues?: boolean; onBack: () => void; setLocked: (value: boolean) => void;
 }) {
@@ -35,6 +36,7 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, rows, bloc
   const [page, setPage] = useState(1);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [cashForm, setCashForm] = useState<{ key: string; partyId: string; date: string; method: string; evidence: boolean; note: string } | null>(null);
+  const [newClientName, setNewClientName] = useState<string | null>(null);
   const panelId = useId();
   const needsCashMatches = rows.some(row => historicalCashDraft(row) || historicalCashMatchAmount(row) !== null);
   const review = useResource(async signal => {
@@ -135,6 +137,21 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, rows, bloc
     } catch (error) { setBatchError((error as Error).message); }
     finally { setSaving(false); setLocked(false); }
   };
+  const createClient = async (row: ExpenseImportRow) => {
+    const currentReview = review.data;
+    if (!currentReview || saving || !row.originId || cashForm?.key !== entryKey(row) || !newClientName?.trim()) return;
+    setSaving(true); setLocked(true); setBatchError(null);
+    try {
+      const party = await api.createHistoricalClient(projectId, row.originId, newClientName.trim());
+      review.setData(data => {
+        const latest = data ?? currentReview;
+        return { ...latest, parties: [...latest.parties.filter(item => item.id !== party.id), party] };
+      });
+      setCashForm({ ...cashForm, partyId: party.id });
+      setNewClientName(null);
+    } catch (error) { setBatchError((error as Error).message); }
+    finally { setSaving(false); setLocked(false); }
+  };
   const exportReview = () => {
     const csvCell = (value: string | number) => {
       const text = String(value);
@@ -207,6 +224,8 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, rows, bloc
             (!row.date || item.occurredOn === row.date)) ?? [];
           const chosenCash = cashOptions.find(item => item.id === movementIds[entryKey(row)]);
           const cashInput = cashForm?.key === entryKey(row) ? cashForm : null;
+          const eligibleCashParties = draftCash ? review.data?.parties.filter(item =>
+            isHistoricalCashPartyEligible(draftCash.direction, item, projectId, projectClientId)) ?? [] : [];
           const status = historical?.status === "created" ? "Guardado en Documentos" :
             historical?.status === "linked" ? (historical.movementId ?
               historical.movementNeedsReview ? "Conciliación pendiente de revisar" :
@@ -249,12 +268,26 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, rows, bloc
             </> : <p>Sin movimiento confirmado que coincida en importe y fecha.</p>)}
             {historical?.status === "pending" && draftCash && (cashInput ? <div className="finance-form">
               <p>El movimiento se guardará en Caja real como borrador para confirmarlo tras el cotejo.</p>
-              <Select label="Contraparte del movimiento" value={cashInput.partyId} disabled={saving}
+              <Select label="Contraparte del movimiento" value={cashInput.partyId} disabled={saving || !eligibleCashParties.length}
                 onChange={event => setCashForm({ ...cashInput, partyId: event.target.value })}>
                 <option value="">Selecciona una contraparte</option>
-                {review.data?.parties.filter(item => draftCash.direction === "inflow" ? item.kind === "client" : item.kind !== "client")
-                  .map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                {eligibleCashParties.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
               </Select>
+              {draftCash.direction === "inflow" && historicalProject && projectClientId === null && <>
+                {!eligibleCashParties.length && <p>Esta obra aún no tiene un cliente financiero.</p>}
+                {newClientName === null ? <Button small variant="ghost" disabled={saving} onClick={() => setNewClientName(row.party)}>
+                  Añadir cliente sin cuenta
+                </Button> : <div className="finance-form__grid">
+                  <Input label="Nombre del cliente" value={newClientName} maxLength={160} disabled={saving}
+                    onChange={event => setNewClientName(event.target.value)} />
+                  <div className="finance-row-actions">
+                    <Button small variant="ghost" disabled={saving} onClick={() => setNewClientName(null)}>Cancelar alta</Button>
+                    <Button small disabled={saving || !newClientName.trim()} onClick={() => void createClient(row)}>Guardar cliente</Button>
+                  </div>
+                </div>}
+              </>}
+              {draftCash.direction === "inflow" && !historicalProject && !eligibleCashParties.length &&
+                <p>Da de alta al cliente de la obra como contraparte en Control económico.</p>}
               <Input label="Fecha real del movimiento" type="date" value={cashInput.date} disabled={saving}
                 onChange={event => setCashForm({ ...cashInput, date: event.target.value })} />
               <Select label="Medio de pago" value={cashInput.method} disabled={saving}
@@ -270,7 +303,11 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, rows, bloc
               <Button small disabled={saving || !cashInput.evidence || !cashInput.partyId || !cashInput.date || !cashInput.method || cashInput.note.trim().length < 3}
                 onClick={() => void prepareCash(row)}>Guardar borrador en Caja real</Button>
             </div> : <Button small variant="ghost" disabled={saving}
-              onClick={() => setCashForm({ key: entryKey(row), partyId: party?.id ?? "", date: row.date ?? "", method: "", note: "", evidence: false })}>
+              onClick={() => {
+                const match = eligibleCashParties.find(item => item.id === party?.id || normalize(item.name) === normalize(row.party));
+                setNewClientName(null);
+                setCashForm({ key: entryKey(row), partyId: match?.id ?? (eligibleCashParties.length === 1 ? eligibleCashParties[0]!.id : ""), date: row.date ?? "", method: "", note: "", evidence: false });
+              }}>
               {draftCash.direction === "inflow" ? "Preparar cobro" : "Preparar pago"}
             </Button>)}
             {historical?.status === "pending" && row.expense > 0 && row.income === 0 && <>

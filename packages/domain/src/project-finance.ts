@@ -96,6 +96,7 @@ export interface FinancialParty {
   id: string;
   kind: FinancialPartyKind;
   userId: number | null;
+  historicalProjectId?: number;
   name: string;
   revision: number;
   archivedAt: string | null;
@@ -112,6 +113,20 @@ export function canEditFinancialPartyKind(party: Pick<FinancialParty, "kind" | "
 export function isFinancialPartyUserLinkValid(kind: FinancialPartyKind, userId: number | null): boolean {
   if (kind === "professional") return true;
   return (kind === "client") === (userId !== null);
+}
+
+/** Negocio. Un cobro histórico admite un cliente operativo de su propia obra.
+ * Las obras con cliente contractual conservan la vinculación a su cuenta.
+ * Vigente desde 2026-12-27. Revisar 2027-03-27. */
+export function isHistoricalCashPartyEligible(
+  direction: CashDirection,
+  party: Pick<FinancialParty, "kind" | "userId" | "historicalProjectId">,
+  projectId: number,
+  clientId: number | null,
+): boolean {
+  if (direction === "outflow") return party.kind !== "client";
+  if (party.kind !== "client") return false;
+  return clientId !== null ? party.userId === clientId : party.historicalProjectId === projectId;
 }
 
 export interface FinancialObligation {

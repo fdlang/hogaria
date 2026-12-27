@@ -203,6 +203,7 @@ function getRuntime(): Promise<Runtime> {
   route("POST", "/finance/historical-import/project", req => projectFinance.createHistoricalImportProject(req as never), { protected: true }),
   route("POST", "/finance/historical-import/project/sheet", req => projectFinance.importHistoricalProjectSheet(req as never), { protected: true }),
   route("POST", "/finance/historical-import/review", req => projectFinance.reviewHistoricalImport(req as never), { protected: true }),
+  route("POST", "/finance/historical-import/client", req => projectFinance.createHistoricalClient(req as never), { protected: true }),
   route("POST", "/finance/obligations/:id/post", req => projectFinance.postObligation(req as never), { protected: true }),
   route("POST", "/finance/obligations/:id/void", req => projectFinance.voidObligation(req as never), { protected: true }),
   route("DELETE", "/finance/obligations/:id", req => projectFinance.discardObligation(req as never), { protected: true }),

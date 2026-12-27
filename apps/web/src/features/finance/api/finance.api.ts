@@ -23,7 +23,7 @@ export type FinancialAttachmentKind = "offer" | "purchase_order" | "supplier_inv
 export type FinancialAttachmentTargetType = "cost_plan_entry" | "obligation";
 export type ExpenseCaptureStatus = "pending_analysis" | "processing" | "review_required" | "approved" | "rejected" | "failed";
 
-export interface FinancialPartyDTO { id: string; kind: PartyKind; userId: number | null; name: string; archivedAt: string | null; revision: number; }
+export interface FinancialPartyDTO { id: string; kind: PartyKind; userId: number | null; historicalProjectId?: number; name: string; archivedAt: string | null; revision: number; }
 export interface FinancialObligationDTO {
   historicalOriginId?: string;
   dueOn?: string | null; dueDateRevision?: number;
@@ -127,6 +127,7 @@ function page<T>(value: unknown, item: (row: unknown) => row is T, resource: str
 }
 function party(value: unknown): value is FinancialPartyDTO {
   return isRecord(value) && typeof value.id === "string" && PARTY_KINDS.includes(value.kind as PartyKind) &&
+    (value.historicalProjectId === undefined || integer(value.historicalProjectId)) &&
     (value.userId === null || integer(value.userId)) && typeof value.name === "string" && nullableString(value.archivedAt) && integer(value.revision);
 }
 function obligation(value: unknown): value is FinancialObligationDTO {
@@ -455,6 +456,11 @@ export class FinanceApi {
       { action: "prepare_movement"; occurredOn: string; method: string; confirmEvidence: true; reviewNote: string } |
       { action: "create"; sourceType: string; reference: string; category: string; reviewNote?: string; taxCents?: number })) {
     return this.historicalReview(await this.http.post("/finance/historical-import/review", input));
+  }
+  async createHistoricalClient(projectId: number, originId: string, name: string) {
+    const result = await this.http.post("/finance/historical-import/client", { projectId, originId, name });
+    if (!party(result)) throw new ApiContractError("la contraparte histórica");
+    return result;
   }
   async postObligation(id: string, expectedRevision: number): Promise<FinancialMutationDTO> {
     return mutation(await this.http.post(`/finance/obligations/${id}/post`, { expectedRevision }), "el documento contabilizado");

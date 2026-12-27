@@ -2,11 +2,12 @@ import { useState } from "react";
 import { historicalProjectKey, readHistoricalProjectParts, readHistoricalProjectScope } from "@reformapro/domain";
 import { useResource } from "@/shared/hooks/useResource";
 import { formatDate, formatMoney } from "@/shared/lib/formatters";
-import { Button, Input, Modal, Select } from "@/shared/ui";
+import { Badge, Button, Input, Modal, Select } from "@/shared/ui";
 import type { ProjectDTO } from "@/features/projects/api/projects.api";
 import type { FinanceApi } from "../api/finance.api";
 import { HistoricalExpenseBatch } from "./HistoricalExpenseBatch";
 import "../finance.css";
+import "./historical-project-accounting.css";
 
 const pageSize = 15;
 const amount = (cents: number) => formatMoney(cents / 100);
@@ -14,9 +15,9 @@ const amount = (cents: number) => formatMoney(cents / 100);
 interface Props { api: FinanceApi; project: ProjectDTO; onUpdated: (project: ProjectDTO) => void }
 
 export function HistoricalProjectAccounting({ api, project, onUpdated }: Props) {
-  const [open, setOpen] = useState(false);
-  return <details className="project-detail__section" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>Contabilidad importada</summary>
+  const [open, setOpen] = useState(Boolean(project.historical));
+  return <details className="project-detail__section historical-accounting" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary><span>Contabilidad importada</span><span className="historical-accounting__summary-action" aria-hidden="true" /></summary>
     {open && <HistoricalEntries key={project.id} api={api} project={project} onUpdated={onUpdated} />}
   </details>;
 }
@@ -42,38 +43,52 @@ function HistoricalEntries({ api, project, onUpdated }: Props) {
   const currentPage = Math.min(page, pages);
   const statusLabel = { pending: "Pendiente de revisión", created: "Documento creado", linked: "Vinculado" };
   const closeReview = () => { setReview(false); void history.refresh(); };
-  return <>
-    {(project.historicalAccounting || (!archived && sources.length > 0)) &&
-      <HistoricalProjectSheets api={api} project={project} sources={sources} onUpdated={onUpdated} />}
+  return <div className="historical-accounting__body">
     {!entries.length ? <p>Esta obra aún no tiene apuntes importados.</p> : <>
-    <p>{entries.length === 1 ? "1 apunte guardado" : `${entries.length} apuntes guardados`} · {pending} por revisar</p>
-    <p>Ingresos del CSV {amount(income)} · Gastos netos del CSV {amount(expense)}</p>
-    <p>Estos importes corresponden al archivo de origen. Los movimientos confirmados se consultan en Caja real.</p>
-    {!archived && <Button small variant="ghost" onClick={() => setReview(true)}>Revisar apuntes guardados</Button>}
+    <div className="historical-accounting__head">
+      <div>
+        <p>{entries.length === 1 ? "1 apunte guardado" : `${entries.length} apuntes guardados`} · {pending} por revisar</p>
+        <small>Importes del archivo de origen. Consulta los movimientos confirmados en Caja real.</small>
+      </div>
+      {!archived && <Button small onClick={() => setReview(true)}>Revisar apuntes guardados</Button>}
+    </div>
+    <dl className="historical-accounting__totals">
+      <div><dt>Ingresos del CSV</dt><dd>{amount(income)}</dd></div>
+      <div><dt>Gastos netos del CSV</dt><dd>{amount(expense)}</dd></div>
+    </dl>
     {review && <Modal open onClose={locked ? undefined : closeReview} unclosable={locked} width={880} title="Revisar contabilidad importada" className="finance-import-modal">
       <HistoricalExpenseBatch api={api} projectId={projectId} projectName={projectName}
+        projectClientId={project.clienteId ?? null} historicalProject={Boolean(project.historical)}
         rows={entries.map(({ originId, row, details: { issue: _issue, ...details } }) => ({ originId, row, ...details }))}
         sourceIssues={new Map()} blocked={new Set()} useSavedIssues onBack={closeReview} backLabel="Cerrar revisión" onSaved={() => {}} setLocked={setLocked} />
     </Modal>}
-    <ul>
+    <ul className="historical-accounting__entries">
       {entries.slice((currentPage - 1) * pageSize, currentPage * pageSize).map(entry => {
         const { description, category, party, contract, date, income, expense } = entry.details;
         return <li key={entry.originId}>
-          <strong>{description || party || "Apunte sin descripción"}</strong>
-          <div>{[category, party, contract, date ? formatDate(date) : "Sin fecha"].filter(Boolean).join(" · ")}</div>
-          <div>{[income ? `Ingreso ${amount(income)}` : "", expense ? `Gasto ${amount(expense)}` : "",
-            entry.movementNeedsReview ? "Conciliación pendiente de revisar" : entry.movementStatus === "draft" ? "Borrador en Caja real" :
-              entry.movementStatus === "reversed" ? "Movimiento revertido" : statusLabel[entry.status]].filter(Boolean).join(" · ")}</div>
+          <div>
+            <strong>{description || party || "Apunte sin descripción"}</strong>
+            <small>{[...new Set([category, party, contract].filter(Boolean)), date ? formatDate(date) : "Sin fecha"].join(" · ")}</small>
+          </div>
+          <div className="historical-accounting__entry-value">
+            {[income ? `Ingreso ${amount(income)}` : "", expense ? `${expense < 0 ? "Ajuste de gasto" : "Gasto"} ${amount(expense)}` : ""].filter(Boolean).map(value => <strong key={value}>{value}</strong>)}
+            <Badge color={entry.status === "pending" || entry.movementNeedsReview ? "#8f542f" : "#47715c"}>
+              {entry.movementNeedsReview ? "Conciliación pendiente de revisar" : entry.movementStatus === "draft" ? "Borrador en Caja real" :
+                entry.movementStatus === "reversed" ? "Movimiento revertido" : statusLabel[entry.status]}
+            </Badge>
+          </div>
         </li>;
       })}
     </ul>
-    {pages > 1 && <div>
+    {pages > 1 && <div className="historical-accounting__pages">
       <Button small variant="ghost" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>Anterior</Button>
       <span> Página {currentPage} de {pages} </span>
       <Button small variant="ghost" disabled={currentPage === pages} onClick={() => setPage(currentPage + 1)}>Siguiente</Button>
     </div>}
     </>}
-  </>;
+    {(project.historicalAccounting || (!archived && sources.length > 0)) &&
+      <HistoricalProjectSheets api={api} project={project} sources={sources} onUpdated={onUpdated} />}
+  </div>;
 }
 
 function HistoricalProjectSheets({ api, project, sources, onUpdated }: Props & { sources: string[] }) {
@@ -107,7 +122,7 @@ function HistoricalProjectSheets({ api, project, sources, onUpdated }: Props & {
     } catch (cause) { setError((cause as Error).message); }
     finally { setBusy(false); }
   };
-  return <section>
+  return <section className="historical-accounting__sheets">
     <h3>Alcance y partidas históricas</h3>
     {scope && <dl className="finance-review">
       <div><dt>Trabajo contratado</dt><dd>{scope.scope}</dd></div>
@@ -117,14 +132,14 @@ function HistoricalProjectSheets({ api, project, sources, onUpdated }: Props & {
     </dl>}
     {parts?.length && <details onToggle={event => setShowParts(event.currentTarget.open)}>
       <summary>Ver {parts.length} partidas presupuestadas</summary>
-      {showParts && <ul>{parts.map(part => <li key={part.sourceRow}>
+      {showParts && <ul className="historical-accounting__entries">{parts.map(part => <li key={part.sourceRow}>
         <strong>{part.description}</strong>
         <div>{[part.contract, part.category].filter(Boolean).join(" · ")}</div>
         <div>Base original {amount(part.originalBaseCents)} · IVA original {amount(part.originalTaxCents)}</div>
         <div>Total original {amount(part.originalTotalCents)} · Total final con IVA {amount(part.finalTotalCents)}</div>
       </li>)}</ul>}
     </details>}
-    {!project.archivedAt && sources.length > 0 && (!scope || !parts) && <details>
+    {!project.archivedAt && sources.length > 0 && (!scope || !parts) && <details className="historical-accounting__upload">
       <summary>Importar alcance o partidas</summary>
       <div className="finance-form">
         <Select label="Obra de origen" value={source} disabled={busy} onChange={event => { setSource(event.target.value); setSelection(null); setError(""); }}>

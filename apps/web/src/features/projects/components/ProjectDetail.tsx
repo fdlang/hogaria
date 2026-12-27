@@ -18,7 +18,7 @@ import { FilesApi, useProjectFiles } from "@/features/files/api/files.api";
 import { usePermissions } from "@/shared/hooks/usePermissions";
 import { useNotifications } from "@/shared/ui/notifications";
 import { useConfirm } from "@/shared/ui/confirm";
-import { Button, Spinner, Badge, EmptyState, Modal } from "@/shared/ui";
+import { Button, Input, Spinner, Badge, EmptyState, Modal } from "@/shared/ui";
 import { PageHeader } from "@/shared/ui/page-header";
 import { ProjectStatusBadge, ProfesionBadge } from "@/shared/ui/badges";
 import { formatMoney, formatDate, formatBytes } from "@/shared/lib/formatters";
@@ -28,6 +28,7 @@ import { ExclusiveAction } from "@/shared/lib/exclusive-action";
 import { useResource } from "@/shared/hooks/useResource";
 import type { FinanceApi } from "@/features/finance/api/finance.api";
 import { HistoricalProjectAccounting } from "@/features/finance/components/HistoricalProjectAccounting";
+import "./project-detail.css";
 
 interface Props {
   apis: { projects: ProjectsApi; files: FilesApi; users: UsersApi; finance: FinanceApi };
@@ -224,7 +225,7 @@ export function ProjectDetail({ apis, projectId, onBack }: Props) {
 
       <PageHeader
         title={p.nombre}
-        subtitle={`${p.direccion} · ${p.tipo}`}
+        subtitle={[p.direccion, p.tipo].filter(Boolean).join(" · ")}
         actions={<>
           <ProjectStatusBadge estado={p.estado} />
           {p.archivedAt && <Badge color="#71685e">ARCHIVADO</Badge>}
@@ -235,6 +236,7 @@ export function ProjectDetail({ apis, projectId, onBack }: Props) {
           )}
         </>}
       />
+      {isAdmin && p.historical && <HistoricalProjectAccounting key={p.id} api={apis.finance} project={p} onUpdated={project.setData} />}
       {isAdmin && !p.archivedAt && <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 16 }}>
         <Button small variant="danger" disabled={projectSaving} onClick={() => setShowArchive(true)}>{p.estado === "finalizado" ? "Archivar obra" : "Cancelar y archivar obra"}</Button>
       </div>}
@@ -243,25 +245,31 @@ export function ProjectDetail({ apis, projectId, onBack }: Props) {
         {p.archiveReason && <p style={{ marginTop: 6 }}>{p.archiveReason}</p>}
       </div>}
       {isAdmin && !p.archivedAt && nextStates[p.estado].length > 0 && <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 20 }}>
-        {nextStates[p.estado].map(estado => <Button key={estado} small variant="ghost" loading={transitioning === estado} disabled={projectSaving || transitioning !== null || (estado === "en_curso" && p.estado === "planificacion" && !startReady) || (estado === "finalizado" && p.progreso !== 100)} onClick={() => void handleTransition(estado)}>{estado === "en_curso" ? "Iniciar/Reanudar obra" : estado === "pausado" ? "Pausar obra" : "Finalizar obra"}</Button>)}
+        {nextStates[p.estado].map(estado => <Button key={estado} small variant="ghost" loading={transitioning === estado} disabled={projectSaving || transitioning !== null || (estado === "en_curso" && p.estado === "planificacion" && !startReady) || (estado === "finalizado" && p.progreso !== 100)} onClick={() => void handleTransition(estado)}>{estado === "en_curso" ? (p.estado === "planificacion" ? "Iniciar obra" : "Reanudar obra") : estado === "pausado" ? "Pausar obra" : "Finalizar obra"}</Button>)}
         {p.estado === "planificacion" && !startReady && <p style={{ width: "100%", color: "#71685e", fontSize: 12 }}>Completa las fechas, asigna un profesional y crea al menos un hito para iniciar la obra.</p>}
         {nextStates[p.estado].includes("finalizado") && p.progreso !== 100 && <p style={{ width: "100%", color: "#71685e", fontSize: 12 }}>Completa el progreso al 100 % para finalizar la obra.</p>}
       </div>}
 
-      <div className="project-detail-layout" style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 24, alignItems: "flex-start" }}>
+      <div className="project-detail-layout project-detail__layout">
         {/* ─── MAIN ──────────────────────────────────── */}
         <div className="project-detail__main">
           {isAdmin && !p.archivedAt && p.estado === "planificacion" && (
-            <section className="project-detail__section" style={{ marginBottom: 30 }}>
-              <h2 style={sectionTitle}>Planificacion de inicio</h2>
-              <form className="private-filter-bar" onSubmit={handlePlanningSave}>
-                <label>Fecha de inicio<input name="startDate" type="date" required defaultValue={p.fechaInicio.slice(0, 10)} /></label>
-                <label>Entrega prevista<input name="endDate" type="date" required defaultValue={p.fechaFinPrevista.slice(0, 10)} /></label>
-                <label>Nuevo hito<input name="milestoneName" maxLength={300} placeholder={p.hitos.length ? "Opcional" : "Ej. Demoliciones terminadas"} required={p.hitos.length === 0} /></label>
-                <label>Fecha del hito<input name="milestoneDate" type="date" defaultValue={p.fechaFinPrevista.slice(0, 10)} required={p.hitos.length === 0} /></label>
-                <Button type="submit" small loading={planningSaving} disabled={projectSaving}>Guardar planificacion</Button>
+            <details className="project-detail__section project-detail__planning">
+              <summary>Planificación de inicio</summary>
+              <form className="project-detail__planning-form" onSubmit={handlePlanningSave}>
+                <fieldset>
+                  <legend>Calendario de obra</legend>
+                  <Input label="Fecha de inicio" name="startDate" type="date" required defaultValue={p.fechaInicio.slice(0, 10)} />
+                  <Input label="Entrega prevista" name="endDate" type="date" required defaultValue={p.fechaFinPrevista.slice(0, 10)} />
+                </fieldset>
+                <fieldset>
+                  <legend>Nuevo hito{p.hitos.length ? " (opcional)" : ""}</legend>
+                  <Input label="Nombre del hito" name="milestoneName" maxLength={300} placeholder="Ej. Demoliciones terminadas" required={p.hitos.length === 0} />
+                  <Input label="Fecha del hito" name="milestoneDate" type="date" defaultValue={p.fechaFinPrevista.slice(0, 10)} required={p.hitos.length === 0} />
+                </fieldset>
+                <div className="project-detail__planning-actions"><Button type="submit" small loading={planningSaving} disabled={projectSaving}>Guardar planificación</Button></div>
               </form>
-            </section>
+            </details>
           )}
           {/* Progress */}
           <section className="project-detail__section" style={{ marginBottom: 30 }}>
@@ -294,7 +302,7 @@ export function ProjectDetail({ apis, projectId, onBack }: Props) {
           {/* Milestones */}
           <section className="project-detail__section" style={{ marginBottom: 30 }}>
             <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center", marginBottom: 10 }}>
-              <h2 style={{ ...sectionTitle, marginBottom: 0 }}>Hitos y partidas ({activeMilestones.filter(h => h.completado).length}/{activeMilestones.length})</h2>
+              <h2 style={{ ...sectionTitle, marginBottom: 0 }}>{hasContractualMilestones ? "Hitos y partidas" : "Hitos de obra"} ({activeMilestones.filter(h => h.completado).length}/{activeMilestones.length})</h2>
               {isAdmin && !p.historical && !p.archivedAt && <Button small variant="ghost" loading={synchronizingMilestones} disabled={projectSaving} onClick={() => void handleMilestoneSynchronization()}>Sincronizar presupuesto</Button>}
             </div>
             {p.hitos.length === 0
@@ -399,7 +407,7 @@ export function ProjectDetail({ apis, projectId, onBack }: Props) {
           )}
         </aside>
       </div>
-      {isAdmin && <HistoricalProjectAccounting api={apis.finance} project={p} onUpdated={project.setData} />}
+      {isAdmin && !p.historical && <HistoricalProjectAccounting key={p.id} api={apis.finance} project={p} onUpdated={project.setData} />}
       {(isAdmin || isCliente) && !p.historical && <ChangeOrders api={apis.projects} projectId={projectId} milestones={p.hitos} admin={isAdmin} readOnly={Boolean(p.archivedAt)} finalized={p.estado === "finalizado"} onChanged={project.refresh} />}
       <Modal open={showArchive} onClose={() => { if (!archiving) { setShowArchive(false); setArchiveReason(""); } }} title={p.estado === "finalizado" ? "Archivar obra" : "Cancelar y archivar obra"} width={560}>
         <p>La obra desaparecerá de las áreas operativas del cliente y los profesionales. Se conservarán presupuesto, firma, documentos, órdenes y jornadas.</p>

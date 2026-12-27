@@ -510,7 +510,8 @@ function PartiesPanel({ api, refreshVersion, onEdit }: { api: FinanceApi; refres
   const columns: ColumnDef<FinancialPartyDTO>[] = [
     { key: "name", header: "Nombre", render: row => <strong>{row.name}</strong> },
     { key: "kind", header: "Tipo", render: row => partyKind[row.kind] },
-    { key: "linked", header: "Vinculación", render: row => row.userId ? `Usuario ${row.userId}` : "Registro externo" },
+    { key: "linked", header: "Vinculación", render: row => row.userId ? `Usuario ${row.userId}` :
+      row.historicalProjectId ? "Cliente de obra histórica · Sin cuenta" : "Registro externo" },
     { key: "status", header: "Estado", render: row => <Badge color="#47715c">Activa</Badge> },
   ];
   return <ListPanel title="Contrapartes financieras" description="Clientes, profesionales y proveedores disponibles para registrar documentos o movimientos." search={search} setSearch={value => { setSearch(value); setPage(1); }} filter={<Select aria-label="Tipo de contraparte" value={kind} onChange={event => { setKind(event.target.value as typeof kind); setPage(1); }}><option value="">Todos los tipos</option><option value="client">Clientes</option><option value="supplier">Proveedores</option><option value="professional">Profesionales</option><option value="other">Otros</option></Select>}>

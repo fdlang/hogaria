@@ -46,6 +46,7 @@ export interface ProjectFinanceRepository {
   hasHistoricalExpenseCandidate(projectId: number, partyId: string, originId: string, grossCents: number, details: HistoricalImportReview["details"]): Promise<boolean>;
   hasHistoricalCashCandidate(partyId: string, direction: CashMovement["direction"], occurredOn: string, amountCents: number): Promise<boolean>;
   lockHistoricalImportParty(id: string): Promise<FinancialParty | null>;
+  addHistoricalClient(input: { id: string; projectId: number; name: string; nameKey: string }): Promise<FinancialParty>;
   hasHistoricalImportDocument(id: string): Promise<boolean>;
   linkHistoricalMovement(id: string, movementId: string, actorId: number, note: string): Promise<HistoricalImportReview>;
   stageHistoricalImports(rows: readonly HistoricalImportReview[], actorId: number): Promise<HistoricalImportReview[]>;

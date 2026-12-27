@@ -179,6 +179,7 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
     unclosable={locked} title="Importar contabilidad" width={880} className="finance-import-modal">
     <div className="finance-form">
       {step === "review" && review?.target && book ? <HistoricalExpenseBatch api={api} projectId={review.target.id}
+        projectClientId={review.target.clienteId ?? null} historicalProject={Boolean(review.target.historical)}
         projectName={review.source || review.target.nombre} rows={reviewRows.slice(0, review.result?.saved ?? 0)} sourceIssues={book.sourceIssues}
         blocked={blocked} onBack={() => setStep("result")} setLocked={setSaving} onSaved={onDraftSaved} /> :
       step === "result" && book ? <>

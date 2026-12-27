@@ -37,6 +37,33 @@ function setup(actor: User = admin, files?: { findById(id: number): Promise<unkn
 }
 
 describe("ProjectFinanceUseCases", () => {
+  it("creates a scoped customer without a login for an imported receipt", async () => {
+    const projects = new InMemoryProjectRepository();
+    const store = new MemoryProjectFinanceStore();
+    const users = { findById: async (id: number) => id === admin.id ? admin : client } as IUserRepository;
+    const service = new ProjectFinanceUseCases(users, projects, store, () => crypto.randomUUID(), () => new Date(now));
+    const project = await service.createHistoricalImportProject(admin.id, "Torrelodones");
+    const other = await service.createHistoricalImportProject(admin.id, "Otra obra");
+    const originId = "sample:movimientos:16";
+    await service.stageHistoricalImports(admin.id, { projectId: project.id, rows: [{
+      originId, row: 16, details: { reference: "", date: null, project: "Torrelodones", party: "Cliente (Torrelodones)",
+        category: "Cobro", description: "Peritaje", income: 60000, expense: 0, tax: null, salesTax: null, reportedNet: null,
+        notes: "", contract: "", code: "", issuer: "", issue: "" },
+    }] });
+    const input = { projectId: project.id, originId, name: "Cliente (Torrelodones)" };
+    await expect(service.createHistoricalClient(client.id, input)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(service.createHistoricalClient(admin.id, { ...input, projectId: other.id })).rejects.toBeInstanceOf(NotFoundError);
+    const payer = await service.createHistoricalClient(admin.id, input);
+    expect(payer).toMatchObject({ name: input.name, kind: "client", userId: null, historicalProjectId: project.id });
+    await expect(service.createHistoricalClient(admin.id, { ...input, name: input.name.toUpperCase() })).resolves.toEqual(payer);
+    const unrelated = await service.createParty(admin.id, { kind: "client", userId: client.id, name: "Otro cliente" });
+    const draft = { projectId: project.id, originId, action: "prepare_movement", occurredOn: "2026-12-01",
+      method: "transfer", confirmEvidence: true, reviewNote: "Extracto cotejado" };
+    await expect(service.reviewHistoricalImport(admin.id, { ...draft, partyId: unrelated.id })).rejects.toBeInstanceOf(ValidationError);
+    await expect(service.reviewHistoricalImport(admin.id, { ...draft, partyId: payer.id })).resolves.toMatchObject({ movementStatus: "draft" });
+    await expect(store.companyCashTotalsInput()).resolves.toEqual({ confirmedReceiptsCents: 0, confirmedPaymentsCents: 0 });
+  });
+
   it("adds a historical scope to the same project and preserves its financial records", async () => {
     const projects = new InMemoryProjectRepository();
     const store = new MemoryProjectFinanceStore();
