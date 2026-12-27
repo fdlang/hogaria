@@ -30,6 +30,7 @@ export interface HistoricalImportReview {
   obligationId: string | null;
   movementId?: string | null;
   movementStatus?: "draft" | "confirmed" | "reversed" | null;
+  draftMovement?: { occurredOn: string; method: string; partyName: string };
   movementNeedsReview?: boolean;
   reviewNote?: string | null;
   reviewedCategory?: string | null;
@@ -47,7 +48,7 @@ export function historicalCashMatchAmount(row: Pick<ExpenseImportRow, "income" |
   return null;
 }
 
-/** Negocio. Solo se prepara un movimiento para un cobro o gasto positivo cotejado.
+/** Negocio, a validar por gestor. Solo se registra un cobro o pago positivo cotejado.
  * Los ajustes negativos requieren clasificación. Vigente 2026-12-27. Revisar 2027-03-27. */
 export function historicalCashDraft(row: Pick<ExpenseImportRow, "income" | "expense">) {
   if (row.income > 0 && row.expense === 0) return { direction: "inflow" as const, amountCents: row.income };

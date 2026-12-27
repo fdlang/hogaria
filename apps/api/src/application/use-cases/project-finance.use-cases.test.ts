@@ -170,8 +170,20 @@ describe("ProjectFinanceUseCases", () => {
     expect(pending).toMatchObject({ status: "linked", movementStatus: "draft" });
     await expect(service.reviewHistoricalImport(admin.id, { ...prepare, confirmEvidence: true })).resolves.toMatchObject({ movementId: pending.movementId });
     await expect(store.companyCashTotalsInput()).resolves.toEqual({ confirmedReceiptsCents: 5000, confirmedPaymentsCents: 0 });
-    await service.confirmMovement(admin.id, pending.movementId!, 1);
+    const confirmImported = { projectId: project.id, originId: payment.originId, action: "confirm_imported_movement" };
+    await expect(service.reviewHistoricalImport(admin.id, confirmImported)).rejects.toBeInstanceOf(ValidationError);
+    await expect(service.reviewHistoricalImport(admin.id, { ...confirmImported, confirmEvidence: true }))
+      .resolves.toMatchObject({ movementId: pending.movementId, movementStatus: "confirmed" });
     await expect(store.companyCashTotalsInput()).resolves.toEqual({ confirmedReceiptsCents: 5000, confirmedPaymentsCents: 1210 });
+
+    const direct = { ...payment, row: 12, originId: "sample:movimientos:12", details: { ...payment.details, expense: 1240 } };
+    await service.stageHistoricalImports(admin.id, { projectId: project.id, rows: [direct] });
+    const register = { ...prepare, action: "register_movement", originId: direct.originId, confirmEvidence: true };
+    const registered = await service.reviewHistoricalImport(admin.id, register);
+    expect(registered).toMatchObject({ status: "linked", movementStatus: "confirmed" });
+    await expect(service.reviewHistoricalImport(admin.id, register)).resolves.toMatchObject({ movementId: registered.movementId, movementStatus: "confirmed" });
+    await expect(service.reviewHistoricalImport(admin.id, { ...register, method: "card" })).rejects.toBeInstanceOf(ConflictError);
+    await expect(store.companyCashTotalsInput()).resolves.toEqual({ confirmedReceiptsCents: 5000, confirmedPaymentsCents: 2450 });
   });
   it("edits active parties as administrator while preserving links and checking the revision", async () => {
     const store = new MemoryProjectFinanceStore();

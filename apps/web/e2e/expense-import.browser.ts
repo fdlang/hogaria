@@ -75,7 +75,16 @@ test("imports CSV only and saves a reviewed expense on mobile", async ({ page })
       return route.fulfill({ json: saved });
     }
     if (path === "/api/finance/historical-import/review") {
-      const { originId, reference, category } = request.postDataJSON();
+      const { originId, reference, category, action, confirmEvidence, occurredOn, method, partyId } = request.postDataJSON();
+      if (action === "register_movement") {
+        expect({ originId, confirmEvidence, occurredOn, method, partyId }).toEqual({
+          originId: "sample:movimientos:14", confirmEvidence: true, occurredOn: "2026-12-01",
+          method: "transfer", partyId: "party-historical",
+        });
+        const entry = { ...history.get(originId)!, status: "linked" as const, movementId: "cash-14", movementStatus: "confirmed" as const };
+        history.set(originId, entry);
+        return route.fulfill({ json: entry });
+      }
       expect(reference).toBe("R-12-ORIGINAL");
       expect(category).toBe("Material");
       const entry = { ...history.get(originId)!, status: "created" as const, obligationId: "draft-csv" };
@@ -153,11 +162,12 @@ test("imports CSV only and saves a reviewed expense on mobile", async ({ page })
   await modal.getByRole("button", { name: "Importar 1 apunte" }).click();
   await expect(modal.getByText(/4 de 4 apuntes guardados/)).toBeVisible();
   await modal.getByRole("button", { name: "Revisar Alcorcón" }).click();
-  await expect(modal.getByText("Lote guardado.", { exact: false })).toBeVisible();
+  await expect(modal.getByText("Abre un apunte para registrar", { exact: false })).toBeVisible();
   await expect(modal.getByLabel("Referencia original de fila 12")).toHaveCount(0);
   await modal.getByLabel("Buscar apuntes").fill("Compra revisable");
   await expect(modal.getByRole("button", { name: "Revisar apunte 11" })).toHaveCount(0);
   await modal.getByRole("button", { name: "Revisar apunte 12" }).click();
+  await modal.getByText("Revisar documento de gasto", { exact: true }).click();
   expect(await modal.evaluate(element => element.scrollWidth)).toBe(await modal.evaluate(element => element.clientWidth));
   await modal.getByLabel("Referencia original de fila 12").fill("R-12-ORIGINAL");
   await modal.getByRole("checkbox", { name: "He cotejado el soporte de la fila 12" }).check();
@@ -189,6 +199,13 @@ test("imports CSV only and saves a reviewed expense on mobile", async ({ page })
   await expect(page.getByLabel("Nombre del cliente")).toHaveValue("Cliente de otra obra");
   await page.getByRole("button", { name: "Guardar cliente" }).click();
   await expect(page.getByLabel("Contraparte del movimiento")).toHaveValue("party-historical");
+  await page.getByLabel("Fecha real del movimiento").fill("2026-12-01");
+  await page.getByLabel("Medio de pago").selectOption("transfer");
+  await page.getByLabel("Detalle del soporte cotejado").fill("Extracto cotejado");
+  await expect(page.getByRole("button", { name: "Registrar cobro en Caja real" })).toBeDisabled();
+  await page.getByRole("checkbox", { name: "He comprobado el cobro o pago y su soporte." }).check();
+  await page.getByRole("button", { name: "Registrar cobro en Caja real" }).click();
+  await expect(page.getByText("9,30 € registrados en Caja real.")).toBeVisible();
   await page.getByRole("button", { name: "Cerrar revisión" }).click();
   await page.getByText("Importar alcance o partidas", { exact: true }).click();
   await page.getByLabel("Hoja CSV").setInputFiles({ name: "04_Obras.csv", mimeType: "text/csv", buffer: scopeCsv });
@@ -199,7 +216,8 @@ test("imports CSV only and saves a reviewed expense on mobile", async ({ page })
   await expect(page.getByText("Ingresos del CSV", { exact: true })).toBeVisible();
   await expect(page.getByText("Revisión manual necesaria", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Revisar apuntes guardados" }).click();
+  await page.getByLabel("Estado de los apuntes").selectOption("linked");
   await expect(page.getByRole("dialog").getByRole("button", { name: "Revisar apunte 14" })).toBeVisible();
   expect(writes).toEqual(["/api/finance/historical-import/project", ...Array(3).fill("/api/finance/historical-import"),
-    "/api/finance/historical-import/review", "/api/finance/historical-import/client", "/api/finance/historical-import/project/sheet"]);
+    "/api/finance/historical-import/review", "/api/finance/historical-import/client", "/api/finance/historical-import/review", "/api/finance/historical-import/project/sheet"]);
 });

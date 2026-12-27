@@ -66,6 +66,13 @@ Las cuentas se abren desde Caja real con el saldo contado o verificado en el
 extracto. El runner conserva los movimientos existentes para su asignación
 manual desde cada fecha de apertura.
 
+El histórico contable incorpora, en ese orden, las migraciones
+`project-finance-historical-import.sql` para los apuntes y su revisión,
+`project-finance-accounting-staging.sql` para el cuadre auxiliar,
+`project-finance-historical-projects.sql` para las fichas sin contrato y
+`project-finance-historical-counterparties.sql` para los clientes financieros
+sin cuenta vinculados a una obra histórica.
+
 No se deben ejecutar migraciones de producción desde una sesión de desarrollo
 sin copia verificada, ventana de cambio y autorización explícita.
 

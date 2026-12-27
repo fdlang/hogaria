@@ -77,17 +77,22 @@ export class PgProjectFinanceRepository implements ProjectFinanceRepository {
       obligationId: row.obligation_id == null ? null : String(row.obligation_id),
       movementId: row.movement_id == null ? null : String(row.movement_id),
       ...(row.movement_status == null ? {} : { movementStatus: row.movement_status as CashMovement["status"] }),
+      ...(row.movement_status === "draft" && row.movement_party_name != null ? { draftMovement: {
+        occurredOn: dateOnly(row.movement_date), method: String(row.movement_method), partyName: String(row.movement_party_name),
+      } } : {}),
       ...(row.movement_needs_review === true ? { movementNeedsReview: true } : {}),
       reviewNote: row.review_note == null ? null : String(row.review_note), reviewedCategory: row.reviewed_category == null ? null : String(row.reviewed_category) };
   }
   async historicalImportRows(projectId: number) {
     const result = await this.db.query(`SELECT entry.*, movement.status AS movement_status,
+      movement.occurred_on AS movement_date, movement.method AS movement_method, party.name AS movement_party_name,
       (movement.status='confirmed' AND movement.idempotency_key <> ('historical-csv:' || entry.origin_id) AND (
         SELECT COALESCE(SUM(CASE WHEN allocation.reversal_of IS NULL THEN allocation.amount_cents ELSE -allocation.amount_cents END),0)
         FROM cash_allocations allocation JOIN financial_obligations obligation ON obligation.id=allocation.obligation_id
         WHERE allocation.cash_movement_id=movement.id AND obligation.project_id=entry.project_id
       ) <> movement.amount_cents) AS movement_needs_review
       FROM financial_historical_import_rows entry LEFT JOIN cash_movements movement ON movement.id=entry.movement_id
+      LEFT JOIN financial_parties party ON party.id=movement.party_id
       WHERE entry.project_id=$1 ORDER BY entry.source_row,entry.origin_id`, [projectId]);
     return result.rows.map(row => this.mapHistoricalImport(row));
   }

@@ -123,7 +123,12 @@ export function FinanceDashboard({ api, projectsApi, usersApi, salesApi, filesAp
           <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>)}</div>
       </nav>
       <p className="finance-scope-notice" role="status">{globalView ? "Vista general de la empresa" : project ? `Vista de obra: ${project.nombre}.` : "Selecciona una obra para consultar o registrar información vinculada a ella."}</p>
-      {tab === "movements" && <Button small variant="ghost" onClick={() => setImportPreview(true)}>Importar contabilidad</Button>}
+      {tab === "movements" && <div className="finance-row-actions">
+        <Button small variant="ghost" onClick={() => setImportPreview(true)}>Importar contabilidad</Button>
+        <Button small variant="ghost" onClick={() => setTab("summary")}>
+          {projectId === null ? "Elegir obra para reanudar la revisión" : "Volver al resumen de la obra"}
+        </Button>
+      </div>}
       <div className="finance-panel">
         {tab === "summary" && (project ? <Fragment key={project.id}>
           {(project.historical || project.historicalAccounting) && <HistoricalProjectAccounting
@@ -142,6 +147,7 @@ export function FinanceDashboard({ api, projectsApi, usersApi, salesApi, filesAp
       {partyForm && <PartyFormModal api={api} usersApi={usersApi} onClose={() => setPartyForm(false)} onCreated={party => { setPartyForm(false); setRefreshVersion(value => value + 1); setTab("parties"); push(`Contraparte ${party.name} creada.`, "success"); }} />}
       {importPreview && <ExpenseImportPreviewModal api={api} projectsApi={projectsApi} onClose={() => setImportPreview(false)}
         onProjectCreated={() => void projects.refresh()}
+        onCashRegistered={() => setRefreshVersion(value => value + 1)}
         onDraftSaved={() => { setRefreshVersion(value => value + 1); push("Documento guardado como borrador.", "success"); }} />}
       {editingParty && <EditPartyModal api={api} party={editingParty} kindLabel={partyKind[editingParty.kind]} onClose={() => setEditingParty(null)}
         onSaved={party => { setEditingParty(null); setRefreshVersion(value => value + 1); push(`Contraparte ${party.name} actualizada.`, "success"); }} />}

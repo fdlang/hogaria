@@ -982,14 +982,36 @@ export class ProjectFinanceUseCases {
     const projectId = positiveId(value.projectId, "projectId");
     const project = await this.activeProject(projectId);
     const originId = text(value.originId, "originId", 120);
-    const action = enumValue(value.action, ["create", "link", "link_movement", "prepare_movement"] as const, "action");
+    const action = enumValue(value.action, ["create", "link", "link_movement", "prepare_movement", "register_movement", "confirm_imported_movement"] as const, "action");
     return this.store.transaction(async repository => {
       await repository.lockHistoricalImportProject(projectId);
       const row = await repository.lockHistoricalImport(originId);
       if (!row || row.projectId !== projectId) throw new NotFoundError("Fila histórica");
-      if (row.status !== "pending") return row;
       const expense = { row: row.row, ...row.details };
-      if (action === "prepare_movement") {
+      if (action === "confirm_imported_movement" || (action === "register_movement" && row.status !== "pending")) {
+        if (value.confirmEvidence !== true) throw new ValidationError("Confirma el soporte del movimiento");
+        if (row.status !== "linked" || !row.movementId) throw new ConflictError("El apunte ya se resolvió de otra forma");
+        const linkedMovement = await repository.movement(row.movementId);
+        if (!linkedMovement || linkedMovement.idempotencyKey !== `historical-csv:${originId}`)
+          throw new ConflictError("El movimiento se registró fuera de esta importación");
+        const party = await repository.lockHistoricalImportParty(linkedMovement.partyId);
+        await repository.lockCashBoxMovement(row.movementId);
+        const movement = await repository.movement(row.movementId);
+        if (!movement || movement.partyId !== linkedMovement.partyId)
+          throw new ConflictError("El movimiento ha cambiado. Actualiza la revisión.");
+        if (action === "register_movement" && (movement.status !== "confirmed" || movement.partyId !== uuid(value.partyId, "partyId") ||
+          movement.occurredOn !== value.occurredOn || movement.method !== value.method))
+          throw new ConflictError("El apunte ya tiene un movimiento. Actualiza la revisión.");
+        if (movement.status === "confirmed") return { ...row, movementStatus: movement.status };
+        if (!canTransitionCashMovement(movement.status, "confirmed") || !isCashDateRealized(movement.occurredOn, this.clock()))
+          throw new ConflictError("El movimiento no está disponible para confirmar");
+        if (!party || party.archivedAt || !isHistoricalCashPartyEligible(movement.direction, party, project.id, project.clienteId ?? null))
+          throw new ConflictError("La contraparte ya no está disponible para este movimiento");
+        const confirmed = await repository.transitionMovement(movement.id, movement.revision, "confirmed", this.now());
+        return { ...row, movementStatus: confirmed.status };
+      }
+      if (row.status !== "pending") return row;
+      if (action === "prepare_movement" || action === "register_movement") {
         const draft = historicalCashDraft(expense);
         if (!draft || value.confirmEvidence !== true) throw new ValidationError("Coteja el cobro o pago y confirma su soporte");
         const note = text(value.reviewNote, "reviewNote", 1000, 3);
@@ -1005,10 +1027,13 @@ export class ProjectFinanceUseCases {
           throw new ConflictError("Ya existe un movimiento de la misma contraparte, fecha e importe. Coteja Caja real antes de continuar.");
         const movement = await repository.addMovement({
           ...draft, id: uuid(this.newId()), partyId, occurredOn, currency: "EUR", method,
-          reference: optionalText(expense.reference, "reference", 200), status: "draft",
+          reference: expense.reference.length <= 200 ? optionalText(expense.reference, "reference", 200) : null, status: "draft",
           idempotencyKey: `historical-csv:${originId}`, createdBy: actor.id,
         });
-        return { ...await repository.linkHistoricalMovement(originId, movement.id, actor.id, note), movementStatus: movement.status };
+        const linked = await repository.linkHistoricalMovement(originId, movement.id, actor.id, note);
+        const result = action === "register_movement"
+          ? await repository.transitionMovement(movement.id, movement.revision, "confirmed", this.now()) : movement;
+        return { ...linked, movementStatus: result.status };
       }
       if (action === "link_movement") {
         const note = text(value.reviewNote, "reviewNote", 1000, 3);
@@ -1109,6 +1134,7 @@ export class ProjectFinanceUseCases {
     const method = enumValue(value.method, CASH_METHODS, "method");
     const reference = optionalText(value.reference, "reference", 200);
     const idempotencyKey = text(value.idempotencyKey, "idempotencyKey", 160);
+    if (idempotencyKey.startsWith("historical-csv:")) throw new ValidationError("La clave está reservada para la importación", "idempotencyKey");
     const existing = await this.store.movementByIdempotencyKey(idempotencyKey);
     if (existing) {
       if (existing.partyId === partyId && existing.direction === direction && existing.occurredOn === occurredOn && existing.amountCents === amountCents && existing.method === method && existing.reference === reference && existing.createdBy === actor.id) return existing;

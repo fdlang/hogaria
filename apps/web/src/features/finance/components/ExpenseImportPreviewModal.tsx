@@ -13,8 +13,8 @@ const money = (cents: number) => formatMoney(cents / 100);
 const uploadSize = 10 * 1024 * 1024;
 type GroupResult = { projectId: number; saved: number; error?: string };
 
-export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSaved, onProjectCreated }: {
-  api: FinanceApi; projectsApi: ProjectsApi; onClose: () => void; onDraftSaved: () => void; onProjectCreated: () => void;
+export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSaved, onProjectCreated, onCashRegistered }: {
+  api: FinanceApi; projectsApi: ProjectsApi; onClose: () => void; onDraftSaved: () => void; onProjectCreated: () => void; onCashRegistered: () => void;
 }) {
   const [book, setBook] = useState<ReturnType<typeof readExpenseCsv> | null>(null);
   const [name, setName] = useState("");
@@ -141,6 +141,7 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
     importing.current = true;
     setImportTotal(saved + toImport);
     setSaving(true);
+    let completed = true;
     try {
       for (const { source, rows, target, result } of selectedGroups) {
         if (!target) continue;
@@ -162,12 +163,18 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
             setResults(current => ({ ...current, [source]: { projectId: target.id, saved: count } }));
           }
         } catch (cause) {
+          completed = false;
           const message = isRecord(cause) && typeof cause.message === "string" && cause.message
             ? cause.message : "No se pudo guardar esta obra.";
           setResults(current => ({ ...current, [source]: { projectId: target.id, saved: confirmed, error: message } }));
         }
       }
-      setStep("result");
+      if (completed && groups.length === 1 && selectedGroups[0]) {
+        setReviewProject(selectedGroups[0].source);
+        setStep("review");
+      } else {
+        setStep("result");
+      }
     } finally {
       importing.current = false;
       setImportTotal(null);
@@ -181,7 +188,7 @@ export function ExpenseImportPreviewModal({ api, projectsApi, onClose, onDraftSa
       {step === "review" && review?.target && book ? <HistoricalExpenseBatch api={api} projectId={review.target.id}
         projectClientId={review.target.clienteId ?? null} historicalProject={Boolean(review.target.historical)}
         projectName={review.source || review.target.nombre} rows={reviewRows.slice(0, review.result?.saved ?? 0)} sourceIssues={book.sourceIssues}
-        blocked={blocked} onBack={() => setStep("result")} setLocked={setSaving} onSaved={onDraftSaved} /> :
+        blocked={blocked} onBack={() => setStep("result")} setLocked={setSaving} onSaved={onDraftSaved} onCashRegistered={onCashRegistered} /> :
       step === "result" && book ? <>
         <h3>Resultado de la importación</h3>
         <p role="status">{saved} de {book.rows.length} apuntes guardados para revisión. Caja real no cambia.</p>

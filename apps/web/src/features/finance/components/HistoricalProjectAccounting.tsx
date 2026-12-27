@@ -82,7 +82,8 @@ function HistoricalEntries({ api, project, onUpdated, refreshVersion }: Props) {
             {[income ? `Ingreso ${amount(income)}` : "", expense ? `${expense < 0 ? "Ajuste de gasto" : "Gasto"} ${amount(expense)}` : ""].filter(Boolean).map(value => <strong key={value}>{value}</strong>)}
             <Badge color={entry.status === "pending" || entry.movementNeedsReview ? "#8f542f" : "#47715c"}>
               {entry.movementNeedsReview ? "Conciliación pendiente de revisar" : entry.movementStatus === "draft" ? "Borrador en Caja real" :
-                entry.movementStatus === "reversed" ? "Movimiento revertido" : statusLabel[entry.status]}
+                entry.movementStatus === "reversed" ? "Movimiento revertido" :
+                  entry.movementStatus === "confirmed" ? "Confirmado en Caja real" : statusLabel[entry.status]}
             </Badge>
           </div>
         </li>;

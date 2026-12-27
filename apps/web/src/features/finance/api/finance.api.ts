@@ -429,7 +429,9 @@ export class FinanceApi {
   }
   private historicalReview(value: unknown): HistoricalImportReview {
     if (!isRecord(value) || typeof value.originId !== "string" || !integer(value.projectId) || !integer(value.row) ||
-      !["pending", "created", "linked"].includes(String(value.status)) || !nullableString(value.obligationId) || !isRecord(value.details)) {
+      !["pending", "created", "linked"].includes(String(value.status)) || !nullableString(value.obligationId) || !isRecord(value.details) ||
+      (value.draftMovement !== undefined && (!isRecord(value.draftMovement) || typeof value.draftMovement.occurredOn !== "string" ||
+        typeof value.draftMovement.method !== "string" || typeof value.draftMovement.partyName !== "string"))) {
       throw new ApiContractError("la revisión del apunte histórico");
     }
     return value as unknown as HistoricalImportReview;
@@ -450,11 +452,12 @@ export class FinanceApi {
     if (!Array.isArray(result)) throw new ApiContractError("el lote histórico");
     return result.map(item => this.historicalReview(item));
   }
-  async reviewHistoricalImport(input: { projectId: number; originId: string; partyId: string } &
-    ({ action: "link"; obligationId: string; reviewNote: string } |
+  async reviewHistoricalImport(input: { projectId: number; originId: string } &
+    ({ action: "confirm_imported_movement"; confirmEvidence: true } |
+    ({ partyId: string } & ({ action: "link"; obligationId: string; reviewNote: string } |
       { action: "link_movement"; movementId: string; reviewNote: string } |
-      { action: "prepare_movement"; occurredOn: string; method: string; confirmEvidence: true; reviewNote: string } |
-      { action: "create"; sourceType: string; reference: string; category: string; reviewNote?: string; taxCents?: number })) {
+      { action: "prepare_movement" | "register_movement"; occurredOn: string; method: string; confirmEvidence: true; reviewNote: string } |
+      { action: "create"; sourceType: string; reference: string; category: string; reviewNote?: string; taxCents?: number })))) {
     return this.historicalReview(await this.http.post("/finance/historical-import/review", input));
   }
   async createHistoricalClient(projectId: number, originId: string, name: string) {

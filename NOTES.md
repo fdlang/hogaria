@@ -1,15 +1,14 @@
-- Git: `main` y su referencia local de `origin/main` están en `5922ec6`. El importador CSV, su migración, la gráfica de dona y sus pruebas están pendientes de commit y publicación.
-- Histórico de `conta`: 312 apuntes de cuatro obras cuadran con el Excel y `03_control_por_obra.csv`. Ingresos de 42.451,00 €, gastos netos de ajustes de 39.700,37 € y diferencia de 2.750,63 €.
-- Revisión documental: 207 apuntes tienen avisos, incluidos 193 gastos sin IVA informado. De los gastos positivos, 92 por 12.661,71 € superan el filtro inicial del archivo y todavía requieren cotejo con Hogaria.
-- Compras: las 218 líneas de `02_compras_detalle.csv` son soporte documental. La fila 82 presenta un descuadre de 0,70 € entre base, IVA y total. Revisar el justificante original.
-- Importador: `01_movimientos.csv` guarda cada apunte con su identificador de origen, sus datos y el resultado del cotejo. El CSV de control comprueba recuentos e importes por obra.
-- El lote permite crear borradores de gastos cotejados con categoría o vincular documentos y cobros ya conciliados. Las excepciones quedan pendientes y registrar el lote no genera movimientos en Caja real.
-- Validación: el CSV real se cargó dos veces en PostgreSQL aislado. Quedaron 312 apuntes pendientes, cero duplicados y cero movimientos nuevos en Caja real. Pasaron typecheck, compilación y pruebas de finanzas, migración y navegador en Chromium y WebKit.
-- Docker local: PostgreSQL responde en `127.0.0.1:5432`. Se aplicaron `professional-profile-trades.sql`, `project-finance-external-professionals.sql` y `project-finance-historical-import.sql`.
-- Esquema versionado `contabilidad_importacion` aplicado en Docker. Lote 1 con 312 movimientos, 218 compras y cuatro obras cuadradas. Conserva las huellas de los CSV. Cero obras vinculadas y cero movimientos en Caja real. La carga auxiliar anterior se conserva.
-- Siguiente paso: con la copia local cargada, vincular una sola obra, comparar los importes de borradores, vínculos y pendientes, repetir la carga y auditar duplicados y saldos antes de continuar con las demás.
-- Caja real: cotejar aperturas y saldos con extractos o recuentos. Revisar los 14 cobros y 12 ajustes negativos del CSV con sus soportes y conciliaciones antes de registrar partidas faltantes.
-- Gráficas: Caja real muestra balances y última comprobación por cuenta y movimientos confirmados por mes. Plan de costes muestra una dona por serie con porcentajes y conserva la tabla de desviaciones.
-- Justificantes: OCR local validado con el ticket de Obramat por 35,25 €. Pendiente ampliar las pruebas a otros proveedores. Los PDF admiten revisión manual u OpenAI opcional previa confirmación por archivo.
+- Producción: `main` y `origin/main` en `2b9fb0c`. Verificado que `hogaria.design` sirve el resumen corregido de Control económico. El último cambio no añadió migraciones.
+- Las obras históricas muestran los apuntes en su ficha y en Control económico → Resumen. Desde ambas vistas se puede retomar la revisión sin volver a cargar el CSV.
+- La importación por lotes conserva el identificador de origen, permite repetir el envío sin duplicar y muestra el progreso. Las obras que faltan pueden crearse como fichas históricas.
+- En la ficha se puede cargar `04_Obras.csv` y una hoja de presupuesto por partida. Verificados el alcance de cuatro obras y las 65 partidas de Mexicano, con 39.712,09 € de total final con IVA según su hoja.
+- Pendiente de publicar: registro confirmado desde el apunte y confirmación de borradores históricos sin salir de la revisión. El saldo global de Caja real suma movimientos confirmados. La posición por obra usa sus conciliaciones.
+- Cliente histórico sin cuenta: se da de alta desde un cobro pendiente y queda limitado a su obra. La migración `project-finance-historical-counterparties.sql` se validó en PostgreSQL aislado. Falta la comprobación funcional de este alta con una sesión de administración en producción.
+- CSV de movimientos: 312 apuntes y cuatro obras, 42.451,00 € de ingresos y 39.700,37 € de gastos netos. El cuadre de 2.750,63 € corresponde al archivo. Verificado el reenvío en una base aislada sin duplicados.
+- Próximo paso: abrir Torrelodones en producción, comprobar sus tres apuntes, cotejar fecha, cliente, medio y soporte del cobro de 600,00 € y confirmar solo si el extracto o justificante acredita el ingreso y se ha descartado un duplicado.
+- Revisar con soporte los 14 ingresos, 12 ajustes negativos y apuntes con IVA o fecha pendiente. Después conciliar y asignar a banco o efectivo según corresponda.
+- Compras: las 218 líneas de `02_compras_detalle.csv` son soporte documental. La fila 82 presenta una diferencia de 0,70 € entre base, IVA y total. Revisar el justificante original.
+- Validación del último despliegue: 638 pruebas, comprobación de tipos, compilación y prueba del importador y resumen en Chromium y WebKit.
+- Siguiente bloque de UX: limitar las búsquedas de coincidencias por apunte y separar la carga de Caja de la de documentos y justificantes. Revisar la trazabilidad del administrador que confirma un borrador creado por otra persona.
+- Justificantes: OCR local validado con el ticket de Obramat de 35,25 €. Pendiente ampliar las pruebas a otros proveedores.
 - Privacidad: pendientes la identidad y el domicilio del responsable, los plazos de conservación y las garantías según las cuentas contratadas.
-- Publicación: volver a comprobar el preflight de Vercel con el esquema al día y verificar el despliegue activo antes de usar el importador en producción.

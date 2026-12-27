@@ -9,15 +9,16 @@ import { eurosToCents } from "../finance-form";
 const normalize = (value: string) => value.trim().normalize("NFD").replace(/\p{M}/gu, "").replace(/\s+/g, " ").toLowerCase();
 const reviewPageSize = 50;
 const entriesPerPage = 10;
+const cashMethods = { transfer: "Transferencia", cash: "Efectivo", card: "Tarjeta", direct_debit: "Domiciliación", other: "Otro" };
 const entryKey = (row: ExpenseImportRow) => row.originId ?? String(row.row);
 const reviewStatus = { pending: "Pendientes", created: "En borradores", linked: "Vinculados" } as const;
 type ReviewStatus = keyof typeof reviewStatus;
 
-export function HistoricalExpenseBatch({ api, projectId, projectName, projectClientId, historicalProject, rows, blocked, sourceIssues, onSaved, onBack, setLocked, backLabel = "Volver al resultado", useSavedIssues = false }: {
+export function HistoricalExpenseBatch({ api, projectId, projectName, projectClientId, historicalProject, rows, blocked, sourceIssues, onSaved, onBack, setLocked, onCashRegistered, backLabel = "Volver al resultado", useSavedIssues = false }: {
   api: FinanceApi; projectId: number; projectName: string; rows: ExpenseImportRow[]; blocked: ReadonlySet<number>;
   projectClientId: number | null; historicalProject: boolean;
   sourceIssues: ReadonlyMap<number, string>;
-  onSaved: (row: number) => void; backLabel?: string; useSavedIssues?: boolean; onBack: () => void; setLocked: (value: boolean) => void;
+  onSaved: (row: number) => void; onCashRegistered?: () => void; backLabel?: string; useSavedIssues?: boolean; onBack: () => void; setLocked: (value: boolean) => void;
 }) {
   const [references, setReferences] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
@@ -30,6 +31,8 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, projectCli
   const [taxes, setTaxes] = useState<Record<string, string>>({});
   const [categories, setCategories] = useState<Record<string, string>>({});
   const [batchError, setBatchError] = useState<string | null>(null);
+  const [cashNotice, setCashNotice] = useState("");
+  const [cashError, setCashError] = useState<{ key: string; message: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [filter, setFilter] = useState<ReviewStatus>("pending");
   const [query, setQuery] = useState("");
@@ -123,18 +126,27 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, projectCli
     } catch (error) { setBatchError((error as Error).message); }
     finally { setSaving(false); setLocked(false); }
   };
-  const prepareCash = async (row: ExpenseImportRow) => {
-    if (saving || !row.originId || cashForm?.key !== entryKey(row) || !cashForm.evidence) return;
-    setSaving(true); setLocked(true); setBatchError(null);
+  const registerCash = async (row: ExpenseImportRow, existingDraft = false) => {
+    if (saving || !row.originId) return;
+    const form = cashForm?.key === entryKey(row) && cashForm.evidence ? cashForm : null;
+    if (!existingDraft && !form) return;
+    setSaving(true); setLocked(true); setCashError(null); setCashNotice("");
     try {
-      await api.reviewHistoricalImport({ projectId, originId: row.originId, partyId: cashForm.partyId,
-        action: "prepare_movement", occurredOn: cashForm.date, method: cashForm.method, confirmEvidence: true, reviewNote: cashForm.note.trim() });
+      const common = { projectId, originId: row.originId, confirmEvidence: true as const };
+      const saved = !existingDraft && form
+        ? await api.reviewHistoricalImport({ ...common, partyId: form.partyId, action: "register_movement",
+          occurredOn: form.date, method: form.method, reviewNote: form.note.trim() })
+        : await api.reviewHistoricalImport({ ...common, action: "confirm_imported_movement" });
+      if (saved.movementStatus !== "confirmed") throw new Error("Hogaria no confirmó el movimiento. Actualiza la revisión.");
+      setCashNotice(`${formatMoney((row.income || row.expense) / 100)} registrados en Caja real.`);
+      onCashRegistered?.();
       setCashForm(null);
+      const current = review.data;
+      if (current) review.setData({ ...current, history: current.history.map(item => item.originId === saved.originId ? saved : item) });
       setFilter("linked");
-      setQuery("");
       setPage(1);
-      await review.refresh();
-    } catch (error) { setBatchError((error as Error).message); }
+      setQuery("");
+    } catch (error) { setCashError({ key: entryKey(row), message: (error as Error).message }); }
     finally { setSaving(false); setLocked(false); }
   };
   const createClient = async (row: ExpenseImportRow) => {
@@ -198,7 +210,8 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, projectCli
   };
   return <>
     <h3>Revisar apuntes de {projectName}</h3>
-    <p role="status">Lote guardado. Abre un apunte para cotejar su soporte o buscar una coincidencia.</p>
+    <p>Abre un apunte para registrar un cobro o pago en Caja real, vincular uno existente o preparar un documento de gasto.</p>
+    {cashNotice && <p role="status">{cashNotice}</p>}
     {batchError && <p role="alert">{batchError}</p>}
     {review.loading && <p role="status">Cotejando contrapartes y documentos…</p>}
     {review.error && <p role="alert">{review.error} <Button small variant="ghost" onClick={() => void review.refresh()}>Reintentar cotejo</Button></p>}
@@ -213,6 +226,10 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, projectCli
         <Input label="Buscar apuntes" type="search" value={query} placeholder="Concepto, contraparte o fila"
           onChange={event => { setQuery(event.target.value); setPage(1); setExpanded(null); }} />
       </div>
+      {filter === "pending" && entries.some(entry => entry.historical?.movementStatus === "draft") &&
+        <Button small variant="ghost" onClick={() => { setFilter("linked"); setQuery(""); setPage(1); setExpanded(null); }}>
+          Ver borradores pendientes de confirmar
+        </Button>}
       {matching.length > 0 && <p className="finance-import-totals">
         Ingresos {formatMoney(totals.income / 100)} · Gastos netos {formatMoney(totals.expense / 100)}
       </p>}
@@ -230,7 +247,8 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, projectCli
             historical?.status === "linked" ? (historical.movementId ?
               historical.movementNeedsReview ? "Conciliación pendiente de revisar" :
                 historical.movementStatus === "draft" ? "Borrador en Caja real" :
-                historical.movementStatus === "reversed" ? "Movimiento revertido" : "Movimiento vinculado" : "Documento vinculado") :
+                historical.movementStatus === "reversed" ? "Movimiento revertido" :
+                  historical.movementStatus === "confirmed" ? "Confirmado en Caja real" : "Movimiento vinculado" : "Documento vinculado") :
               results[entryKey(row)] ? "Error de guardado" : selected.has(entryKey(row)) ? "Seleccionado" :
                 issues.length ? `${issues.length} ${issues.length === 1 ? "aviso" : "avisos"}` : "Pendiente";
           const rowPanel = `${panelId}-${entryKey(row)}`;
@@ -250,10 +268,21 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, projectCli
               <span className="finance-import-row__chevron" aria-hidden="true" />
             </button>
             <div className="finance-import-row__detail" id={rowPanel} hidden={!isExpanded}>
-            {isExpanded && (historical?.status === "created" || historical?.status === "linked" ? <p>{status}</p> : <>
+            {isExpanded && cashError?.key === entryKey(row) && <p role="alert">{cashError.message}</p>}
+            {isExpanded && (historical?.status === "created" || historical?.status === "linked" ? <>
+              <p>{status}</p>
+              {historical.movementStatus === "draft" && historical.draftMovement && <>
+                <p>{historical.draftMovement.partyName} · {historical.draftMovement.occurredOn} · {cashMethods[historical.draftMovement.method as keyof typeof cashMethods] ?? historical.draftMovement.method}</p>
+                <p>Confirma el borrador tras cotejar estos datos con el soporte.</p>
+                <Button small disabled={saving} onClick={() => void registerCash(row, true)}>Confirmar borrador en Caja real</Button>
+              </>}
+            </> : <>
             {issues.length > 0 && <p>{issues.join(" · ")}</p>}
+            {historical?.status === "pending" && row.expense < 0 && !draftCash &&
+              <p>Comprueba si el ajuste corresponde a una devolución efectivamente cobrada. Si ya figura en Caja real, puedes vincularla.</p>}
             {captures.length > 0 && <p>{captures.map(item => item.fileName).join(" · ")}</p>}
             {historical?.status === "pending" && cashAmount !== null && (cashOptions.length ? <>
+              <p>Para vincular un movimiento existente, debe estar conciliado íntegramente con esta obra.</p>
               <Select label={`Movimiento de Caja real para la fila ${row.row}`} value={chosenCash?.id ?? ""} disabled={saving}
                 onChange={event => setMovementIds(current => ({ ...current, [entryKey(row)]: event.target.value }))}>
                 <option value="">Selecciona el movimiento cotejado</option>
@@ -267,7 +296,7 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, projectCli
               </>}
             </> : <p>Sin movimiento confirmado que coincida en importe y fecha.</p>)}
             {historical?.status === "pending" && draftCash && (cashInput ? <div className="finance-form">
-              <p>El movimiento se guardará en Caja real como borrador para confirmarlo tras el cotejo.</p>
+              <p>Comprueba el soporte antes de registrar {formatMoney(draftCash.amountCents / 100)} en Caja real.</p>
               <Select label="Contraparte del movimiento" value={cashInput.partyId} disabled={saving || !eligibleCashParties.length}
                 onChange={event => setCashForm({ ...cashInput, partyId: event.target.value })}>
                 <option value="">Selecciona una contraparte</option>
@@ -301,16 +330,19 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, projectCli
               <label><input type="checkbox" checked={cashInput.evidence} disabled={saving}
                 onChange={event => setCashForm({ ...cashInput, evidence: event.target.checked })} /> He comprobado el cobro o pago y su soporte.</label>
               <Button small disabled={saving || !cashInput.evidence || !cashInput.partyId || !cashInput.date || !cashInput.method || cashInput.note.trim().length < 3}
-                onClick={() => void prepareCash(row)}>Guardar borrador en Caja real</Button>
+                onClick={() => void registerCash(row)}>{draftCash.direction === "inflow" ? "Registrar cobro en Caja real" : "Registrar pago en Caja real"}</Button>
             </div> : <Button small variant="ghost" disabled={saving}
               onClick={() => {
-                const match = eligibleCashParties.find(item => item.id === party?.id || normalize(item.name) === normalize(row.party));
+                const matches = eligibleCashParties.filter(item => item.id === party?.id || normalize(item.name) === normalize(row.party));
                 setNewClientName(null);
-                setCashForm({ key: entryKey(row), partyId: match?.id ?? (eligibleCashParties.length === 1 ? eligibleCashParties[0]!.id : ""), date: row.date ?? "", method: "", note: "", evidence: false });
+                const suggested = matches.length === 1 ? matches[0]?.id :
+                  projectClientId !== null && draftCash.direction === "inflow" ? eligibleCashParties[0]?.id : undefined;
+                setCashForm({ key: entryKey(row), partyId: suggested ?? "", date: row.date ?? "", method: "", note: "", evidence: false });
               }}>
               {draftCash.direction === "inflow" ? "Preparar cobro" : "Preparar pago"}
             </Button>)}
-            {historical?.status === "pending" && row.expense > 0 && row.income === 0 && <>
+            {historical?.status === "pending" && row.expense > 0 && row.income === 0 && !cashInput && <details>
+              <summary>Revisar documento de gasto</summary>
               <div className="finance-form__grid">
                 <Select label={`Contraparte de fila ${row.row}`} value={party?.id ?? ""} disabled={saving} onChange={event => {
                   setPartyOverrides(current => ({ ...current, [entryKey(row)]: event.target.value }));
@@ -336,7 +368,6 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, projectCli
                   setNotes(current => ({ ...current, [entryKey(row)]: event.target.value }));
                   setSelected(current => { const next = new Set(current); next.delete(entryKey(row)); return next; });
                 }} />}
-            </>}
             {documents.length > 0 && <label>Documento existente para la fila {row.row}
               <select value={linked[entryKey(row)] ?? ""} disabled={saving} onChange={event => {
                 const id = event.target.value;
@@ -374,6 +405,7 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, projectCli
               {party?.kind === "professional" && <option value="work_entry">Parte de trabajo externo</option>}
             </Select>}
             {results[entryKey(row)] && <p role="alert">{results[entryKey(row)]}</p>}
+            </details>}
           </>)}</div>
         </li>;
         })}

@@ -209,12 +209,26 @@ confirma el envío del archivo. Cada línea admite una categoría existente o un
 nombre nuevo, que se añade al guardar el desglose y se puede reutilizar mientras
 figure en un justificante revisado o confirmado.
 
-Las obras anteriores al módulo se incorporan mediante una acción administrativa
-explícita. La API reconstruye los importes desde la versión firmada y las
+Las obras con presupuesto firmado anterior al módulo se regularizan mediante
+una acción administrativa explícita. La API reconstruye los importes desde la versión firmada y las
 modificaciones aprobadas, conserva sus fechas originales, evita duplicados y
 bloquea firmas, importes, saldos iniciales o históricos fiscales incompatibles.
 La sincronización de presupuesto completa importes e IVA de hitos antiguos sin
 cambiar su estado operativo y recalcula el progreso desde las partidas vigentes.
+
+Desde **Caja real → Importar contabilidad**, Administración asigna cada grupo de
+`01_movimientos.csv` a una obra existente o crea su ficha histórica. El
+`03_control_por_obra.csv` permite comprobar los recuentos e importes. La revisión
+se puede reabrir en **Contabilidad importada** desde la ficha o el resumen
+económico de la obra histórica. Desde la ficha también se admite
+`04_Obras.csv` y la hoja de presupuesto por partida.
+
+El cotejo permite registrar un cobro o pago confirmado desde el apunte y
+confirmar los borradores ya importados. Para registrar un movimiento nuevo,
+Administración verifica la contraparte, la fecha, el medio y el soporte. También
+puede vincular registros existentes y dar de alta a un cliente financiero sin
+cuenta para una obra histórica. La conciliación determina los importes imputados
+a la obra.
 
 ## Presupuestos: búsqueda y PDF
 

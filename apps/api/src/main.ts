@@ -411,18 +411,19 @@ if (!process.env.VERCEL) {
 function parseJsonBody(req: IncomingMessage): Promise<unknown> {
   return new Promise((resolve, reject) => {
     if (req.method === "GET" || req.method === "DELETE") { resolve({}); return; }
-    let raw = "";
+    const chunks: Buffer[] = [];
     let tooLarge = false;
     let receivedBytes = 0;
     req.on("data", (chunk: Buffer) => {
       receivedBytes += chunk.byteLength;
       // Drain oversized requests without retaining their contents in memory.
       if (receivedBytes > 4_400_000) { tooLarge = true; return; }
-      raw += chunk.toString();
+      chunks.push(chunk);
     });
     req.on("end", () => {
       if (tooLarge) { reject(new ValidationError("La solicitud supera el límite permitido")); return; }
-      try { resolve(raw ? JSON.parse(raw) : {}); } catch { reject(new ValidationError("JSON inválido")); }
+      try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {}); }
+      catch { reject(new ValidationError("JSON inválido")); }
     });
     req.on("error", reject);
   });

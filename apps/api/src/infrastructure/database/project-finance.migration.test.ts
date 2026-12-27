@@ -151,6 +151,18 @@ describe("project finance migration", () => {
     expect(historyQueries.filter(sql => sql.includes("financial_historical_import_rows"))).toHaveLength(2);
     expect(await historyStore.historicalImportRows(1)).toMatchObject([origin, nextOrigin]);
     await expect(historyStore.hasHistoricalExpenseCandidate(1, "00000000-0000-4000-8000-000000000001", origin.originId, 1200, origin.details)).resolves.toBe(false);
+    const failedMovementId = "00000000-0000-4000-8000-000000000079";
+    await expect(historyStore.transaction(async repository => {
+      const movement = await repository.addMovement({
+        id: failedMovementId, partyId: "00000000-0000-4000-8000-000000000001", direction: "inflow",
+        occurredOn: "2026-12-01", amountCents: origin.details.income, method: "transfer", currency: "EUR",
+        reference: null, status: "draft", createdBy: 1, idempotencyKey: `historical-csv:${origin.originId}`,
+      });
+      await repository.linkHistoricalMovement(origin.originId, movement.id, 1, "Extracto cotejado");
+      await repository.transitionMovement(movement.id, movement.revision + 1, "confirmed", new Date().toISOString());
+    })).rejects.toBeInstanceOf(ConflictError);
+    await expect(historyStore.movement(failedMovementId)).resolves.toBeNull();
+    expect(await historyStore.historicalImportRows(1)).toMatchObject([origin, nextOrigin]);
 
     await database.query(`
       UPDATE financial_obligations

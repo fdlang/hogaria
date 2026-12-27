@@ -95,11 +95,11 @@ navegador del frontend. Aplica primero las migraciones y ejecuta
 push, comprueba que el despliegue esté `Ready`,
 que los alias `hogaria.design` y `www.hogaria.design` apunten a esa versión y
 realiza una comprobación funcional de landing, acceso y una ruta `/api`.
-Si el despliegue modifica Control económico, verifica además una obra nueva y
-otra histórica: el resumen debe cargar, el contrato pendiente debe ofrecer una
-vista previa antes de incorporarse y **Sincronizar presupuesto** debe recuperar
-los importes de las partidas sin cambiar los hitos ya completados. Estas
-regularizaciones de datos JSON no añaden una migración de esquema.
+Si el despliegue modifica Control económico, verifica una obra con contrato y
+una ficha histórica. En la primera, comprueba la vista previa de regularización
+y la sincronización de partidas con los hitos completados. En la segunda,
+comprueba que el resumen muestra el histórico del CSV y permite reanudar la
+revisión de los apuntes guardados.
 
 Para validar Caja real con los primeros datos de la empresa:
 
