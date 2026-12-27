@@ -119,7 +119,7 @@ export function FinanceDashboard({ api, projectsApi, usersApi, salesApi, filesAp
           <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>)}</div>
       </nav>
       <p className="finance-scope-notice" role="status">{globalView ? "Vista general de la empresa" : project ? `Vista de obra: ${project.nombre}.` : "Selecciona una obra para consultar o registrar información vinculada a ella."}</p>
-      {tab === "movements" && <Button small variant="ghost" onClick={() => setImportPreview(true)}>Revisar contabilidad histórica</Button>}
+      {tab === "movements" && <Button small variant="ghost" onClick={() => setImportPreview(true)}>Importar contabilidad</Button>}
       <div className="finance-panel">
         {tab === "summary" && (project ? <SummaryPanel api={api} project={project} refreshVersion={refreshVersion} onRegularized={() => setRefreshVersion(value => value + 1)} /> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} hint="El resumen económico se calcula a partir de sus documentos y movimientos confirmados." />)}
         {tab === "forecast" && (project ? <CashForecastPanel key={project.id} api={api} project={project} refreshVersion={refreshVersion} onRegularize={() => setTab("summary")} onCash={() => setTab("movements")} onPay={setPaymentDocument} /> : projectLoading ? <Loading /> : <EmptyState title={projectEmptyTitle} hint="Elige una obra para consultar sus cobros y pagos previstos." />)}

@@ -305,7 +305,10 @@ test("keeps global cash totals across pages and filters while recovering a faile
       return route.fulfill({ json: { confirmedReceiptsCents: 500000, confirmedPaymentsCents: 20000, netCashCents: 480000 } });
     }
     if (url.pathname !== "/api/finance/movements") return route.fulfill({ json: url.pathname.endsWith("unread-count") ? { count: 0 } : financePage([]) });
-    if (url.searchParams.get("limit") === "100") {
+    if (Number(url.searchParams.get("limit")) > 50) {
+      return route.fulfill({ status: 422, json: { message: "Tamaño de página inválido" } });
+    }
+    if (url.searchParams.get("limit") === "50") {
       expect(url.searchParams.get("status")).toBe("confirmed");
       return route.fulfill({ json: financePage([movement]) });
     }

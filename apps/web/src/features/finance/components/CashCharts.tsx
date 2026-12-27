@@ -10,10 +10,10 @@ export function CashCharts({ api, accounts, box, refreshVersion }: {
 }) {
   const [account, setAccount] = useState("");
   const facts = useResource(async signal => {
-    const [first, firstChecks] = await Promise.all([api.movements({ page: 1, limit: 100, status: "confirmed" }, signal),
+    const [first, firstChecks] = await Promise.all([api.movements({ page: 1, limit: 50, status: "confirmed" }, signal),
       accounts.length || box ? api.treasuryBalanceChecks(1, signal) : Promise.resolve({ items: [], pages: 0 })]);
     const movements = [...first.items];
-    for (let page = 2; page <= first.pages; page++) movements.push(...(await api.movements({ page, limit: 100, status: "confirmed" }, signal)).items);
+    for (let page = 2; page <= first.pages; page++) movements.push(...(await api.movements({ page, limit: 50, status: "confirmed" }, signal)).items);
     const checks = [...firstChecks.items];
     const needed = new Set(accounts.map(item => item.id));
     if (box) needed.add("cash");

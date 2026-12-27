@@ -89,7 +89,7 @@ export function readExpenseCsv(content: string) {
       notes: value("observaciones"), contract: value("contrato"), code: value("codigo"), issuer: value("emisor") });
   }
   if (!rows.length) throw new Error("El CSV no contiene apuntes con importe.");
-  return { rows, zeroRows, purchases: null, sourceIssues };
+  return { rows, zeroRows, sourceIssues };
 }
 
 export function verifyExpenseControlCsv(content: string, movements: readonly ExpenseImportRow[]) {
