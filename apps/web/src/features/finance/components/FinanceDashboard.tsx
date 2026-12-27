@@ -74,6 +74,7 @@ export function FinanceDashboard({ api, projectsApi, usersApi, salesApi, filesAp
   const [costPlanForm, setCostPlanForm] = useState<{ projectId: number; kind: CostPlanKind } | null>(null);
   const [attachmentTarget, setAttachmentTarget] = useState<AttachmentTarget | null>(null);
   const [allocationMovement, setAllocationMovement] = useState<CashMovementDTO | null>(null); const [refreshVersion, setRefreshVersion] = useState(0);
+  const [pendingAllocation, setPendingAllocation] = useState<CashMovementDTO | null>(null);
   const [historyMovement, setHistoryMovement] = useState<CashMovementDTO | null>(null);
   const [paymentDocument, setPaymentDocument] = useState<FinancialObligationDTO | null>(null);
   const [correction, setCorrection] = useState<{ kind: "obligation"; item: FinancialObligationDTO } | { kind: "movement"; item: CashMovementDTO } | null>(null);
@@ -123,6 +124,10 @@ export function FinanceDashboard({ api, projectsApi, usersApi, salesApi, filesAp
           <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>)}</div>
       </nav>
       <p className="finance-scope-notice" role="status">{globalView ? "Vista general de la empresa" : project ? `Vista de obra: ${project.nombre}.` : "Selecciona una obra para consultar o registrar información vinculada a ella."}</p>
+      {tab === "obligations" && pendingAllocation && <div className="finance-row-actions">
+        <p>{pendingAllocation.direction === "inflow" ? "Cobro de" : "Pago a"} {pendingAllocation.partyName} · {cents(pendingAllocation.amountCents - pendingAllocation.allocatedCents)} por conciliar</p>
+        <Button small variant="ghost" onClick={() => { setTab("movements"); setAllocationMovement(pendingAllocation); setPendingAllocation(null); }}>Retomar conciliación</Button>
+      </div>}
       {tab === "movements" && <div className="finance-row-actions">
         <Button small variant="ghost" onClick={() => setImportPreview(true)}>Importar contabilidad</Button>
         <Button small variant="ghost" onClick={() => setTab("summary")}>
@@ -158,7 +163,9 @@ export function FinanceDashboard({ api, projectsApi, usersApi, salesApi, filesAp
         onSaved={() => { setPaymentDocument(null); setRefreshVersion(value => value + 1); push("Pago registrado y conciliado. Disponible en Caja real.", "success"); }} />}
       {project && !project.archivedAt && costPlanForm?.projectId === project.id && <CostPlanEntryFormModal api={api} project={project} initialKind={costPlanForm.kind} onClose={() => setCostPlanForm(null)} onCreated={() => { setCostPlanForm(null); setRefreshVersion(value => value + 1); setTab("cost-plan"); push("Previsión de costes guardada como borrador.", "success"); }} />}
       {attachmentTarget && project && <FinancialAttachmentModal api={api} filesApi={filesApi} project={project} target={attachmentTarget} onClose={() => setAttachmentTarget(null)} />}
-      {allocationMovement && <AllocationFormModal api={api} movement={allocationMovement} projectName={id => (project?.id === id ? project.nombre : projects.data?.items.find(item => item.id === id)?.nombre) ?? `Obra #${id}`} onClose={() => setAllocationMovement(null)} onCreated={() => { setAllocationMovement(null); setRefreshVersion(value => value + 1); setTab("movements"); push("Movimiento conciliado con el documento.", "success"); }} />}
+      {allocationMovement && <AllocationFormModal api={api} movement={allocationMovement} projectName={id => (project?.id === id ? project.nombre : projects.data?.items.find(item => item.id === id)?.nombre) ?? `Obra #${id}`}
+        onOpenDocuments={() => { setPendingAllocation(allocationMovement); setAllocationMovement(null); setTab("obligations"); }}
+        onClose={() => setAllocationMovement(null)} onCreated={() => { setAllocationMovement(null); setRefreshVersion(value => value + 1); setTab("movements"); push("Movimiento conciliado con el documento.", "success"); }} />}
       {historyMovement && <AllocationHistoryModal api={api} movement={historyMovement} projectName={id => (project?.id === id ? project.nombre : projects.data?.items.find(item => item.id === id)?.nombre) ?? `Obra #${id}`}
         onOpenDocument={item => { setHistoryMovement(null); navigate(financeLocation(item.projectId, "obligations", item.obligationId)); }}
         onClose={() => setHistoryMovement(null)} onUpdated={() => { setHistoryMovement(null); setRefreshVersion(value => value + 1); push("Conciliación revertida; el importe vuelve a estar pendiente.", "success"); }} />}

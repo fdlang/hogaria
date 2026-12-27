@@ -900,6 +900,7 @@ for (const width of [390, 1440]) test(`keeps the selected project and handles co
   const projectQueries: string[] = [];
   let allocationAttempts = 0;
   let allocationKey: string | null = null;
+  let hasMatchingDocument = false;
 
   await page.route("**/api/**", async route => {
     const request = route.request();
@@ -949,12 +950,14 @@ for (const width of [390, 1440]) test(`keeps the selected project and handles co
           grossCents: 420_000, allocatedCents: 420_000, status: "posted", revision: 1, createdAt: "2026-12-13T09:00:00Z",
         }]) });
       }
+      if (!url.searchParams.has("partyId")) return route.fulfill({ json: financePage([]) });
       expect(url.searchParams.get("partyId")).toBe("00000000-0000-4000-8000-000000000001");
       expect(url.searchParams.get("direction")).toBe("receivable");
       expect(url.searchParams.get("status")).toBe("posted");
       expect(url.searchParams.get("pendingOnly")).toBe("true");
       expect(url.searchParams.get("page")).toBe("1");
       expect(url.searchParams.get("limit")).toBe("20");
+      if (!hasMatchingDocument) return route.fulfill({ json: financePage([]) });
       return route.fulfill({ json: financePage([{
       id: "00000000-0000-4000-8000-000000000020", projectId: 7,
       partyId: "00000000-0000-4000-8000-000000000001", partyName: "Cliente", direction: "receivable",
@@ -1020,11 +1023,16 @@ for (const width of [390, 1440]) test(`keeps the selected project and handles co
   await page.getByRole("button", { name: "Caja real", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Caja real de la empresa" })).toBeVisible();
   await page.getByRole("button", { name: "Conciliar", exact: true }).click();
+  await expect(page.getByText("Falta un documento por cobrar")).toBeVisible();
+  await page.getByRole("button", { name: "Ir a Documentos de obra" }).click();
+  await expect(page).toHaveURL(/project=7&tab=obligations/);
+  hasMatchingDocument = true;
+  await page.getByRole("button", { name: "Retomar conciliación" }).click();
   const documentSelect = page.getByLabel("Documento pendiente");
   await expect(documentSelect.locator("option")).toContainText(["Selecciona un documento", "FAC-1 · Obra seleccionada", "FAC-OTRA · Otra obra"]);
   await documentSelect.selectOption("00000000-0000-4000-8000-000000000020");
   const amount = page.getByLabel("Importe a conciliar (€)");
-  await amount.fill("100,00");
+  await expect(amount).toHaveValue("100,00");
   await page.getByRole("button", { name: "Cancelar", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Descartar cambios" })).toBeVisible();
   await page.keyboard.press("Escape");
