@@ -83,9 +83,12 @@ test("imports CSV only and saves a reviewed expense on mobile", async ({ page })
       if (action === "prepare_movement" || action === "confirm_imported_movement") {
         expect(["sample:movimientos:11", "sample:movimientos:12"]).toContain(originId);
         expect(confirmEvidence).toBe(true);
-        if (action === "prepare_movement") expect({ occurredOn, method, partyId }).toEqual({
-          occurredOn: "2026-12-01", method: "card", partyId: originId.endsWith(":12") ? "party-1" : "party-2",
-        });
+        if (action === "prepare_movement") {
+          expect({ occurredOn, method, partyId }).toEqual({
+            occurredOn: "2026-12-01", method: "card", partyId: originId.endsWith(":12") ? "party-1" : "party-2",
+          });
+          expect(request.postDataJSON().reviewNote).toBe("1");
+        }
         const entry: HistoricalImportReview = { ...history.get(originId)!, status: "linked", movementId: `cash-${originId.split(":").at(-1)}`,
           movementStatus: action === "prepare_movement" ? "draft" : "confirmed" };
         history.set(originId, entry);
@@ -182,9 +185,14 @@ test("imports CSV only and saves a reviewed expense on mobile", async ({ page })
   await modal.getByRole("button", { name: "Seleccionar todos los pagos del filtro (2)" }).click();
   await expect(modal.getByText(/2 seleccionados · 95,75.*2 listos/)).toBeVisible();
   await modal.getByLabel("Medio de pago del lote").selectOption("card");
-  await modal.getByLabel("Soporte cotejado del lote").fill("Extracto cotejado");
   await modal.getByRole("checkbox", { name: "He comprobado los pagos seleccionados y su soporte." }).check();
-  await modal.getByRole("button", { name: "Guardar borradores de pago" }).click();
+  const savePaymentBatch = modal.getByRole("button", { name: "Guardar borradores de pago" });
+  await expect(savePaymentBatch).toBeDisabled();
+  await expect(modal.getByText("Indica la referencia o una descripción del soporte.")).toBeVisible();
+  await modal.getByLabel("Soporte cotejado del lote").fill("1");
+  await modal.getByRole("checkbox", { name: "He comprobado los pagos seleccionados y su soporte." }).check();
+  await expect(savePaymentBatch).toBeEnabled();
+  await savePaymentBatch.click();
   await expect(modal.getByText("Borradores de pago guardados: 2.")).toBeVisible();
   await modal.getByRole("button", { name: "Seleccionar todos los pagos del filtro (2)" }).click();
   await modal.getByRole("checkbox", { name: "He comprobado los pagos seleccionados y su soporte." }).check();

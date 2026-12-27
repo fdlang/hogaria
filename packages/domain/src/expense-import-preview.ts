@@ -56,6 +56,11 @@ export function historicalCashDraft(row: Pick<ExpenseImportRow, "income" | "expe
   return null;
 }
 
+/** Negocio, a validar por gestor. La referencia del soporte puede ser un solo carácter.
+ * El administrador también confirma que ha comprobado el movimiento y su soporte.
+ * Vigente desde 2026-12-28. Revisar 2027-03-28. */
+export const HISTORICAL_CASH_SUPPORT_MIN_LENGTH = 1;
+
 export function expenseImportIssues(row: ExpenseImportRow): string[] {
   const issues: string[] = [];
   if (!row.date) issues.push("Fecha por confirmar");

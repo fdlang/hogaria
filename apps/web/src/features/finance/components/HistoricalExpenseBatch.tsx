@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { expenseImportIssues, historicalCashDraft, historicalCashMatchAmount, historicalExpenseDraftAmounts, isCashDateRealized, isHistoricalCashPartyEligible, possibleExpenseMatch, type ExpenseImportRow } from "@reformapro/domain";
+import { expenseImportIssues, historicalCashDraft, historicalCashMatchAmount, historicalExpenseDraftAmounts, HISTORICAL_CASH_SUPPORT_MIN_LENGTH, isCashDateRealized, isHistoricalCashPartyEligible, possibleExpenseMatch, type ExpenseImportRow } from "@reformapro/domain";
 import { useResource } from "@/shared/hooks/useResource";
 import { Button, Input, Select } from "@/shared/ui";
 import { formatMoney } from "@/shared/lib/formatters";
@@ -156,14 +156,18 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, projectCli
   const selectedPayments = [...paymentEntries.values()].filter(({ row }) => paymentSelection.has(entryKey(row)));
   const readyPayments = selectedPayments.filter(item => !item.reason);
   const paymentTotal = selectedPayments.reduce((sum, { row }) => sum + row.expense, 0);
+  const paymentBlock = review.loading || review.error ? "Espera a que se cargue la revisión." :
+    !readyPayments.length ? "Selecciona al menos un pago listo." :
+    paymentBatch === "prepare" && !paymentMethod ? "Selecciona el medio de pago." :
+    paymentBatch === "prepare" && paymentNote.trim().length < HISTORICAL_CASH_SUPPORT_MIN_LENGTH ? "Indica la referencia o una descripción del soporte." :
+    !paymentEvidence ? "Marca la casilla de comprobación del soporte." : null;
   const resetPaymentSelection = () => { setPaymentSelection(new Set()); setPaymentEvidence(false); };
   const openPaymentBatch = (mode: "prepare" | "confirm") => {
     setPaymentBatch(mode); setFilter(mode === "prepare" ? "pending" : "linked");
     setPage(1); setExpanded(null); resetPaymentSelection(); setPaymentFailures([]);
   };
   const submitPayments = async () => {
-    if (!paymentBatch || !paymentEvidence || !readyPayments.length || saving || review.loading || review.error ||
-      (paymentBatch === "prepare" && (!paymentMethod || paymentNote.trim().length < 3))) return;
+    if (!paymentBatch || paymentBlock || saving) return;
     setSaving(true); setLocked(true); setPaymentFailures([]); setCashNotice("");
     const updated: NonNullable<typeof review.data>["history"] = [];
     const failures: typeof paymentFailures = [];
@@ -337,7 +341,7 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, projectCli
             <option value="">Selecciona el medio comprobado</option>
             {Object.entries(cashMethods).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </Select>
-          <Input label="Soporte cotejado del lote" value={paymentNote} maxLength={1000} disabled={saving}
+          <Input label="Soporte cotejado del lote" placeholder="Referencia del ticket o del extracto" value={paymentNote} maxLength={1000} disabled={saving}
             onChange={event => { setPaymentNote(event.target.value); setPaymentEvidence(false); }} />
         </>}
         <label><input type="checkbox" checked={paymentEvidence} disabled={saving || !readyPayments.length}
@@ -493,7 +497,7 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, projectCli
                 onChange={event => setCashForm({ ...cashInput, note: event.target.value })} />
               <label><input type="checkbox" checked={cashInput.evidence} disabled={saving}
                 onChange={event => setCashForm({ ...cashInput, evidence: event.target.checked })} /> He comprobado el cobro o pago y su soporte.</label>
-              <Button small disabled={saving || duplicates.loading || Boolean(duplicates.error) || matchingDuplicates.length > 0 || !cashInput.evidence || !cashInput.partyId || !cashInput.date || !cashInput.method || cashInput.note.trim().length < 3}
+              <Button small disabled={saving || duplicates.loading || Boolean(duplicates.error) || matchingDuplicates.length > 0 || !cashInput.evidence || !cashInput.partyId || !cashInput.date || !cashInput.method || cashInput.note.trim().length < HISTORICAL_CASH_SUPPORT_MIN_LENGTH}
                 onClick={() => void registerCash(row)}>{draftCash.direction === "inflow" ? "Registrar cobro en Caja real" : "Registrar pago en Caja real"}</Button>
             </div> : <Button small variant="ghost" disabled={saving}
               onClick={() => {
@@ -585,9 +589,9 @@ export function HistoricalExpenseBatch({ api, projectId, projectName, projectCli
     <footer className="finance-form__actions finance-import-actions">
       <Button variant="ghost" disabled={saving} onClick={onBack}>{backLabel}</Button>
       <Button variant="ghost" disabled={saving || !review.data} onClick={exportReview}>Descargar revisión del lote</Button>
-      {paymentBatch && <Button loading={saving}
-        disabled={!paymentEvidence || !readyPayments.length || review.loading || Boolean(review.error) ||
-          (paymentBatch === "prepare" && (!paymentMethod || paymentNote.trim().length < 3))}
+      {paymentBatch && paymentBlock && <p id={`${panelId}-payment-block`} role="status">{paymentBlock}</p>}
+      {paymentBatch && <Button loading={saving} aria-describedby={paymentBlock ? `${panelId}-payment-block` : undefined}
+        disabled={Boolean(paymentBlock)}
         onClick={() => void submitPayments()}>{paymentBatch === "prepare" ? "Guardar borradores de pago" : "Confirmar pagos seleccionados"}</Button>}
       {candidates.length > 0 && <Button loading={saving} disabled={!unique || review.loading || Boolean(review.error)}
         onClick={() => void save()}>{candidates.length === 1 ? "Guardar 1 borrador" : `Guardar ${candidates.length} borradores`}</Button>}

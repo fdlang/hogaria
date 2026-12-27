@@ -187,7 +187,7 @@ describe("ProjectFinanceUseCases", () => {
     await expect(service.reviewHistoricalImport(admin.id, { ...decision, originId: payment.originId, reference: "FACTURA-11" }))
       .rejects.toBeInstanceOf(ConflictError);
     const prepare = { projectId: project.id, originId: payment.originId, action: "prepare_movement", partyId: supplier.id,
-      occurredOn: payment.details.date, method: "cash", reviewNote: "Pago comprobado" };
+      occurredOn: payment.details.date, method: "cash", reviewNote: "1" };
     await expect(service.reviewHistoricalImport(admin.id, prepare)).rejects.toBeInstanceOf(ValidationError);
     const pending = await service.reviewHistoricalImport(admin.id, { ...prepare, confirmEvidence: true });
     expect(pending).toMatchObject({ status: "linked", movementStatus: "draft" });

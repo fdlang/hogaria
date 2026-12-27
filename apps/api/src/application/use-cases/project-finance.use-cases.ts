@@ -43,6 +43,7 @@ import {
   historicalExpenseDraftAmounts,
   historicalCashMatchAmount,
   historicalCashDraft,
+  HISTORICAL_CASH_SUPPORT_MIN_LENGTH,
   type HistoricalImportDetails,
   type CashDirection,
   type CashMethod,
@@ -1053,7 +1054,7 @@ export class ProjectFinanceUseCases {
       if (action === "prepare_movement" || action === "register_movement") {
         const draft = historicalCashDraft(expense);
         if (!draft || value.confirmEvidence !== true) throw new ValidationError("Coteja el cobro o pago y confirma su soporte");
-        const note = text(value.reviewNote, "reviewNote", 1000, 3);
+        const note = text(value.reviewNote, "reviewNote", 1000, HISTORICAL_CASH_SUPPORT_MIN_LENGTH);
         const occurredOn = localDate(value.occurredOn);
         if (!isCashDateRealized(occurredOn, this.clock())) throw new ValidationError("Indica la fecha real del movimiento");
         const method = enumValue(value.method, CASH_METHODS, "method");
