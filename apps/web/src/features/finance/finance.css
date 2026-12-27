@@ -130,6 +130,7 @@
 .finance-import-row + .finance-import-row { border-top: 1px solid var(--line); }
 .finance-import-row__summary { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: .65rem; width: 100%; padding: .8rem; border: 0; border-radius: 8px; background: transparent; color: inherit; text-align: left; cursor: pointer; font: inherit; }
 .finance-import-row__summary:hover, .finance-import-row__summary[aria-expanded="true"] { background: var(--marble-light); }
+.finance-import-payment-check { display: flex; align-items: center; gap: .45rem; padding: .5rem .8rem 0; font-size: .8rem; }
 .finance-import-row__summary strong, .finance-import-row__summary small { display: block; overflow-wrap: anywhere; }
 .finance-import-row__summary small { margin-top: .2rem; color: var(--muted); font-size: .75rem; }
 .finance-import-row__amount { text-align: end; font-variant-numeric: tabular-nums; }
