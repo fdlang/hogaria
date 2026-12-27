@@ -901,6 +901,7 @@ for (const width of [390, 1440]) test(`keeps the selected project and handles co
   let allocationAttempts = 0;
   let allocationKey: string | null = null;
   let hasMatchingDocument = false;
+  let postedDraft = false;
 
   await page.route("**/api/**", async route => {
     const request = route.request();
@@ -953,6 +954,14 @@ for (const width of [390, 1440]) test(`keeps the selected project and handles co
       if (!url.searchParams.has("partyId")) return route.fulfill({ json: financePage([]) });
       expect(url.searchParams.get("partyId")).toBe("00000000-0000-4000-8000-000000000001");
       expect(url.searchParams.get("direction")).toBe("receivable");
+      if (url.searchParams.get("status") === "draft") {
+        return route.fulfill({ json: financePage([{
+          id: "00000000-0000-4000-8000-000000000020", projectId: 7,
+          partyId: "00000000-0000-4000-8000-000000000001", partyName: "Cliente", direction: "receivable",
+          sourceType: "opening_balance", sourceId: "BORRADOR-1", baseCents: 10_000, taxCents: 2_100,
+          grossCents: 12_100, allocatedCents: 0, status: "draft", revision: 1, createdAt: "2026-12-20T09:00:00.000Z",
+        }]) });
+      }
       expect(url.searchParams.get("status")).toBe("posted");
       expect(url.searchParams.get("pendingOnly")).toBe("true");
       expect(url.searchParams.get("page")).toBe("1");
@@ -971,6 +980,11 @@ for (const width of [390, 1440]) test(`keeps the selected project and handles co
       grossCents: 9_680, allocatedCents: 0, status: "posted", revision: 1,
       createdAt: "2026-12-19T09:00:00.000Z",
       }]) });
+    }
+    if (path === "/api/finance/obligations/00000000-0000-4000-8000-000000000020/post" && request.method() === "POST") {
+      expect(postedDraft).toBe(false);
+      postedDraft = true;
+      return route.fulfill({ json: { id: "00000000-0000-4000-8000-000000000020", status: "posted", revision: 2 } });
     }
     if (path === "/api/finance/allocations" && request.method() === "GET") {
       expect(url.searchParams.get("movementId")).toBe("00000000-0000-4000-8000-000000000022");
@@ -1046,11 +1060,12 @@ for (const width of [390, 1440]) test(`keeps the selected project and handles co
   await expect(page.getByRole("heading", { name: "Conciliar movimiento" })).not.toBeVisible();
 
   await page.getByRole("button", { name: "Conciliar", exact: true }).click();
+  await page.getByRole("button", { name: "Buscar documentos en borrador" }).click();
   await page.getByLabel("Documento pendiente").selectOption("00000000-0000-4000-8000-000000000020");
   const retriedAmount = page.getByLabel("Importe a conciliar (€)");
   await retriedAmount.fill("100,00");
   await page.getByRole("button", { name: "Revisar conciliación" }).click();
-  await page.getByRole("button", { name: "Confirmar conciliación" }).click();
+  await page.getByRole("button", { name: "Contabilizar y conciliar" }).click();
   await expect(retriedAmount).toBeVisible();
   await expect(retriedAmount).toBeFocused();
   await expect(retriedAmount).toHaveAttribute("aria-invalid", "true");
@@ -1058,6 +1073,8 @@ for (const width of [390, 1440]) test(`keeps the selected project and handles co
   expect(describedBy).toBeTruthy();
   await expect(page.locator(`[id="${describedBy}"]`)).toContainText("El importe supera el saldo disponible del cobro o pago");
   await expect(page.getByText("El importe supera el saldo disponible del cobro o pago")).toBeVisible();
+  expect(postedDraft).toBe(true);
+  await expect(page.getByText("Documento contabilizado. Queda por confirmar la conciliación.")).toBeVisible();
   await retriedAmount.fill("90,00");
   await page.getByRole("button", { name: "Revisar conciliación" }).click();
   await page.getByRole("button", { name: "Confirmar conciliación" }).click();
